@@ -48,23 +48,43 @@ networks.
 
 ### Header
 
-Every page has one header row: the logo and **myFTP** name, the current path,
-and buttons at the top right:
+Every page has one header row. On a folder or file page it holds a **back**
+button (icon only), then the **breadcrumbs** (the myFTP logo + `Home`, then each
+parent folder separated by `/`, ending with the current folder or file) and, at
+the right, a compact sort control, the folder download and the dialog buttons:
 
 | Button | What it does |
 | --- | --- |
-| Home | back to the served root (`/`) |
-| Back | up one folder, or the parent folder on a file page |
-| Open | opens a PDF in the browser's native viewer (PDF pages only) |
-| Download | saves the file |
+| Breadcrumbs | `Home / MANGA / One Piece` - click any part to jump there |
+| Sort | `Name / Size / Date` picker plus an arrow to reverse the order |
+| Download | downloads the whole folder as a `.zip` |
 | About | opens a popup with version, served folder, address, Python and licence |
 | Logs | opens a popup with the rolling log files (see below) |
 | Share | opens a dialog to upload files or a folder to `<root>\SHARED\` |
+
+File pages use the same breadcrumbs, with the file itself as the last crumb
+(prefixed by its type icon), plus Open (PDFs) and Download at the right.
 
 The header is **always visible**: on folder, About and Logs pages it stays fixed
 while the content scrolls underneath it, and on media pages (video, PDF) the
 page itself never scrolls - only the player or the PDF pages do. `100dvh` is
 used so the iOS toolbar cannot change the layout height.
+
+### Listing
+
+Files are grouped by modification date - **Today**, **Yesterday**, **Last 7
+Days**, **Last 30 Days**, **Last 90 Days**, **Older** - newest group first, each
+one collapsible (click the header; the state is not remembered between visits).
+Inside a group folders are listed first, then files, ordered by the sort control
+in the header (the choice is remembered in `assets\view-config.json`).
+
+Each entry is a small row of icon + name + size (dimmed), laid out in a
+multi-column grid, with the full name, size and modification date as a
+hover/focus tooltip. Tap or click to open; folders show their size as empty and
+always keep the trailing `/`.
+
+Dot files and Windows clutter (`desktop.ini`, `Thumbs.db`, ...) are not listed,
+though they remain reachable by direct URL.
 
 **About** and **Logs** open as popups over the current page, so the folder you
 were browsing stays put (both also work as full pages at `?about` and `?logs`).
@@ -73,22 +93,36 @@ file as it grows, and offers Raw and Download views.
 
 ### Listing
 
-- Folders are always listed above files.
-- The **Name / Size / Modified** headers are buttons: click to sort, click again
-  to reverse, and the active column shows an arrow. The choice is remembered in
-  `view-config.json` and shared by every device and folder; an explicit
-  `?sort=size&order=desc` in the URL still wins and updates the stored value.
+- Files are grouped by modification date (Today / Yesterday / Last 7 Days /
+  Last 30 Days / Last 90 Days / Older), each group collapsible, with folders
+  listed above files inside a group.
+- The header's sort control picks Name, Size or Date and reverses the order; the
+  choice is kept in the browser's `localStorage` (per device, per browser) and
+  re-applied on the next visit, with the server-side `assets\view-config.json`
+  used as the default for a fresh browser. `?sort=size&order=desc` in the URL
+  still works.
+- Which date groups are collapsed is remembered in `localStorage` too.
 - Dot files (`.env`, `.git/`, ...) and Windows clutter (`desktop.ini`,
   `Thumbs.db`, ...) are not listed. They stay reachable by direct URL.
+- Each folder has a **Download** button in the header that streams the whole
+  folder as a `.zip` (skipping hidden files).
 - The app icon is also the site favicon.
 
-### Images, audio and text
+### Text files
 
-Images open full-page, audio gets the browser's `<audio>` controls, and text
-files open in a scrollable frame. Text is detected **by content**: the first
-bytes are checked for NUL bytes and control characters, so extensionless files
-and ~200 known text/code extensions all work, while binaries fall back to
-download.
+`.txt`, `.srt`/`.vtt`/`.ass`, `.java`, `.py`, `.html`, `.json`, `Makefile`,
+`.env` and any other text file open in an in-page editor with:
+
+- Line numbers in a gutter, monospace font and a live line/character count.
+- Word-wrap toggle, font size (A-/A+), **Copy** and **Download**.
+- Search with **Ctrl+F** (or the Find box): match count, next/previous with the
+  buttons or Enter/Shift+Enter, Esc to close; matches are selected in place.
+- Read-only, keyboard friendly, and the page itself never scrolls - only the
+  text area does.
+
+Text is detected by content, not only by extension. Files larger than 5 MB are
+not loaded into the editor; the status line says so and the Download button
+still fetches the whole file.
 
 ### PDFs
 

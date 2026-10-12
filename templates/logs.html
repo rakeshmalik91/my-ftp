@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/my-ftp.ico">
+<title>myFTP - Debug logs</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+     font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+ .topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36}
+ .topbar .brand{display:flex;align-items:center;gap:8px;color:#e6e6e6;
+                text-decoration:none;white-space:nowrap}
+ .topbar .brand:hover{text-decoration:none}
+ .topbar .brand .logo{width:22px;height:22px;display:block;border-radius:5px}
+ .topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:.4px}
+ .topbar .title{font-weight:600;word-break:break-all;flex:1 1 160px;min-width:0}
+ .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
+       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
+       background:#1d222c}
+ .btn:hover{background:#252b37;text-decoration:none}
+ .btn.active{color:#fff;background:#2563eb;border-color:#2563eb}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+.layout{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.files{flex:0 0 300px;background:var(--card);border:1px solid #262b36;
+       border-radius:12px;overflow:hidden}
+.files h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.6px;
+          text-transform:uppercase;color:var(--muted);
+          border-bottom:1px solid #262b36}
+.files ul{list-style:none;margin:0;padding:6px}
+.files li{margin:0}
+.files li a{display:block;padding:7px 10px;border-radius:6px;color:var(--link);
+            text-decoration:none;word-break:break-all;font-size:14px}
+.files li a:hover{background:#1d222c}
+.files li.current a{background:#2563eb;color:#fff}
+.files li .meta{display:block;color:var(--muted);font-size:12px;padding:0 10px 7px}
+.files li.current .meta{color:#dbeafe;padding-left:10px}
+.files li.empty{color:var(--muted);padding:10px;font-size:14px}
+.viewer{flex:1 1 420px;min-width:0;background:var(--card);
+        border:1px solid #262b36;border-radius:12px;overflow:hidden}
+.viewer .bar{display:flex;gap:8px;align-items:center;padding:8px 12px;
+             border-bottom:1px solid #262b36;flex-wrap:wrap}
+.viewer .name{font-weight:600;word-break:break-all;flex:1 1 160px;font-size:14px}
+pre#logbox{margin:0;padding:12px;max-height:65vh;overflow:auto;
+           font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;
+           white-space:pre-wrap;word-break:break-word;color:#cbd5e1}
+</style>
+</head>
+<body>
+<header class="topbar">
+ <a class="brand" href="/" title="Home">
+  <img class="logo" src="/my-ftp.ico" alt="myFTP">
+  <span class="wordmark">myFTP</span>
+ </a>
+ <span class="title">Debug logs</span>
+ <span style="flex:1 1 auto"></span>
+ %%ACTIONS%%
+ <a class="btn" href="/" title="Home">🏠 Home</a>
+</header>
+<main>
+<div class="layout">
+ <div class="files">
+  <h2>Log files</h2>
+  <ul>
+  %%FILES%%
+  </ul>
+ </div>
+ <div class="viewer">
+  <div class="bar">
+   <span class="name">%%SELECTED%%</span>
+   <a class="btn" id="refresh" href="?logs=%%NAME%%">Refresh</a>
+   <a class="btn" href="?logs=%%NAME%%&raw=1" target="_blank" rel="noopener">Raw</a>
+   <a class="btn" href="?logs=%%NAME%%&raw=1&download=1">Download</a>
+  </div>
+  <pre id="logbox">Loading...</pre>
+ </div>
+</div>
+</main>
+<script>
+(function () {
+  var box = document.getElementById("logbox");
+  var url = "?logs=" + encodeURIComponent("%%NAME%%") + "&raw=1";
+  var empty = !url || url.indexOf("logs=&") !== -1;
+  if (empty) { box.textContent = "No log file selected."; return; }
+  async function load() {
+    try {
+      var res = await fetch(url, { cache: "no-store" });
+      var text = await res.text();
+      var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+      box.textContent = text || "(empty)";
+      if (atBottom) box.scrollTop = box.scrollHeight;
+    } catch (err) {
+      box.textContent = "Could not load the log: " + err;
+    }
+  }
+  load();
+  setInterval(load, 5000);
+  var refresh = document.getElementById("refresh");
+  if (refresh) refresh.addEventListener("click", function (e) { e.preventDefault(); load(); });
+})();
+</script>
+</body>
+</html>

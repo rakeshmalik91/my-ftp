@@ -46,7 +46,7 @@ ROOT_DIR = os.path.dirname(SCRIPT_DIR)                          # project root
 ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
 STATIC_DIR = os.path.join(ROOT_DIR, "static")
 STATIC_URL = "/__static__/"
-LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
+LOG_DIR = os.path.join(ROOT_DIR, "logs")
 DEFAULT_LOG = os.path.join(LOG_DIR, "serve-debug.log")
 VIEW_CONFIG = os.path.join(ASSETS_DIR, "view-config.json")
 APP_ICON = os.path.join(ASSETS_DIR, "my-ftp.ico")
@@ -276,6 +276,63 @@ def is_hidden_name(name):
     return name.startswith(".") or lowered in HIDDEN_NAMES
 
 
+# Folder view groups by modification date, newest first.
+DATE_GROUPS = (
+    ("today", "Today"),
+    ("yesterday", "Yesterday"),
+    ("week", "Last 7 Days"),
+    ("month", "Last 30 Days"),
+    ("quarter", "Last 90 Days"),
+    ("older", "Older"),
+)
+
+
+def date_group(mtime):
+    """Bucket a file's modification time into one of the DATE_GROUPS keys."""
+    try:
+        age = (datetime.now().date() - datetime.fromtimestamp(mtime).date()).days
+    except (OverflowError, OSError, ValueError):
+        return "older"
+    if age <= 0:
+        return "today"
+    if age == 1:
+        return "yesterday"
+    if age <= 7:
+        return "week"
+    if age <= 30:
+        return "month"
+    if age <= 90:
+        return "quarter"
+    return "older"
+
+
+def breadcrumbs(rel):
+    """Back button + Home / folder / folder path buttons for the header."""
+    parts = []
+    pieces = [p for p in rel.split(os.sep) if p] if rel not in (".", "") else []
+    if pieces:
+        parent = os.sep.join(pieces[:-1]) if len(pieces) > 1 else "."
+        back_href = link_for(parent, trailing_slash=True)
+        parts.append(
+            '<a class="crumb back" id="back-btn" href="%s" title="Back">'
+            '<span class="bicon">&#8592;</span></a>' % back_href)
+    parts.append('<a class="crumb brand" href="/" title="Home">'
+                 '<img class="logo" src="/my-ftp.ico" alt="myFTP">'
+                 '<span>Home</span></a>')
+    if pieces:
+        sep = '<span class="csep">/</span>'
+        for i, piece in enumerate(pieces):
+            href = link_for(os.sep.join(pieces[:i + 1]), trailing_slash=True)
+            parts.append(sep)
+            if i == len(pieces) - 1:
+                parts.append('<span class="crumb current" '
+                             f'aria-current="page">{html.escape(piece)}</span>')
+            else:
+                parts.append(f'<a class="crumb" href="{href}">'
+                             f'{html.escape(piece)}</a>')
+    return "".join(parts)
+
+
 SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".sub")
 
 # Containers and codecs every browser can play; anything else is converted
@@ -442,21 +499,26 @@ def find_subtitle(video_path):
     return None
 
 
-def section_buttons(active=""):
-    """About / Logs / Share buttons shown at the top right of every page.
+def section_buttons(active="", lan_base=""):
+    """About / Logs / Upload / Share buttons shown at the top right of every page.
 
     About and Logs open in an in-page dialog; the full pages are still
-    reachable at ?about and ?logs.
+    reachable at ?about and ?logs. Upload opens the upload dialog and Share
+    copies a link that uses the LAN address, so it works on other devices.
     """
     parts = []
-    for key, label in (("about", "\u2139 About"), ("logs", "\U0001F4DC Logs")):
+    for key, label in (("about", "\u2139\uFE0F About"),
+                      ("logs", "\U0001F4DC Logs")):
         cls = "btn active" if key == active else "btn"
         parts.append(f'<button class="{cls}" id="{key}-btn" type="button" '
                      f'aria-current="{"page" if key == active else "false"}">'
                      f'{label}</button>')
-    parts.append('<button class="btn" id="share-btn" type="button" '
-                 'title="Upload files or a folder to this folder\'s SHARED '
-                 'directory">\U0001F4E4 Share</button>')
+    parts.append('<button class="btn" id="upload-btn" type="button" '
+                 'title="Upload files or a folder into the SHARED '
+                 'directory">\U0001F4E4 Upload</button>')
+    parts.append(f'<button class="btn" id="share-url-btn" type="button" '
+                 f'title="Copy a link other devices can open" '
+                 f'data-base="{html.escape(lan_base)}">\U0001F517 Share</button>')
     return "\n  ".join(parts)
 
 
@@ -739,13 +801,13 @@ class Handler(BaseHTTPRequestHandler):
         sort_key = requested_sort if requested_sort in SORT_COLUMNS else stored["sort"]
         order = (requested_order if requested_order in SORT_ORDERS
                  else stored["order"])
-        if sort_key != stored["sort"] or order != stored["order"]:
+        # only persist an explicit choice, so a fresh install stays untouched
+        if requested_sort and (sort_key != stored["sort"] or order != stored["order"]):
             save_view_config({"sort": sort_key, "order": order})
         return sort_key, order
 
     def send_listing(self, dir_path, url_path):
         rel = os.path.relpath(dir_path, self.root)
-        entries = []
         try:
             items = os.listdir(dir_path)
         except OSError:
@@ -777,54 +839,79 @@ class Handler(BaseHTTPRequestHandler):
         # directories stay above files either way
         dirs.sort(key=sort_key_fn, reverse=(order == "desc"))
         files.sort(key=sort_key_fn, reverse=(order == "desc"))
-
+        ordered = dirs + files
         qs = "?sort=%s&order=%s" % (sort_key, order)
 
-        def column(key, label):
-            next_order = "asc" if (sort_key != key or order == "desc") else "desc"
-            arrow = (" \u25B2" if order == "asc" else " \u25BC") if sort_key == key else ""
-            return (f'<th class="sortable"><a href="?sort={key}&order={next_order}"'
-                    f'>{label}{arrow}</a></th>')
-
-        head = (f'<tr><th></th>{column("name", "Name")}'
-                f'{column("size", "Size")}{column("mtime", "Modified")}</tr>')
-
-        if url_path != "/":
-            up = link_for(os.path.relpath(os.path.dirname(dir_path), self.root),
-                         trailing_slash=True)
-            entries.append(f'<tr><td></td><td><a href="{up}{qs}">.. (up)</a></td>'
-                           '<td></td><td></td></tr>')
-        for name in dirs:
-            q = link_for(os.path.relpath(os.path.join(dir_path, name), self.root),
-                        trailing_slash=True)
-            mtime = datetime.fromtimestamp(stats[name][1]).strftime("%Y-%m-%d %H:%M")
-            entries.append(
-                f'<tr><td class="icon">\U0001F4C1</td><td class="name">'
-                f'<a href="{q}{qs}">{html.escape(name)}</a></td>'
-                f'<td></td><td>{mtime}</td></tr>')
-
-        for name in files:
+        # group by modification date, newest group first
+        groups = {}
+        for name in ordered:
             try:
-                size = human_size(stats[name][0])
-                mtime = datetime.fromtimestamp(stats[name][1]).strftime("%Y-%m-%d %H:%M")
-            except (OSError, OverflowError, ValueError):
-                size, mtime = "?", "?"
-            q = link_for(os.path.relpath(os.path.join(dir_path, name), self.root))
-            icon = {"image": "\U0001F5BC", "video": "\U0001F3AC", "audio": "\U0001F3B5",
-                    "pdf": "\U0001F4D8", "text": "\U0001F4C4",
-                    "file": "\U0001F4C4", "download": "\U0001F4E6"}[
-                        file_kind(name, os.path.join(dir_path, name))]
-            entries.append(
-                f'<tr><td class="icon">{icon}</td><td class="name">'
-                f'<a href="{q}{qs}">{html.escape(name)}</a></td>'
-                f'<td class="size">{size}</td><td>{mtime}</td></tr>')
+                key = date_group(stats[name][1])
+            except (OverflowError, OSError, ValueError):
+                key = "older"
+            groups.setdefault(key, []).append(name)
+
+        blocks = []
+        for key, label in DATE_GROUPS:
+            names = groups.get(key)
+            if not names:
+                continue
+            tiles = []
+            for name in names:
+                full = os.path.join(dir_path, name)
+                is_dir = os.path.isdir(full)
+                q = link_for(os.path.relpath(full, self.root),
+                             trailing_slash=is_dir)
+                size = "" if is_dir else human_size(stats[name][0])
+                icon = ("\U0001F4C1" if is_dir else
+                        {"image": "\U0001F5BC", "video": "\U0001F3AC",
+                         "audio": "\U0001F3B5", "pdf": "\U0001F4D8",
+                         "text": "\U0001F4C4", "file": "\U0001F4C4",
+                         "download": "\U0001F4E6"}[file_kind(name, full)])
+                try:
+                    when = datetime.fromtimestamp(stats[name][1]).strftime(
+                        "%Y-%m-%d %H:%M")
+                except (OverflowError, OSError, ValueError):
+                    when = "?"
+                tiles.append(self._tile(
+                    name=name, href=f"{q}{qs}", icon=icon, size=size, when=when,
+                    kind="folder" if is_dir else file_kind(name, full),
+                    full=full, is_dir=is_dir, stats=stats[name]))
+            blocks.append(
+                '<details class="group" open>\n'
+                f' <summary><span class="chev"></span>'
+                f'<span class="gname">{label}</span>'
+                f'<span class="gcount">{len(names)}</span></summary>\n'
+                ' <div class="grid">\n' + "\n".join(tiles) + '\n </div>\n'
+                '</details>')
+
+        groups_html = "\n".join(blocks) if blocks else \
+            '<p class="empty">This folder is empty.</p>'
 
         display = "/" if rel == "." else "/" + rel.replace(os.sep, "/")
+        crumbs = breadcrumbs(rel)
+        zip_btn = ('<a class="btn" href="?zip=1" title="Download this '
+                   'folder as a zip archive">\U0001F4E5 Download</a>')
+        opts = "".join(
+            f'<option value="{k}"{" selected" if k == sort_key else ""}>{lab}</option>'
+            for k, lab in (("name", "Name"), ("size", "Size"), ("mtime", "Date")))
+        sort_box = (
+            '<span class="sortbox" title="Sort">'
+            # arrow first so it lines up with the other menu icons
+            f'<a class="sortdir" id="sort-dir" '
+            f'href="?sort={sort_key}&order={"desc" if order == "asc" else "asc"}" '
+            f'title="Reverse order">'
+            f'{"\U0001F53C" if order == "asc" else "\U0001F53D"}</a>'
+            f'<span class="sortlabel">Order by</span>'
+            f'<select class="sortsel" id="sort-key" aria-label="Sort by">{opts}</select>'
+            '</span>')
         page = PAGE_TEMPLATE.replace("%%PATH%%", html.escape(display))
-        page = page.replace("%%HEAD%%", head)
-        page = page.replace("%%ROWS%%", "\n".join(entries))
+        page = page.replace("%%CRUMBS%%", crumbs)
+        page = page.replace("%%GROUPS%%", groups_html)
         page = page.replace("%%TITLE%%", "myFTP - " + html.escape(display))
-        page = page.replace("%%ACTIONS%%", section_buttons())
+        page = page.replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
+        page = page.replace("%%FOLDERDL%%", zip_btn)
+        page = page.replace("%%SORTBOX%%", sort_box)
         page = page.replace("%%UPLOAD%%", UPLOAD_BASE)
         body = page.encode("utf-8")
         self.send_response(200)
@@ -833,6 +920,82 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    # ---- folder download (zip) ------------------------------------------
+    class _ZipWriter:
+        """Non-seekable wrapper so zipfile streams straight to the client."""
+
+        def __init__(self, handler):
+            self.handler = handler
+            self.count = 0
+
+        def write(self, data):
+            if not data:
+                return 0
+            self.handler.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+            self.count += len(data)
+            return len(data)
+
+        def flush(self):
+            try:
+                self.handler.wfile.flush()
+            except (OSError, ValueError):
+                pass
+
+        def seekable(self):
+            return False
+
+        def tell(self):
+            return self.count
+
+    def send_folder_zip(self, dir_path):
+        import zipfile
+        base = os.path.basename(os.path.normpath(dir_path)) or "root"
+        try:
+            self.wfile.write(
+                b"HTTP/1.1 200 OK\r\n"
+                b"Server: %s\r\n"
+                b"Date: %s\r\n"
+                b"Content-Type: application/zip\r\n"
+                b'Content-Disposition: attachment; filename="%s.zip"\r\n'
+                b"Cache-Control: no-store\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"Connection: close\r\n"
+                b"\r\n" % (self.version_string().encode("latin-1"),
+                           self.date_time_string().encode("latin-1"),
+                           urllib.parse.quote(base).encode("ascii", "ignore")
+                           or b"folder"))
+        except OSError:
+            return
+        self.wfile.flush()
+        self.close_connection = True
+        sent = 0
+        try:
+            writer = self._ZipWriter(self)
+            with zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED) as zf:
+                for root, dirnames, filenames in os.walk(dir_path):
+                    dirnames[:] = sorted(
+                        d for d in dirnames if not is_hidden_name(d))
+                    for name in sorted(filenames):
+                        if is_hidden_name(name):
+                            continue
+                        full = os.path.join(root, name)
+                        if not os.path.isfile(full):
+                            continue
+                        arc = "%s/%s" % (
+                            base,
+                            os.path.relpath(full, dir_path)
+                            .replace(os.sep, "/"))
+                        try:
+                            zf.write(full, arcname=arc)
+                            sent += 1
+                        except OSError:
+                            continue
+            self.wfile.write(b"0\r\n\r\n")
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        if LOG.handlers:
+            LOG.info("zipped %d entries from %s", sent, base)
 
     # ---- viewer page ---------------------------------------------------
     def send_viewer(self, rel_path):
@@ -868,30 +1031,40 @@ class Handler(BaseHTTPRequestHandler):
             # has no controls we can style, so we draw it ourselves.
             media = PDF_TEMPLATE.replace("%%PDFURL%%", json.dumps(f"{q}?raw=1"))
         elif kind == "text":
-            media = f'<iframe class="text" src="{q}?raw=1"></iframe>'
+            media = (TEXT_TEMPLATE
+                     .replace("%%EDSRC%%", json.dumps(f"{q}?raw=1"))
+                     .replace("%%EDNAME%%", json.dumps(rel_path)))
         else:
             media = (f'<p>No preview for this file type.</p>'
                      f'<a class="btn" href="{raw}" download>Download</a>')
 
-        up = link_for(
-            os.path.relpath(os.path.dirname(os.path.join(self.root, rel_path)),
-                            self.root), trailing_slash=True)
         open_btn = (f'<a class="btn" href="{raw}" target="_blank" rel="noopener">'
                     f'Open</a>' if kind == "pdf" else "")
+        # same breadcrumbs as the folder view: Home / ... / this file
+        crumbs = breadcrumbs(rel_path)
+        icon = {"image": "\U0001F5BC", "video": "\U0001F3AC", "audio": "\U0001F3B5",
+                "pdf": "\U0001F4D8", "text": "\U0001F4C4", "file": "\U0001F4C4",
+                "download": "\U0001F4E6"}[kind]
+        crumbs = crumbs.replace(
+            '<span class="crumb current" aria-current="page">',
+            '<span class="crumb current" aria-current="page">'
+            f'<span class="cicon">{icon}</span>')
         page = (VIEWER_TEMPLATE
                 .replace("%%MEDIA%%", media)
                 .replace("%%NAME%%", html.escape(rel_path))
                 .replace("%%HREF%%", q)
                 .replace("%%OPEN%%", open_btn)
-                .replace("%%UP%%", up)
-                .replace("%%ACTIONS%%", section_buttons())
+                .replace("%%CRUMBS%%", crumbs)
+                .replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
                 .replace("%%UPLOAD%%", UPLOAD_BASE)
                 .replace("%%VCLASS%%",
                          " pdfview" if kind == "pdf"
-                         else (" videoview" if kind == "video" else ""))
+                         else (" videoview" if kind == "video"
+                               else (" editview" if kind == "text" else "")))
                 .replace("%%BODYCLASS%%",
                          "pdf" if kind == "pdf"
-                         else ("video" if kind == "video" else "")))
+                         else ("video" if kind == "video"
+                               else ("text" if kind == "text" else ""))))
         body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -929,6 +1102,34 @@ class Handler(BaseHTTPRequestHandler):
         entries.sort(key=lambda item: item[2], reverse=True)
         return entries
 
+    @staticmethod
+    def _tile(name, href, icon, size, when, kind, full, is_dir, stats):
+        """One entry in the grouped icon grid, carrying its details as data-*."""
+        size_bytes, mtime = stats
+        try:
+            created = datetime.fromtimestamp(os.path.getctime(full)).strftime(
+                "%Y-%m-%d %H:%M")
+        except (OSError, OverflowError, ValueError):
+            created = "?"
+        try:
+            modified = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+        except (OSError, OverflowError, ValueError):
+            modified = "?"
+        try:
+            ctype = mime_of(full) or ("folder" if is_dir else "unknown")
+        except OSError:
+            ctype = "unknown"
+        attrs = " ".join([
+            f'class="tile" href="{href}" data-name="{html.escape(name)}"',
+            f'data-kind="{kind}" data-type="{html.escape(ctype)}"',
+            f'data-size="{size_bytes}" data-created="{created}"',
+            f'data-modified="{modified}" data-dir="{1 if is_dir else 0}"',
+            f'data-href="{href}"'])
+        return (f'<a {attrs} title="{html.escape(name)} - {size} - {modified}">'
+                f'<span class="ticon">{icon}</span>'
+                f'<span class="tname">{html.escape(name)}</span>'
+                f'<span class="tsize">{size}</span></a>')
+
     def send_about(self, as_json=False):
         info = {
             "app": "myFTP",
@@ -952,7 +1153,7 @@ class Handler(BaseHTTPRequestHandler):
             for k, v in rows)
         page = (ABOUT_TEMPLATE
                 .replace("%%BODY%%", items)
-                .replace("%%ACTIONS%%", section_buttons("about"))
+                .replace("%%ACTIONS%%", section_buttons("about", lan_base=self.lan_base()))
                 .replace("%%UPLOAD%%", "/")
                 .replace("%%NAME%%", "About"))
         return self.send_html(page, "myFTP - About")
@@ -991,7 +1192,7 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%FILES%%", "\n".join(links))
                 .replace("%%NAME%%", html.escape(urllib.parse.quote(selected)))
                 .replace("%%SELECTED%%", html.escape(selected or "no log file"))
-                .replace("%%ACTIONS%%", section_buttons("logs"))
+                .replace("%%ACTIONS%%", section_buttons("logs", lan_base=self.lan_base()))
                 .replace("%%UPLOAD%%", "/"))
         return self.send_html(page, "myFTP - Debug logs")
 
@@ -1047,6 +1248,12 @@ class Handler(BaseHTTPRequestHandler):
     def server_port(self):
         return self.server.server_address[1]
 
+    def lan_base(self):
+        """Base URL other devices on the network can reach, e.g. with a LAN IP."""
+        port = self.server_port()
+        host = (lan_addresses(port) or ["127.0.0.1"])[0]
+        return "http://%s:%d/" % (host, port)
+
     def send_html(self, page, title):
         body = page.encode("utf-8")
         self.send_response(200)
@@ -1084,11 +1291,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.rstrip("/").endswith("/favicon.ico") or \
                 os.path.basename(url_path).lower() == "my-ftp.ico":
             # Browsers ask for a favicon, and the pages use it as their logo.
-            icon = APP_ICON
-            if os.path.isfile(icon):
-                return self.send_file(icon)
+            if os.path.isfile(APP_ICON):
+                return self.send_file(APP_ICON)
         if os.path.isdir(full):
             url_path = urllib.parse.urlsplit(self.path).path
+            if (urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(self.path).query,
+                    keep_blank_values=True).get("zip")):
+                # download the whole folder as a zip archive
+                return self.send_folder_zip(full)
             if not url_path.endswith("/"):
                 self.send_response(302)
                 self.send_header("Location", link_for(
@@ -1213,366 +1424,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"ok": True, "path": rel, "size": written})
 
 
-ABOUT_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="/my-ftp.ico">
-<title>myFTP - About</title>
-<style>
-:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);
-     font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
- .topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
-         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36}
- .topbar .brand{display:flex;align-items:center;gap:8px;color:#e6e6e6;
-                text-decoration:none;white-space:nowrap}
- .topbar .brand:hover{text-decoration:none}
- .topbar .brand .logo{width:22px;height:22px;display:block;border-radius:5px}
- .topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:.4px}
- .topbar .title{font-weight:600;word-break:break-all;flex:1 1 160px;min-width:0}
- .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
-       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
-       background:#1d222c}
- .btn:hover{background:#252b37;text-decoration:none}
- .btn.active{color:#fff;background:#2563eb;border-color:#2563eb}
-main{max-width:720px;margin:0 auto;padding:20px 16px 60px}
-.card{background:var(--card);border:1px solid #262b36;border-radius:12px;
-      padding:22px}
-.card h1{margin:0 0 2px;font-size:22px}
-.card h2{margin:22px 0 8px;font-size:13px;text-transform:uppercase;
-         letter-spacing:.6px;color:var(--muted)}
-.card p{margin:6px 0;color:#cbd5e1}
-.card .small{color:var(--muted);font-size:13px}
-table.info{width:100%;border-collapse:collapse}
-table.info th{text-align:left;color:var(--muted);font-weight:500;padding:5px 8px 5px 0;
-              white-space:nowrap;vertical-align:top;width:110px}
-table.info td{padding:5px 0;word-break:break-all}
-</style>
-</head>
-<body>
-<header class="topbar">
- <a class="brand" href="/" title="Home">
-  <img class="logo" src="/my-ftp.ico" alt="myFTP">
-  <span class="wordmark">myFTP</span>
- </a>
- <span class="title">About</span>
- <span style="flex:1 1 auto"></span>
- %%ACTIONS%%
- <a class="btn" href="/" title="Home">\U0001F3E0 Home</a>
-</header>
-<main>
-<div class="card">
- <h1>myFTP</h1>
- <p class="small">Serve any local folder over HTTP with in-browser previews.</p>
+# --------------------------------------------------------------------------
+# templates: the HTML/CSS lives in templates/ so it can be edited on its own
+# --------------------------------------------------------------------------
 
- <p><b>&copy; Rakesh 2026</b></p>
- <p>Co-authored by: Stepfun Step 5</p>
+TEMPLATES_DIR = os.path.join(ROOT_DIR, "templates")
 
- <h2>Build</h2>
- <table class="info">
- %%BODY%%
- </table>
 
- <h2>Licence</h2>
- <p class="small">This program is free software: you can redistribute it and/or
- modify it under the terms of the GNU General Public License as published by
- the Free Software Foundation, either version 3 of the License, or (at your
- option) any later version. See the <code>LICENSE</code> file in the
- repository.</p>
-</div>
-</main>
-</body>
-</html>
-"""
+def _read_template(name):
+    with open(os.path.join(TEMPLATES_DIR, name), "r", encoding="utf-8") as f:
+        return f.read()
 
-LOGS_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="/my-ftp.ico">
-<title>myFTP - Debug logs</title>
-<style>
-:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);
-     font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
- .topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
-         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36}
- .topbar .brand{display:flex;align-items:center;gap:8px;color:#e6e6e6;
-                text-decoration:none;white-space:nowrap}
- .topbar .brand:hover{text-decoration:none}
- .topbar .brand .logo{width:22px;height:22px;display:block;border-radius:5px}
- .topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:.4px}
- .topbar .title{font-weight:600;word-break:break-all;flex:1 1 160px;min-width:0}
- .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
-       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
-       background:#1d222c}
- .btn:hover{background:#252b37;text-decoration:none}
- .btn.active{color:#fff;background:#2563eb;border-color:#2563eb}
-main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
-.layout{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
-.files{flex:0 0 300px;background:var(--card);border:1px solid #262b36;
-       border-radius:12px;overflow:hidden}
-.files h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.6px;
-          text-transform:uppercase;color:var(--muted);
-          border-bottom:1px solid #262b36}
-.files ul{list-style:none;margin:0;padding:6px}
-.files li{margin:0}
-.files li a{display:block;padding:7px 10px;border-radius:6px;color:var(--link);
-            text-decoration:none;word-break:break-all;font-size:14px}
-.files li a:hover{background:#1d222c}
-.files li.current a{background:#2563eb;color:#fff}
-.files li .meta{display:block;color:var(--muted);font-size:12px;padding:0 10px 7px}
-.files li.current .meta{color:#dbeafe;padding-left:10px}
-.files li.empty{color:var(--muted);padding:10px;font-size:14px}
-.viewer{flex:1 1 420px;min-width:0;background:var(--card);
-        border:1px solid #262b36;border-radius:12px;overflow:hidden}
-.viewer .bar{display:flex;gap:8px;align-items:center;padding:8px 12px;
-             border-bottom:1px solid #262b36;flex-wrap:wrap}
-.viewer .name{font-weight:600;word-break:break-all;flex:1 1 160px;font-size:14px}
-pre#logbox{margin:0;padding:12px;max-height:65vh;overflow:auto;
-           font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;
-           white-space:pre-wrap;word-break:break-word;color:#cbd5e1}
-</style>
-</head>
-<body>
-<header class="topbar">
- <a class="brand" href="/" title="Home">
-  <img class="logo" src="/my-ftp.ico" alt="myFTP">
-  <span class="wordmark">myFTP</span>
- </a>
- <span class="title">Debug logs</span>
- <span style="flex:1 1 auto"></span>
- %%ACTIONS%%
- <a class="btn" href="/" title="Home">\U0001F3E0 Home</a>
-</header>
-<main>
-<div class="layout">
- <div class="files">
-  <h2>Log files</h2>
-  <ul>
-  %%FILES%%
-  </ul>
- </div>
- <div class="viewer">
-  <div class="bar">
-   <span class="name">%%SELECTED%%</span>
-   <a class="btn" id="refresh" href="?logs=%%NAME%%">Refresh</a>
-   <a class="btn" href="?logs=%%NAME%%&raw=1" target="_blank" rel="noopener">Raw</a>
-   <a class="btn" href="?logs=%%NAME%%&raw=1&download=1">Download</a>
-  </div>
-  <pre id="logbox">Loading...</pre>
- </div>
-</div>
-</main>
-<script>
-(function () {
-  var box = document.getElementById("logbox");
-  var url = "?logs=" + encodeURIComponent("%%NAME%%") + "&raw=1";
-  var empty = !url || url.indexOf("logs=&") !== -1;
-  if (empty) { box.textContent = "No log file selected."; return; }
-  async function load() {
-    try {
-      var res = await fetch(url, { cache: "no-store" });
-      var text = await res.text();
-      var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
-      box.textContent = text || "(empty)";
-      if (atBottom) box.scrollTop = box.scrollHeight;
-    } catch (err) {
-      box.textContent = "Could not load the log: " + err;
-    }
-  }
-  load();
-  setInterval(load, 5000);
-  var refresh = document.getElementById("refresh");
-  if (refresh) refresh.addEventListener("click", function (e) { e.preventDefault(); load(); });
-})();
-</script>
-</body>
-</html>
-"""
 
-PAGE_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="/my-ftp.ico">
-<title>%%TITLE%%</title>
-<style>
-:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);
-     font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
- .topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
-         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36}
- .topbar .brand{display:flex;align-items:center;gap:8px;color:#e6e6e6;
-                text-decoration:none;white-space:nowrap}
- .topbar .brand:hover{text-decoration:none}
- .topbar .brand .logo{width:22px;height:22px;display:block;border-radius:5px}
- .topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:.4px}
- .topbar .title{font-weight:600;word-break:break-all;flex:1 1 200px;
-                min-width:0}
- .topbar .spacer{flex:1 1 auto}
- .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
-       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
-       background:#1d222c}
- .btn:hover{background:#252b37;text-decoration:none}
-main{max-width:900px;margin:0 auto;padding:16px 16px 60px}
-table{width:100%;border-collapse:collapse;background:var(--card);
-      border:1px solid #262b36;border-radius:10px;overflow:hidden}
-td,th{padding:8px 10px;border-bottom:1px solid #22262f;text-align:left}
-tr:last-child td{border-bottom:none}
-a{color:var(--link);text-decoration:none}
-a:hover{text-decoration:underline}
-.name{word-break:break-all}
-.size,.icon{color:var(--muted);white-space:nowrap;width:1%}
- th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase}
- th.sortable a{color:var(--muted);text-decoration:none;white-space:nowrap}
- th.sortable a:hover{color:var(--link);text-decoration:underline}
- </style>
- </head>
- <body>
- <header class="topbar">
-  <a class="brand" href="/" title="Home">
-   <img class="logo" src="/my-ftp.ico" alt="myFTP">
-   <span class="wordmark">myFTP</span>
-  </a>
-   <span class="title">\U0001F4C2 %%PATH%%</span>
-   <span class="spacer"></span>
-   %%ACTIONS%%
-   <a class="btn" href="/" title="Home">\U0001F3E0 Home</a>
-  </header>
-  <main>
-  <table>
-  %%HEAD%%
-  %%ROWS%%
-  </table>
- </main>
- </body>
-</html>
-"""
+def load_template(name, full_page=True):
+    """Read a template, injecting the shared CSS and modal fragments."""
+    html = _read_template(name)
+    if full_page:
+        shared = _read_template("_share.css") + _read_template("_dialog.css")
+        if "</style>" in html:
+            html = html.replace("</style>", shared + "</style>", 1)
+        if "</body>" in html:
+            modals = (_read_template("share-modal.html")
+                      + _read_template("dialogs-modal.html"))
+            html = html.replace("</body>", modals + "</body>", 1)
+    return html
 
-VIEWER_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="/my-ftp.ico">
-<title>myFTP - %%NAME%%</title>
-<style>
-:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:column;
-     min-height:100vh;font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
- .topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
-         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36}
- .topbar .brand{display:flex;align-items:center;gap:8px;color:#e6e6e6;
-                text-decoration:none;white-space:nowrap}
- .topbar .brand:hover{text-decoration:none}
- .topbar .brand .logo{width:22px;height:22px;display:block;border-radius:5px}
- .topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:.4px}
- .topbar .title{font-weight:600;word-break:break-all;flex:1 1 160px;min-width:0}
- .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
-       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
-       background:#1d222c}
- .btn:hover{background:#252b37;text-decoration:none}
- .viewer{flex:1;display:flex;align-items:center;justify-content:center;padding:16px}
- img{max-width:100%;max-height:calc(100vh - 90px);object-fit:contain}
- video{max-width:100%;max-height:calc(100vh - 90px);width:auto;background:#000}
- audio{width:min(600px,100%)}
- iframe.pdf{width:100%;height:calc(100vh - 90px);border:none;background:#fff}
- iframe.text{width:100%;height:calc(100vh - 90px);border:1px solid #262b36;
-             background:#12151b;color:#e6e6e6;padding:8px}
- p{color:var(--muted)}
- a.biglink{color:var(--link);text-decoration:none;border:1px solid #2b3240;
-           padding:12px 22px;border-radius:8px;font-size:17px;background:#1d222c;
-           display:none}
- a.biglink:hover{background:#252b37}
- .viewer.wrap{flex-direction:column;justify-content:flex-start}
- /* PDF.js: full-width toolbar + scrolling stage, unlike the centred .viewer */
- .viewer.pdfview{display:flex;flex-direction:column;align-items:stretch;
-                 padding:0;min-height:0}
- .pdf-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
-              width:100%;box-sizing:border-box;
-              padding:8px 16px;background:#171a21;border-bottom:1px solid #262b36}
- .pdf-toolbar[hidden]{display:none}
- .tbtn{background:#1d222c;color:var(--fg);border:1px solid #2b3240;
-       border-radius:6px;padding:4px 10px;font-size:14px;cursor:pointer;line-height:1.4}
- .tbtn:hover{background:#252b37}
- .tbtn:disabled{opacity:.45;cursor:default}
- .tpage{width:52px;background:#12151b;color:var(--fg);border:1px solid #2b3240;
-        border-radius:6px;padding:4px 6px;text-align:center;font-size:14px}
- .tsep,.tgap{color:var(--muted)}
- .tgap{flex:1 1 auto}
- .pdf-stage{flex:1 1 auto;display:flex;justify-content:center;
-            overflow-y:auto;overflow-x:hidden;min-height:0;min-width:0;
-            background:#0b0d11;padding:12px}
- #pdf-pages{display:flex;flex-direction:column;align-items:center;gap:14px;
-            width:100%;max-width:100%;margin:0 auto}
- .pdf-page{position:relative;background:#fff;box-shadow:0 0 0 1px #262b36}
- .pdf-page canvas{display:block;width:100%;height:100%}
- .pdf-loading{color:var(--muted);padding:40px 0}
- .pdf-fallback{color:var(--fg);text-align:center;padding:40px 16px}
- .pdf-fallback[hidden]{display:none}
- .pdf-fallback a.biglink{display:inline-block;margin-top:12px}
- /* the fluid PDF view owns the whole viewport so the stage is what scrolls */
- body.pdf{height:100vh;overflow:hidden}
- /* video pages do the same: the player always fits under the header */
- body.video{height:100vh;overflow:hidden}
- .viewer.videoview{display:flex;padding:0;min-height:0;flex:1 1 auto}
- .viewer.videoview .vplayer{width:100%;height:100%;max-height:100%}
- </style>
-  </head>
-  <body class="%%BODYCLASS%%">
-  <header class="topbar">
-  <a class="brand" href="/" title="Home">
-   <img class="logo" src="/my-ftp.ico" alt="myFTP">
-   <span class="wordmark">myFTP</span>
-  </a>
-  <a class="btn" href="/" title="Home">\U0001F3E0 Home</a>
-  <a class="btn" href="%%UP%%">\u2190 Back</a>
-  <span class="title">%%NAME%%</span>
-  %%OPEN%%
-   <a class="btn" href="%%HREF%%?raw=1" download>Download</a>
-   %%ACTIONS%%
-   </header>
-   <div class="viewer%%VCLASS%%">%%MEDIA%%</div>
- </body>
- </html>
-"""
 
-# In-page PDF viewer: toolbar + canvas, rendered by PDF.js (static/).
-PDF_TEMPLATE = """
-<div class="pdf-toolbar" id="pdf-toolbar">
- <button class="tbtn" id="pdf-prev" title="Previous page (Left arrow)">&#9664;</button>
- <input class="tpage" id="pdf-page" type="text" value="1" inputmode="numeric"
-        title="Page number - press Enter">
- <span class="tsep">/</span><span id="pdf-total" title="Total pages">-</span>
- <button class="tbtn" id="pdf-next" title="Next page (Right arrow)">&#9654;</button>
- <span class="tgap"></span>
- <button class="tbtn" id="pdf-zoom-out" title="Zoom out (-)">&#8722;</button>
- <span class="tsep" id="pdf-zoom-label">100%</span>
- <button class="tbtn" id="pdf-zoom-in" title="Zoom in (+)">&#43;</button>
- <button class="tbtn" id="pdf-fit" title="Fit width (0)">Fit</button>
- <span class="tgap"></span>
- <button class="tbtn" id="pdf-native" title="Open in the native PDF viewer">Native</button>
- <button class="tbtn" id="pdf-download" title="Download">&#8681;</button>
-</div>
-<div class="pdf-stage" id="pdf-stage">
- <div class="pdf-loading" id="pdf-loading">Loading PDF&hellip;</div>
-</div>
-<div class="pdf-fallback" id="pdf-fallback" hidden>
- <p>The built-in PDF viewer could not be loaded.</p>
- <a class="biglink" href="%%PDFURL%%" target="_blank" rel="noopener">Open PDF</a>
-</div>
-<script>window.PDF_URL = %%PDFURL%%;</script>
-<script src="/__static__/pdf-viewer.js"></script>
-"""
+PAGE_TEMPLATE = load_template("folder.html")
+VIEWER_TEMPLATE = load_template("file.html")
+ABOUT_TEMPLATE = load_template("about.html")
+LOGS_TEMPLATE = load_template("logs.html")
+VIDEO_TEMPLATE = _read_template("video.html")
+PDF_TEMPLATE = _read_template("pdf.html")
+TEXT_TEMPLATE = _read_template("text.html")
+
+
+
+
+
+
 
 
 def lan_addresses(port):
@@ -1675,323 +1565,12 @@ def main():
 # share dialog (upload files or a folder to <viewed folder>/SHARED/)
 # --------------------------------------------------------------------------
 
-SHARE_CSS = """
- /* share dialog */
- button.btn{font-family:inherit;font-size:13px;line-height:1.4;cursor:pointer;
-           -webkit-appearance:none;appearance:none}
- /* custom video player */
- .vplayer{position:relative;width:100%;height:100%;background:#000;
-          display:flex;align-items:center;justify-content:center;overflow:hidden;
-          --accent:#2563eb}
- .vplayer video{max-width:100%;max-height:100%;width:100%;height:100%;
-                object-fit:contain;background:#000}
- .vplayer.hide-ui{cursor:none}
- .vplayer.hide-ui .vp-controls{opacity:0;pointer-events:none;transform:translateY(6px)}
- .vp-controls{position:absolute;left:0;right:0;bottom:0;padding:6px 12px 10px;
-              background:linear-gradient(transparent,rgba(0,0,0,.82));
-              transition:opacity .18s,transform .18s;z-index:3}
- .vp-seek{position:relative;height:16px;display:flex;align-items:center;
-          cursor:pointer;margin:0 2px 4px}
- .vp-seek::before{content:"";position:absolute;left:0;right:0;height:5px;
-                  border-radius:99px;background:rgba(255,255,255,.28)}
- .vp-seek .vp-buffered,.vp-seek .vp-played{position:absolute;left:0;height:5px;
-          border-radius:99px;pointer-events:none}
- .vp-seek .vp-buffered{background:rgba(255,255,255,.42);width:0}
- .vp-seek .vp-played{background:var(--accent);width:0}
- .vp-seek .vp-handle{position:absolute;top:50%;width:13px;height:13px;
-          margin-left:-6.5px;border-radius:50%;background:#fff;
-          transform:translateY(-50%);pointer-events:none;opacity:0;
-          transition:opacity .15s}
- .vp-seek:hover .vp-handle,.vplayer.playing .vp-seek .vp-handle{opacity:1}
- .vp-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
- .vplayer .vp-btn{background:none;border:none;color:#fff;font-size:15px;
-          line-height:1;padding:6px 8px;border-radius:6px;cursor:pointer;
-          font-family:inherit}
- .vplayer .vp-btn:hover{background:rgba(255,255,255,.16)}
- .vplayer .vp-btn.on{color:#6cb6ff}
- .vplayer .vp-btn svg{display:block;fill:currentColor}
- .vplayer #vp-play{font-size:17px;padding:6px 10px}
- .vp-time{color:#e6e6e6;font-size:12.5px;padding:0 4px;white-space:nowrap;
-          font-variant-numeric:tabular-nums}
- .vp-spacer{flex:1 1 auto}
- .vp-slider{-webkit-appearance:none;appearance:none;width:86px;height:4px;
-          border-radius:99px;background:rgba(255,255,255,.32);cursor:pointer}
- .vp-slider::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;
-          border-radius:50%;background:#fff}
- .vp-slider::-moz-range-thumb{width:12px;height:12px;border:none;border-radius:50%;
-          background:#fff}
- .vp-select{background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.24);
-          border-radius:6px;font-size:12.5px;padding:4px 6px;font-family:inherit}
- .vp-tag{background:var(--accent);color:#fff;border:none;border-radius:6px;
-          font-size:12.5px;padding:5px 9px;cursor:pointer;font-family:inherit;
-          white-space:nowrap}
- .vp-tag:hover{background:#1d4ed8}
- .vp-tag[hidden]{display:none}
- .vp-bigplay{position:absolute;inset:0;display:flex;align-items:center;
-          justify-content:center;background:rgba(0,0,0,.25);z-index:2;border:none;
-          cursor:pointer}
- .vp-bigplay span{width:74px;height:74px;border-radius:50%;background:rgba(0,0,0,.55);
-          color:#fff;font-size:30px;display:flex;align-items:center;
-          justify-content:center;padding-left:6px}
- .vp-bigplay[hidden]{display:none}
- .vp-status{position:absolute;top:12px;left:50%;transform:translateX(-50%);
-          background:rgba(0,0,0,.66);color:#e6e6e6;font-size:13px;padding:6px 12px;
-          border-radius:8px;z-index:4;max-width:80%;text-align:center;opacity:0;
-          transition:opacity .2s}
- .vplayer:not(.waiting):not(.error) .vp-status{opacity:0}
- .vplayer.waiting .vp-status,.vplayer.error .vp-status{opacity:1}
- .vplayer.error .vp-status{color:#fca5a5}
- .vp-subtitle{position:absolute;left:0;right:0;bottom:78px;text-align:center;
-          color:#fff;font-size:clamp(14px,2.6vw,26px);line-height:1.35;
-          padding:0 8vw;pointer-events:none;z-index:2;white-space:pre-wrap;
-          text-shadow:0 2px 6px #000,0 0 3px #000}
- .vplayer.has-subs .vp-subtitle[hidden]{display:none}
- .vp-spinner{position:absolute;top:50%;left:50%;width:38px;height:38px;
-          margin:-19px 0 0 -19px;border:3px solid rgba(255,255,255,.25);
-          border-top-color:#fff;border-radius:50%;z-index:2;opacity:0;
-          transition:opacity .2s}
- .vplayer.waiting .vp-spinner{opacity:1;animation:vp-spin .8s linear infinite}
- @keyframes vp-spin{to{transform:rotate(360deg)}}
- .vplayer:fullscreen{padding:0}
- .share-modal{position:fixed;inset:0;background:rgba(5,7,10,.72);
-              display:flex;align-items:center;justify-content:center;
-              padding:16px;z-index:50}
- .share-modal[hidden]{display:none}
- .share-card{width:min(560px,100%);max-height:88vh;overflow:auto;
-             background:#171a21;border:1px solid #2b3240;border-radius:14px;
-             box-shadow:0 24px 60px rgba(0,0,0,.55)}
- .share-head{display:flex;align-items:center;gap:10px;padding:12px 16px;
-             border-bottom:1px solid #262b36}
- .share-head b{flex:1 1 auto;font-size:15px}
- .share-head .x{background:none;border:none;color:var(--muted);font-size:20px;
-                cursor:pointer;line-height:1;padding:2px 6px;border-radius:6px}
- .share-head .x:hover{background:#1d222c;color:#e6e6e6}
- .share-body{padding:16px}
- .share-body p.hint{margin:0 0 12px;color:var(--muted);font-size:13px}
- .share-body code{background:#12151b;border:1px solid #262b36;border-radius:4px;
-                  padding:1px 5px;font-size:12px;color:#cbd5e1}
- .share-body .row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
- .filebtn{display:inline-block;cursor:pointer;background:#1d222c;color:#e6e6e6;
-          border:1px solid #2b3240;border-radius:6px;padding:7px 12px;
-          font-size:13px}
- .filebtn:hover{background:#252b37}
- .filebtn input{display:none}
- .share-queue{list-style:none;margin:0 0 12px;padding:0;max-height:180px;
-              overflow:auto;border:1px solid #262b36;border-radius:8px;
-              background:#12151b}
- .share-queue li{padding:6px 10px;font-size:12.5px;color:#cbd5e1;
-                 border-bottom:1px solid #1b1f27;word-break:break-all}
- .share-queue li:last-child{border-bottom:none}
- .share-queue li.ok::after{content:" \u2713";color:#4ade80}
- .share-queue li.fail::after{content:" \u2717";color:#f87171}
- .share-progress{height:6px;background:#12151b;border-radius:99px;
-                 overflow:hidden;border:1px solid #262b36}
- .share-progress>div{height:100%;width:0;background:#2563eb;transition:width .2s}
- .share-status{margin-top:10px;font-size:13px;color:var(--muted);
-               min-height:20px;word-break:break-word}
- .share-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}
- .share-actions .hidden{display:none}
-"""
-
-SHARE_MODAL = """
-<div class="share-modal" id="share-modal" data-base="%%UPLOAD%%" hidden>
- <div class="share-card" role="dialog" aria-modal="true" aria-label="Share files">
-  <div class="share-head">
-   <b>\U0001F4E4 Share a file or folder</b>
-   <button class="x" id="share-close" type="button" title="Close">&times;</button>
-  </div>
-  <div class="share-body">
-   <p class="hint">Uploaded to <code id="share-target"></code></p>
-   <div class="row">
-    <label class="filebtn">Choose files
-     <input type="file" id="share-files" multiple>
-    </label>
-    <label class="filebtn">Choose folder
-     <input type="file" id="share-dir" webkitdirectory directory multiple>
-    </label>
-   </div>
-   <ul class="share-queue" id="share-queue"></ul>
-   <div class="share-progress"><div id="share-progress"></div></div>
-   <div class="share-status" id="share-status">Nothing selected.</div>
-   <div class="share-actions">
-    <a class="btn hidden" id="share-open" href="#" target="_blank"
-       rel="noopener">Open SHARED folder</a>
-    <button class="btn" id="share-start" type="button" disabled>Upload</button>
-   </div>
-  </div>
- </div>
-</div>
-<script src="/__static__/share.js"></script>
-"""
-
-# About and Debug logs open over the current page instead of replacing it.
-DIALOG_MODAL = """
-<div class="dlg" id="about-dialog" hidden>
- <div class="dlg-card" role="dialog" aria-modal="true" aria-label="About">
-  <div class="dlg-head">
-   <b>\u2139 About myFTP</b>
-   <button class="x" data-dlg-close type="button" title="Close">&times;</button>
-  </div>
-  <div class="dlg-body" id="about-body">Loading...</div>
- </div>
-</div>
-
-<div class="dlg" id="logs-dialog" hidden>
- <div class="dlg-card dlg-wide" role="dialog" aria-modal="true"
-      aria-label="Debug logs">
-  <div class="dlg-head">
-   <b>\U0001F4DC Debug logs</b>
-   <button class="x" data-dlg-close type="button" title="Close">&times;</button>
-  </div>
-  <div class="dlg-body">
-   <div class="logs-layout">
-    <div class="logs-files" id="logs-files"><p class="hint">Loading...</p></div>
-    <div class="logs-view">
-     <div class="logs-bar">
-      <span class="name" id="logs-name">-</span>
-      <a class="btn" id="logs-raw" href="#" target="_blank"
-         rel="noopener">Raw</a>
-      <a class="btn" id="logs-download" href="#">Download</a>
-     </div>
-     <pre id="logs-box">Loading...</pre>
-    </div>
-   </div>
-  </div>
- </div>
-</div>
-<script src="/__static__/dialogs.js"></script>
-"""
-
-DIALOG_CSS = """
- /* the header stays put while the page scrolls */
- .topbar{position:sticky;top:0;z-index:20}
- /* iOS 100vh ignores the browser toolbars, which used to make the page
-    scroll and push the header away on media pages */
- body.pdf,body.video{height:100dvh}
- html,body{overscroll-behavior:none}
- .pdf-stage,.vplayer,.viewer{overscroll-behavior:contain}
- /* folder view: the header stays put and the list scrolls underneath it, so
-    the page itself never scrolls (the iOS toolbar cannot push it away) */
- body:not(.pdf):not(.video){height:100dvh;overflow:hidden;
-                            display:flex;flex-direction:column}
- main{flex:1 1 auto;min-height:0;overflow-y:auto;width:100%;max-width:900px;
-      margin:0 auto;padding:16px 16px 40px}
- /* in-page dialogs (About, Logs) */
- .dlg{position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;
-      align-items:center;justify-content:center;padding:16px;z-index:60}
- .dlg[hidden]{display:none}
- .dlg-card{width:min(520px,100%);max-height:88vh;overflow:auto;
-           background:#171a21;border:1px solid #2b3240;border-radius:14px;
-           box-shadow:0 24px 60px rgba(0,0,0,.55);display:flex;
-           flex-direction:column}
- .dlg-card.dlg-wide{width:min(880px,100%)}
- .dlg-head{display:flex;align-items:center;gap:10px;padding:12px 16px;
-           border-bottom:1px solid #262b36}
- .dlg-head b{flex:1 1 auto;font-size:15px}
- .dlg-head .x{background:none;border:none;color:var(--muted);font-size:20px;
-              cursor:pointer;line-height:1;padding:2px 6px;border-radius:6px}
- .dlg-head .x:hover{background:#1d222c;color:#e6e6e6}
- .dlg-body{padding:16px;overflow:auto}
- .about-row{display:flex;gap:10px;font-size:13.5px;padding:4px 0}
- .about-row span:first-child{color:var(--muted);min-width:84px}
- .about-row span:last-child{word-break:break-all;color:#cbd5e1}
- .logs-layout{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
- .logs-files{flex:0 0 240px;max-height:52vh;overflow:auto;background:#12151b;
-             border:1px solid #262b36;border-radius:10px;padding:6px}
- .logs-files a{display:block;padding:6px 9px;border-radius:6px;color:var(--link);
-               text-decoration:none;font-size:13px;word-break:break-all}
- .logs-files a:hover{background:#1d222c}
- .logs-files a.current{background:#2563eb;color:#fff}
- .logs-files .meta{display:block;color:var(--muted);font-size:11.5px;
-                   padding:0 9px 6px}
- .logs-files a.current + .meta{color:#dbeafe}
- .logs-view{flex:1 1 380px;min-width:0;background:#12151b;
-            border:1px solid #262b36;border-radius:10px;overflow:hidden}
- .logs-bar{display:flex;gap:8px;align-items:center;padding:8px 10px;
-           border-bottom:1px solid #262b36;flex-wrap:wrap}
- .logs-bar .name{font-weight:600;font-size:13px;word-break:break-all;
-                 flex:1 1 120px}
- pre#logs-box{margin:0;padding:12px;max-height:46vh;overflow:auto;
-              font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;
-              white-space:pre-wrap;word-break:break-word;color:#cbd5e1}
- .dlg .btn{font-family:inherit}
- /* double-tap seek feedback in the video player */
- .vp-seek-hint{position:absolute;top:50%;transform:translateY(-50%);
-               display:flex;align-items:center;justify-content:center;
-               width:88px;height:88px;border-radius:50%;
-               background:rgba(0,0,0,.45);color:#fff;font-size:15px;
-               font-weight:600;opacity:0;pointer-events:none;z-index:3}
- .vp-seek-hint.show{animation:vpHint .6s ease-out}
- .vp-seek-hint.left{left:6%} .vp-seek-hint.right{right:6%}
- .vp-seek-hint.centre{left:50%;margin-left:-44px;font-size:34px}
-  @keyframes vpHint{0%{opacity:0;transform:translateY(-50%) scale(.8)}
-                    25%{opacity:1;transform:translateY(-50%) scale(1)}
-                   100%{opacity:0;transform:translateY(-50%) scale(1)}}
-"""
-
-# The custom video player: <video> plus its own controls, subtitles and an
-# ffmpeg transcode fallback for containers the browser cannot decode.
-VIDEO_TEMPLATE = """
-<div class="vplayer" id="vplayer">
- <video id="vp-video" playsinline preload="metadata"></video>
- <div class="vp-subtitle" id="vp-subs-overlay" hidden></div>
- <button class="vp-bigplay" id="vp-bigplay" type="button" title="Play">
-  <span>&#9654;</span>
- </button>
- <div class="vp-spinner" id="vp-spinner"></div>
- <div class="vp-status" id="vp-status">Loading video...</div>
- <div class="vp-seek-hint centre" id="vp-playhint">&#9654;</div>
- <div class="vp-controls">
-  <div class="vp-seek" id="vp-seek" role="slider" aria-label="Seek"
-       aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
-   <div class="vp-buffered" id="vp-buffered"></div>
-   <div class="vp-played" id="vp-played"></div>
-   <div class="vp-handle" id="vp-handle"></div>
-  </div>
-  <div class="vp-row">
-   <button class="vp-btn" id="vp-play" type="button" title="Play/Pause (space)">&#9654;</button>
-   <span class="vp-time"><span id="vp-cur">0:00</span> / <span id="vp-dur">0:00</span></span>
-   <span class="vp-spacer"></span>
-   <button class="vp-btn" id="vp-cc" type="button" title="Subtitles (c)">CC</button>
-   <select class="vp-select" id="vp-speed" title="Playback speed">
-    <option value="0.5">0.5x</option>
-    <option value="0.75">0.75x</option>
-    <option value="1" selected>1x</option>
-    <option value="1.25">1.25x</option>
-    <option value="1.5">1.5x</option>
-    <option value="2">2x</option>
-   </select>
-   <button class="vp-btn" id="vp-mute" type="button" title="Mute (m)">&#128266;</button>
-   <input class="vp-slider" id="vp-volume" type="range" min="0" max="1" step="0.05"
-          value="1" title="Volume">
-   <button class="vp-btn" id="vp-pip" type="button" title="Picture in picture">&#128447;</button>
-   <button class="vp-btn" id="vp-full" type="button" title="Fullscreen (f)">&#9974;</button>
-   <button class="vp-tag" id="vp-convert" type="button" hidden
-           title="Convert with ffmpeg for browsers that cannot play this container">
-    Convert with ffmpeg
-   </button>
-  </div>
- </div>
-</div>
-<script>
- window.VP_SRC = %%SRC%%;
- window.VP_SUBS = %%SUBS%% || null;
- window.VP_TRANSCODE = %%TRANSCODE%% || null;
- window.VP_NATIVE_SRC = %%NATIVE%% || null;
- window.VP_CONVERTED = %%CONVERTED%% === true;
-</script>
-<script src="/__static__/video-player.js"></script>
-"""
 
 
-def _with_share(template):
-    return (template.replace("</style>", SHARE_CSS + DIALOG_CSS + "</style>", 1)
-                    .replace("</body>",
-                             SHARE_MODAL + DIALOG_MODAL + "</body>", 1))
 
 
-for _name in ("PAGE_TEMPLATE", "VIEWER_TEMPLATE", "ABOUT_TEMPLATE",
-              "LOGS_TEMPLATE"):
+
+
     globals()[_name] = _with_share(globals()[_name])
 
 

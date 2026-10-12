@@ -1,4 +1,1 @@
-- [ ] Add download button for folders, on header when the folder is opened
-- [ ] group the files by date modified in the folder view Today, Yesterday, Last 7 Days, Last 30 Days, Last 90 Days, Older. all groups collapsible. No need to show the files like table view, just show with multiple columns of small icon + file name + size (dimmed) in each row, similar to Windows explorer small icons view.
-- [ ] remove the home, back & "..(up)" buttons in each folders and make the path in header clickable like breadcrumb to go to home and parent folders. make it a series of buttons seperated by "/", starting with "Home".
 - [ ] 

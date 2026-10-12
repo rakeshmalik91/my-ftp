@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/my-ftp.ico">
+<title>myFTP - %%NAME%%</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:column;
+     min-height:100vh;font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+ .topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36}
+ .topbar .brand{display:flex;align-items:center;gap:8px;color:#e6e6e6;
+                text-decoration:none;white-space:nowrap}
+ .topbar .brand:hover{text-decoration:none}
+ .topbar .brand .logo{width:22px;height:22px;display:block;border-radius:5px}
+ .topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:.4px}
+ .topbar .title{font-weight:600;word-break:break-all;flex:1 1 160px;min-width:0}
+ .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
+       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
+       background:#1d222c}
+ .btn:hover{background:#252b37;text-decoration:none}
+ .viewer{flex:1;display:flex;align-items:center;justify-content:center;padding:16px}
+ img{max-width:100%;max-height:calc(100vh - 90px);object-fit:contain}
+ video{max-width:100%;max-height:calc(100vh - 90px);width:auto;background:#000}
+ audio{width:min(600px,100%)}
+ iframe.pdf{width:100%;height:calc(100vh - 90px);border:none;background:#fff}
+ p{color:var(--muted)}
+ a.biglink{color:var(--link);text-decoration:none;border:1px solid #2b3240;
+           padding:12px 22px;border-radius:8px;font-size:17px;background:#1d222c;
+           display:none}
+ a.biglink:hover{background:#252b37}
+ .viewer.wrap{flex-direction:column;justify-content:flex-start}
+ /* in-page text editor */
+ .viewer.editview{display:flex;flex-direction:column;align-items:stretch;
+                  padding:0;min-height:0;overflow:hidden}
+ .editor{display:flex;flex-direction:column;width:100%;height:100%;
+         min-height:0;background:#12151b;border-left:1px solid #262b36;
+         border-right:1px solid #262b36}
+ .editor-bar,.editor-search{display:flex;gap:6px;align-items:center;
+         padding:6px 10px;background:#171a21;border-bottom:1px solid #262b36;
+         flex-wrap:wrap}
+ .editor-bar .ed-info{font-weight:600;font-size:13px;word-break:break-all;
+         min-width:0;flex:1 1 auto}
+ .editor-bar .ed-info:empty{display:none}
+ .editor-search .ed-find{flex:1 1 160px;min-width:0;background:#12151b;
+         color:var(--fg);border:1px solid #2b3240;border-radius:6px;
+         padding:5px 8px;font-size:13px;font-family:inherit}
+ .editor-search .ed-count{color:var(--muted);font-size:12.5px;white-space:nowrap}
+ .editor-body{flex:1 1 auto;display:flex;min-height:0;overflow:hidden}
+ .ed-gutter{margin:0;padding:10px 8px 10px 12px;text-align:right;
+         user-select:none;-webkit-user-select:none;overflow:hidden;
+         color:#5b6474;background:#0f1218;border-right:1px solid #262b36;
+         font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;
+         white-space:pre;flex:0 0 auto}
+ .ed-text{flex:1 1 auto;min-width:0;margin:0;padding:10px 12px;border:none;
+         resize:none;outline:none;background:#12151b;color:#e6e6e6;
+         font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;
+         overflow:auto;white-space:pre}
+ .ed-text::selection{background:#264f78}
+ .editor-status{padding:5px 12px;font-size:12px;color:var(--muted);
+         background:#171a21;border-top:1px solid #262b36}
+ /* PDF.js: full-width toolbar + scrolling stage, unlike the centred .viewer */
+ .viewer.pdfview{display:flex;flex-direction:column;align-items:stretch;
+                 padding:0;min-height:0}
+ .pdf-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+              width:100%;box-sizing:border-box;
+              padding:8px 16px;background:#171a21;border-bottom:1px solid #262b36}
+ .pdf-toolbar[hidden]{display:none}
+ .tbtn{background:#1d222c;color:var(--fg);border:1px solid #2b3240;
+       border-radius:6px;padding:4px 10px;font-size:14px;cursor:pointer;line-height:1.4}
+ .tbtn:hover{background:#252b37}
+ .tbtn:disabled{opacity:.45;cursor:default}
+ .tpage{width:52px;background:#12151b;color:var(--fg);border:1px solid #2b3240;
+        border-radius:6px;padding:4px 6px;text-align:center;font-size:14px}
+ .tsep,.tgap{color:var(--muted)}
+ .tgap{flex:1 1 auto}
+ .pdf-stage{flex:1 1 auto;display:flex;justify-content:center;
+            overflow-y:auto;overflow-x:hidden;min-height:0;min-width:0;
+            background:#0b0d11;padding:12px}
+ #pdf-pages{display:flex;flex-direction:column;align-items:center;gap:14px;
+            width:100%;max-width:100%;margin:0 auto}
+ .pdf-page{position:relative;background:#fff;box-shadow:0 0 0 1px #262b36}
+ .pdf-page canvas{display:block;width:100%;height:100%}
+ .pdf-loading{color:var(--muted);padding:40px 0}
+ .pdf-fallback{color:var(--fg);text-align:center;padding:40px 16px}
+ .pdf-fallback[hidden]{display:none}
+ .pdf-fallback a.biglink{display:inline-block;margin-top:12px}
+ /* the fluid PDF view owns the whole viewport so the stage is what scrolls */
+ body.pdf{height:100vh;overflow:hidden}
+ /* video pages do the same: the player always fits under the header */
+ body.video,body.text{height:100vh;overflow:hidden}
+ .viewer.videoview{display:flex;padding:0;min-height:0;flex:1 1 auto}
+ .viewer.videoview .vplayer{width:100%;height:100%;max-height:100%}
+ </style>
+  </head>
+  <body class="%%BODYCLASS%%">
+   <header class="topbar">
+   %%CRUMBS%%
+   <span class="spacer"></span>
+   <div class="header-actions" id="header-actions">
+   %%OPEN%%
+    <a class="btn" href="%%HREF%%?raw=1" download>Download</a>
+    %%ACTIONS%%
+   </div>
+   <button class="hamburger" id="hamburger" type="button"
+           title="Menu" aria-label="Menu">📂 <span class="btn-text">Menu</span>
+   </button>
+    </header>
+    <div class="viewer%%VCLASS%%">%%MEDIA%%</div>
+ </body>
+  </html>

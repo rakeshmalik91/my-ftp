@@ -1,8 +1,12 @@
 # generated / local files
 __pycache__/
 *.py[cod]
-scripts/logs/
+
 assets/tray-config.json
 assets/view-config.json
 !assets/icon.png
 !assets/my-ftp.ico
+
+*.log
+logs/
+!logs/.gitkeep

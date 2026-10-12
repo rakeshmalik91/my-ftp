@@ -34,7 +34,7 @@ import traceback
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))          # project root
 SCRIPTS_DIR = os.path.join(SCRIPT_DIR, "scripts")
 ASSETS_DIR = os.path.join(SCRIPT_DIR, "assets")
-LOG_DIR = os.path.join(SCRIPTS_DIR, "logs")
+LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
 SERVE_PY = os.path.join(SCRIPTS_DIR, "serve.py")
 CONFIG_PATH = os.path.join(ASSETS_DIR, "tray-config.json")
 ICON_FILE = os.path.join(ASSETS_DIR, "my-ftp.ico")
@@ -345,9 +345,9 @@ class TrayApp(QSystemTrayIcon):
 
         self.act_open = QAction(emoji_icon(chr(0x1F310)), "Open in browser", self)
         self.act_open.triggered.connect(self.open_browser)
-        self.act_start = QAction(emoji_icon(chr(0x25B6)), "Start server", self)
+        self.act_start = QAction(emoji_icon(chr(0x25B6) + chr(0xFE0F)), "Start server", self)
         self.act_start.triggered.connect(self.start_server)
-        self.act_stop = QAction(emoji_icon(chr(0x23F9)), "Stop server", self)
+        self.act_stop = QAction(emoji_icon(chr(0x23F9) + chr(0xFE0F)), "Stop server", self)
         self.act_stop.triggered.connect(self.stop_server)
         self.act_restart = QAction(emoji_icon(chr(0x1F504)), "Restart myFTP", self)
         self.act_restart.triggered.connect(self.restart_app)
@@ -355,9 +355,9 @@ class TrayApp(QSystemTrayIcon):
         self.act_prefs.triggered.connect(self.show_preferences)
         self.act_log = QAction(emoji_icon(chr(0x1F4DC)), "Open debug log", self)
         self.act_log.triggered.connect(self.open_log)
-        self.act_about = QAction(emoji_icon(chr(0x2139)), "About", self)
+        self.act_about = QAction(emoji_icon(chr(0x2139) + chr(0xFE0F)), "About", self)
         self.act_about.triggered.connect(self.show_about)
-        self.act_exit = QAction(emoji_icon(chr(0x2716)), "Exit", self)
+        self.act_exit = QAction(emoji_icon(chr(0x274C)), "Exit", self)
         self.act_exit.triggered.connect(self.exit_app)
 
         menu = QMenu()
@@ -371,7 +371,7 @@ class TrayApp(QSystemTrayIcon):
             "QMenu::item:pressed{background-color:#1d4ed8;}"
             "QMenu::item:disabled{color:#6b7280;}"
             "QMenu::item:disabled:selected{background-color:#2b3240;color:#6b7280;}"
-            "QMenu::separator{height:9px;margin:5px 4px;background:#2b3240;}")
+            "QMenu::separator{height:1px;margin:6px 8px;background:#2b3240;}")
         menu.addAction(self.act_open)
         menu.addSeparator()
         menu.addAction(self.act_start)

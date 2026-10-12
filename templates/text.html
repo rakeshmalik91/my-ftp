@@ -1,0 +1,31 @@
+
+<div class="editor" id="editor">
+ <div class="editor-bar">
+  <span class="ed-info" id="ed-info"></span>
+  <span class="spacer"></span>
+  <button class="tbtn" id="ed-wrap" type="button" title="Toggle word wrap">Wrap</button>
+  <button class="tbtn" id="ed-fontminus" type="button" title="Smaller text">A-</button>
+  <button class="tbtn" id="ed-fontplus" type="button" title="Bigger text">A+</button>
+  <button class="tbtn" id="ed-copy" type="button" title="Copy everything">Copy</button>
+  <button class="tbtn" id="ed-download" type="button" title="Download">📥</button>
+ </div>
+ <div class="editor-search" id="editor-search" hidden>
+  <input class="ed-find" id="ed-find" type="text" placeholder="Find  (Ctrl+F)"
+         spellcheck="false">
+  <span class="ed-count" id="ed-count">0 / 0</span>
+  <button class="tbtn" id="ed-prev" type="button" title="Previous match">🔼</button>
+  <button class="tbtn" id="ed-next" type="button" title="Next match">🔽</button>
+  <button class="tbtn" id="ed-findclose" type="button" title="Close">❌</button>
+ </div>
+ <div class="editor-body">
+  <pre class="ed-gutter" id="ed-gutter" aria-hidden="true"></pre>
+  <textarea class="ed-text" id="ed-text" readonly spellcheck="false"
+            wrap="off"></textarea>
+ </div>
+ <div class="editor-status" id="ed-status"></div>
+</div>
+<script>
+ window.ED_SRC = %%EDSRC%%;
+ window.ED_NAME = %%EDNAME%%;
+</script>
+<script src="/__static__/text-editor.js"></script>

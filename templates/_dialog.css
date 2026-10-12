@@ -1,0 +1,127 @@
+
+ /* the header stays put while the page scrolls */
+ .topbar{position:sticky;top:0;z-index:20}
+ /* hamburger menu (shared by every page so buttons never fall back to the
+    browser's default white background) */
+ .hamburger{display:none;background:#1d222c;border:1px solid #2b3240;
+            color:var(--fg);border-radius:6px;padding:5px 11px;font-size:16px;
+            line-height:1;cursor:pointer}
+ .hamburger:hover{background:#252b37}
+ .btn-text{display:none}
+ .spacer{flex:1 1 auto}
+ /* "URL copied" toast (touch devices cannot see title tooltips); the
+    animation carries its own timeout so it always fades away */
+ .copy-toast{position:fixed;left:50%;bottom:30px;display:flex;align-items:center;
+             gap:9px;transform:translateX(-50%);background:#0f1218;color:#e6e6e6;
+             border:1px solid #2b3240;border-radius:999px;padding:9px 18px;
+             font-size:13.5px;font-weight:600;white-space:nowrap;z-index:99;
+             box-shadow:0 10px 30px rgba(0,0,0,.55);opacity:0;pointer-events:none}
+ .copy-toast .ck{color:#4ade80;font-weight:700}
+ .copy-toast.show{animation:copyToast 1.8s ease forwards}
+ @keyframes copyToast{
+   0%{opacity:0;transform:translate(-50%,12px)}
+   10%{opacity:1;transform:translate(-50%,0)}
+   78%{opacity:1;transform:translate(-50%,0)}
+   100%{opacity:0;transform:translate(-50%,8px)}
+ }
+ .sortlabel{display:none}
+ /* desktop: header buttons inline */
+ @media (min-width:861px){
+   .header-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+ }
+ /* phones/tablets: the buttons collapse into a hamburger, flush left and
+    indented; ".ra" anchors the menu to the right edge instead */
+ @media (max-width:860px){
+   .topbar{position:relative}
+   .header-actions{display:none;position:absolute;top:calc(100% + 4px);
+                   right:8px;z-index:40;flex-direction:column;
+                   align-items:stretch;gap:6px;width:max-content;
+                   min-width:220px;max-width:calc(100vw - 24px);padding:10px;
+                   background:#171a21;border:1px solid #2b3240;border-radius:10px;
+                   box-shadow:0 14px 34px rgba(0,0,0,.5)}
+   .header-actions.open{display:flex}
+   /* every entry flush left, icon and text in a straight column */
+   .header-actions .btn,.header-actions .crumb,.header-actions .sortbox{
+                   display:inline-flex;align-items:center;gap:8px;
+                   justify-content:flex-start;text-align:left;width:100%}
+   .header-actions .btn-text{display:inline}
+   /* the sort row gets its "Order by" label and the arrow ships it */
+   .header-actions .sortlabel{display:inline;color:var(--muted);
+                              font-size:13px;white-space:nowrap}
+   .hamburger{display:inline-flex}
+ }
+ /* breadcrumbs (folder and file pages) */
+ .crumb{color:var(--link);text-decoration:none;border:1px solid #2b3240;
+        background:#1d222c;border-radius:6px;padding:4px 10px;font-size:13px;
+        white-space:nowrap;display:inline-flex;align-items:center;gap:6px;
+        max-width:38vw;overflow:hidden;text-overflow:ellipsis}
+ .crumb:hover{background:#252b37}
+ .crumb.current{color:#e6e6e6;background:#12151b;border-color:#262b36;
+               font-weight:600}
+ .crumb.brand .logo{width:18px;height:18px;display:block;border-radius:4px}
+ .crumb .cicon{font-size:15px;line-height:1}
+ .crumb.back{padding:4px 9px}
+ .crumb.back .bicon{font-size:16px;line-height:1}
+ .csep{color:var(--muted);padding:0 1px}
+ /* iOS 100vh ignores the browser toolbars, which used to make the page
+    scroll and push the header away on media pages */
+ body.pdf,body.video,body.text{height:100dvh}
+ html,body{overscroll-behavior:none}
+ .pdf-stage,.vplayer,.viewer{overscroll-behavior:contain}
+ /* folder view: the header stays put and the list scrolls underneath it, so
+    the page itself never scrolls (the iOS toolbar cannot push it away) */
+ body:not(.pdf):not(.video){height:100dvh;overflow:hidden;
+                            display:flex;flex-direction:column}
+ main{flex:1 1 auto;min-height:0;overflow-y:auto;width:100%;max-width:900px;
+      margin:0 auto;padding:16px 16px 40px}
+ /* in-page dialogs (About, Logs) */
+ .dlg{position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;
+      align-items:center;justify-content:center;padding:16px;z-index:60}
+ .dlg[hidden]{display:none}
+ .dlg-card{width:min(520px,100%);max-height:88vh;overflow:auto;
+           background:#171a21;border:1px solid #2b3240;border-radius:14px;
+           box-shadow:0 24px 60px rgba(0,0,0,.55);display:flex;
+           flex-direction:column}
+ .dlg-card.dlg-wide{width:min(880px,100%)}
+ .dlg-head{display:flex;align-items:center;gap:10px;padding:12px 16px;
+           border-bottom:1px solid #262b36}
+ .dlg-head b{flex:1 1 auto;font-size:15px}
+ .dlg-head .x{background:none;border:none;color:var(--muted);font-size:20px;
+              cursor:pointer;line-height:1;padding:2px 6px;border-radius:6px}
+ .dlg-head .x:hover{background:#1d222c;color:#e6e6e6}
+ .dlg-body{padding:16px;overflow:auto}
+ .about-row{display:flex;gap:10px;font-size:13.5px;padding:4px 0}
+ .about-row span:first-child{color:var(--muted);min-width:84px}
+ .about-row span:last-child{word-break:break-all;color:#cbd5e1}
+ .logs-layout{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+ .logs-files{flex:0 0 240px;max-height:52vh;overflow:auto;background:#12151b;
+             border:1px solid #262b36;border-radius:10px;padding:6px}
+ .logs-files a{display:block;padding:6px 9px;border-radius:6px;color:var(--link);
+               text-decoration:none;font-size:13px;word-break:break-all}
+ .logs-files a:hover{background:#1d222c}
+ .logs-files a.current{background:#2563eb;color:#fff}
+ .logs-files .meta{display:block;color:var(--muted);font-size:11.5px;
+                   padding:0 9px 6px}
+ .logs-files a.current + .meta{color:#dbeafe}
+ .logs-view{flex:1 1 380px;min-width:0;background:#12151b;
+            border:1px solid #262b36;border-radius:10px;overflow:hidden}
+ .logs-bar{display:flex;gap:8px;align-items:center;padding:8px 10px;
+           border-bottom:1px solid #262b36;flex-wrap:wrap}
+ .logs-bar .name{font-weight:600;font-size:13px;word-break:break-all;
+                 flex:1 1 120px}
+ pre#logs-box{margin:0;padding:12px;max-height:46vh;overflow:auto;
+              font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;
+              white-space:pre-wrap;word-break:break-word;color:#cbd5e1}
+ .dlg .btn{font-family:inherit}
+ /* double-tap seek feedback in the video player */
+ .vp-seek-hint{position:absolute;top:50%;transform:translateY(-50%);
+               display:flex;align-items:center;justify-content:center;
+               width:88px;height:88px;border-radius:50%;
+               background:rgba(0,0,0,.45);color:#fff;font-size:15px;
+               font-weight:600;opacity:0;pointer-events:none;z-index:3}
+ .vp-seek-hint.show{animation:vpHint .6s ease-out}
+ .vp-seek-hint.left{left:6%} .vp-seek-hint.right{right:6%}
+ .vp-seek-hint.centre{left:50%;margin-left:-44px;font-size:34px}
+  @keyframes vpHint{0%{opacity:0;transform:translateY(-50%) scale(.8)}
+                    25%{opacity:1;transform:translateY(-50%) scale(1)}
+                   100%{opacity:0;transform:translateY(-50%) scale(1)}}

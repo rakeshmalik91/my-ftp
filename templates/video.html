@@ -1,0 +1,50 @@
+
+<div class="vplayer" id="vplayer">
+ <video id="vp-video" playsinline preload="metadata"></video>
+ <div class="vp-subtitle" id="vp-subs-overlay" hidden></div>
+ <button class="vp-bigplay" id="vp-bigplay" type="button" title="Play">
+  <span>▶️</span>
+ </button>
+ <div class="vp-spinner" id="vp-spinner"></div>
+ <div class="vp-status" id="vp-status">Loading video...</div>
+ <div class="vp-seek-hint centre" id="vp-playhint">▶️</div>
+ <div class="vp-controls">
+  <div class="vp-seek" id="vp-seek" role="slider" aria-label="Seek"
+       aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+   <div class="vp-buffered" id="vp-buffered"></div>
+   <div class="vp-played" id="vp-played"></div>
+   <div class="vp-handle" id="vp-handle"></div>
+  </div>
+  <div class="vp-row">
+   <button class="vp-btn" id="vp-play" type="button" title="Play/Pause (space)">▶️</button>
+   <span class="vp-time"><span id="vp-cur">0:00</span> / <span id="vp-dur">0:00</span></span>
+   <span class="vp-spacer"></span>
+   <button class="vp-btn" id="vp-cc" type="button" title="Subtitles (c)">CC</button>
+   <select class="vp-select" id="vp-speed" title="Playback speed">
+    <option value="0.5">0.5x</option>
+    <option value="0.75">0.75x</option>
+    <option value="1" selected>1x</option>
+    <option value="1.25">1.25x</option>
+    <option value="1.5">1.5x</option>
+    <option value="2">2x</option>
+   </select>
+   <button class="vp-btn" id="vp-mute" type="button" title="Mute (m)">🔉</button>
+   <input class="vp-slider" id="vp-volume" type="range" min="0" max="1" step="0.05"
+          value="1" title="Volume">
+   <button class="vp-btn" id="vp-pip" type="button" title="Picture in picture">🖼</button>
+   <button class="vp-btn" id="vp-full" type="button" title="Fullscreen (f)">🖥</button>
+   <button class="vp-tag" id="vp-convert" type="button" hidden
+           title="Convert with ffmpeg for browsers that cannot play this container">
+    Convert with ffmpeg
+   </button>
+   </div>
+  </div>
+ </div>
+<script>
+ window.VP_SRC = %%SRC%%;
+ window.VP_SUBS = %%SUBS%% || null;
+ window.VP_TRANSCODE = %%TRANSCODE%% || null;
+ window.VP_NATIVE_SRC = %%NATIVE%% || null;
+ window.VP_CONVERTED = %%CONVERTED%% === true;
+</script>
+<script src="/__static__/video-player.js"></script>

@@ -1,0 +1,208 @@
+/* myFTP details pane for the folder view: preview + metadata, selection
+   instead of navigation while it is open. */
+(function () {
+  "use strict";
+
+  var KEY = "myftp.panel";
+  var panel = document.getElementById("details-panel");
+  var body = document.body;
+  if (!panel) return;
+
+  var preview = document.getElementById("dp-preview");
+  var nameEl = document.getElementById("dp-name");
+  var typeEl = document.getElementById("dp-type");
+  var sizeEl = document.getElementById("dp-size");
+  var createdEl = document.getElementById("dp-created");
+  var modifiedEl = document.getElementById("dp-modified");
+  var pathEl = document.getElementById("dp-path");
+  var openBtn = document.getElementById("dp-open");
+  var downloadBtn = document.getElementById("dp-download");
+  var toggleBtn = document.getElementById("dp-toggle");
+  var closeBtn = document.getElementById("dp-close");
+  var emptyEl = document.getElementById("dp-empty");
+
+  var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  var selected = null;
+
+  function isOpen() { return !panel.hidden; }
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    body.classList.toggle("panel-open", open);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle("active", open);
+      toggleBtn.setAttribute("aria-pressed", open ? "true" : "false");
+    }
+    try { localStorage.setItem(KEY, open ? "1" : "0"); } catch (e) {}
+    if (open && !selected) selectFirst();
+  }
+
+  function human(bytes) {
+    if (bytes === "" || bytes === null || bytes === undefined) return "-";
+    bytes = Number(bytes);
+    if (isNaN(bytes)) return "-";
+    if (bytes < 1024) return bytes + " bytes";
+    var units = ["KB", "MB", "GB", "TB"];
+    var value = bytes / 1024, i = 0;
+    while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+    return value.toFixed(value < 10 ? 2 : 1) + " " + units[i] + " (" +
+      bytes.toLocaleString() + " bytes)";
+  }
+
+  function clearDetails() {
+    selected = null;
+    if (nameEl) nameEl.textContent = "";
+    if (emptyEl) emptyEl.hidden = false;
+    if (preview) preview.innerHTML = "";
+    if (openBtn) openBtn.disabled = true;
+    if (downloadBtn) downloadBtn.disabled = true;
+    var rows = panel.querySelectorAll(".dp-body .dp-value");
+    for (var i = 0; i < rows.length; i++) rows[i].textContent = "-";
+    var tiles = document.querySelectorAll(".tile.selected");
+    for (var j = 0; j < tiles.length; j++) tiles[j].classList.remove("selected");
+  }
+
+  function select(tile) {
+    if (!tile) return;
+    var prev = document.querySelectorAll(".tile.selected");
+    for (var i = 0; i < prev.length; i++) prev[i].classList.remove("selected");
+    tile.classList.add("selected");
+    selected = tile;
+
+    if (emptyEl) emptyEl.hidden = true;
+    if (nameEl) nameEl.textContent = tile.dataset.name || "";
+    var isDir = tile.dataset.dir === "1";
+    if (typeEl) typeEl.textContent = tile.dataset.type || "-";
+    if (sizeEl) sizeEl.textContent = isDir ? "-" : human(tile.dataset.size);
+    if (createdEl) createdEl.textContent = tile.dataset.created || "-";
+    if (modifiedEl) modifiedEl.textContent = tile.dataset.modified || "-";
+    if (pathEl) {
+      pathEl.textContent = decodeURIComponent(tile.dataset.href || "").split("?")[0];
+    }
+    if (preview) {
+      preview.innerHTML = "";
+      var href = tile.dataset.href || "";
+      var kind = tile.dataset.kind;
+      var icon = tile.querySelector(".ticon");
+      if (kind === "image") {
+        var img = document.createElement("img");
+        img.src = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1");
+        img.alt = "";
+        preview.appendChild(img);
+      } else if (kind === "video") {
+        var vid = document.createElement("video");
+        vid.src = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1");
+        vid.controls = true;
+        vid.preload = "metadata";
+        preview.appendChild(vid);
+      } else if (icon) {
+        var big = document.createElement("span");
+        big.className = "dp-icon";
+        big.textContent = icon.textContent;
+        preview.appendChild(big);
+      }
+      var ext = (tile.dataset.name || "").split(".").pop();
+      if (ext && ext !== tile.dataset.name) {
+        var badge = document.createElement("span");
+        badge.className = "dp-ext";
+        badge.textContent = "." + ext.toLowerCase();
+        preview.appendChild(badge);
+      }
+    }
+    if (openBtn) {
+      openBtn.disabled = false;
+      openBtn.textContent = isDir ? "Open folder" : "Open";
+    }
+    if (downloadBtn) downloadBtn.disabled = false;
+  }
+
+  function selectFirst() {
+    var tiles = document.querySelectorAll(".tile");
+    for (var i = 0; i < tiles.length; i++) {
+      if (tiles[i].offsetParent !== null) { select(tiles[i]); return; }
+    }
+    clearDetails();
+  }
+
+  function openSelected() {
+    if (!selected) return;
+    window.location.href = selected.dataset.href;
+  }
+
+  /* tile interactions: one click selects, a double click opens (desktop) */
+  document.addEventListener("click", function (e) {
+    var tile = e.target.closest ? e.target.closest(".tile") : null;
+    if (!tile) return;
+    if (!isOpen()) return;
+    e.preventDefault();
+    select(tile);
+  });
+
+  /* Desktop: double click opens the selected item. */
+  document.addEventListener("dblclick", function (e) {
+    var tile = e.target.closest ? e.target.closest(".tile") : null;
+    if (!tile || !isOpen()) return;
+    e.preventDefault();
+    select(tile);
+    openSelected();
+  });
+
+  /* Touch: mobile browsers do not always emit dblclick, so detect a quick
+     double tap on the same tile by hand. */
+  var lastTap = { time: 0, index: -1 };
+  var tileList = function () {
+    return Array.prototype.slice.call(
+      document.querySelectorAll(".grid .tile"));
+  };
+  document.addEventListener("touchend", function (e) {
+    if (e.changedTouches.length !== 1) return;
+    var target = e.target;
+    var tile = target && target.closest ? target.closest(".tile") : null;
+    if (!tile || !isOpen()) return;
+    var index = tileList().indexOf(tile);
+    var now = Date.now();
+    if (lastTap.index === index && now - lastTap.time < 400) {
+      e.preventDefault();
+      lastTap.time = 0;
+      lastTap.index = -1;
+      select(tile);
+      openSelected();
+      return;
+    }
+    lastTap.time = now;
+    lastTap.index = index;
+  }, { passive: false });
+
+  if (openBtn) openBtn.addEventListener("click", openSelected);
+  if (downloadBtn) downloadBtn.addEventListener("click", function () {
+    if (selected) window.location.href = selected.dataset.href + "?raw=1";
+  });
+  if (closeBtn) closeBtn.addEventListener("click", function () { setOpen(false); });
+  if (toggleBtn) toggleBtn.addEventListener("click", function () { setOpen(!isOpen()); });
+
+  /* keyboard: arrows move the selection, Enter opens */
+  document.addEventListener("keydown", function (e) {
+    if (!isOpen()) return;
+    var tag = e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    var tiles = Array.prototype.slice.call(
+      document.querySelectorAll(".grid .tile"));
+    var at = tiles.indexOf(selected);
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+      e.preventDefault();
+      select(tiles[Math.min(tiles.length - 1, at + 1)]);
+    } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      select(tiles[Math.max(0, at - 1)]);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      openSelected();
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  });
+
+  var stored = null;
+  try { stored = localStorage.getItem(KEY); } catch (e) {}
+  setOpen(stored !== "0");
+})();

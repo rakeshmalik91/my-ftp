@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/my-ftp.ico">
+<title>%%TITLE%%</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+     font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+ .topbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36;
+         row-gap:4px}
+ .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
+       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
+       background:#1d222c}
+ .btn:hover{background:#252b37;text-decoration:none}
+ .spacer{flex:1 1 auto}
+ /* grouped icon view */
+ .groups{display:flex;flex-direction:column;gap:10px}
+ details.group{background:var(--card);border:1px solid #262b36;
+               border-radius:10px;overflow:hidden}
+ details.group>summary{display:flex;align-items:center;gap:8px;cursor:pointer;
+        list-style:none;padding:9px 12px;font-size:13px;color:var(--muted);
+        font-weight:600;letter-spacing:.4px;text-transform:uppercase}
+ details.group>summary::-webkit-details-marker{display:none}
+ details.group>summary:hover{background:#1d222c}
+ details.group>summary .chev{width:10px;height:10px;display:inline-block;
+        border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);
+        transform:rotate(45deg);transition:transform .15s}
+ details.group[open]>summary .chev{transform:rotate(225deg)}
+ details.group>summary .gname{color:#e6e6e6}
+ details.group>summary .gcount{font-weight:500;color:var(--muted);
+        font-size:12px;background:#12151b;border:1px solid #262b36;
+        border-radius:99px;padding:0 8px}
+ /* the folder view uses the whole page width */
+ /* folder view: listing + optional details pane, full page width */
+ .layout{display:flex;flex:1 1 auto;min-height:0}
+ .listing{flex:1 1 auto;min-width:0;overflow-y:auto;padding:16px 20px 48px}
+ .details-panel{flex:0 0 320px;max-width:90vw;overflow-y:auto;background:#171a21;
+                display:flex;flex-direction:column;position:sticky;top:0;
+                align-self:flex-start;height:100%;max-height:100%}
+ .details-panel[hidden]{display:none}
+ .dp-head{display:flex;align-items:center;gap:8px;padding:10px 12px;
+          border-bottom:1px solid #262b36}
+ .dp-head b{flex:1 1 auto;font-size:13px;letter-spacing:.4px;
+           text-transform:uppercase;color:var(--muted)}
+ .dp-head .x{background:none;border:none;color:var(--muted);font-size:20px;
+             cursor:pointer;line-height:1;padding:2px 6px;border-radius:6px}
+ .dp-head .x:hover{background:#1d222c;color:#e6e6e6}
+ .dp-preview{display:flex;flex-direction:column;align-items:center;gap:8px;
+             padding:16px 12px;border-bottom:1px solid #262b36;min-height:120px;
+             justify-content:center}
+ .dp-preview img{max-width:100%;max-height:220px;object-fit:contain;
+                 border-radius:8px;background:#0b0d11}
+ .dp-preview video{max-width:100%;max-height:220px;background:#000;
+                   border-radius:8px}
+ .dp-preview .dp-icon{font-size:56px;line-height:1}
+ .dp-preview .dp-ext{font-size:11px;color:var(--muted);border:1px solid #2b3240;
+                     border-radius:99px;padding:1px 8px}
+ .dp-rows{border-bottom:1px solid #262b36;padding:6px 0}
+ .dp-row{display:flex;gap:10px;padding:5px 12px;font-size:13px}
+ .dp-row span{color:var(--muted);flex:0 0 76px}
+ .dp-row b{font-weight:500;word-break:break-all;min-width:0}
+ .dp-empty{margin:0;padding:14px 12px;color:var(--muted);font-size:13px}
+ .dp-empty[hidden]{display:none}
+ .dp-actions{margin-top:auto;display:flex;gap:8px;padding:12px;
+             border-top:1px solid #262b36}
+  /* phones: the header buttons collapse into a hamburger, flush left and
+     indented; ".ra" anchors the menu to the right edge instead */
+  @media (max-width:860px){
+   .layout{flex-direction:column}
+   .listing{order:1;flex:1 1 auto;padding:12px 12px 24px}
+   .details-panel{order:2;position:sticky;bottom:0;top:auto;flex:0 0 auto;
+                  width:100%;max-width:none;height:auto;max-height:62vh;
+                  border-left:none;border-top:1px solid #262b36;
+                  border-radius:12px 12px 0 0}
+  }
+  .dp-actions .btn:disabled{opacity:.45;cursor:default}
+  .tile.selected{background:#2563eb;color:#fff}
+  .tile.selected .tsize,.tile.selected:hover{color:#e6e6e6}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+        gap:2px 8px;padding:6px 10px 12px}
+ .tile{display:flex;align-items:center;gap:8px;padding:5px 7px;
+       border-radius:6px;text-decoration:none;color:var(--fg);min-width:0;
+       touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+       user-select:none;-webkit-user-select:none}
+ .tile:hover{background:#1d222c;text-decoration:none}
+ .ticon{font-size:17px;line-height:1;flex:0 0 auto}
+ .tname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+        white-space:nowrap;font-size:13.5px}
+ .tsize{flex:0 0 auto;color:var(--muted);font-size:11.5px;white-space:nowrap}
+ .empty{color:var(--muted);padding:24px 4px;text-align:center}
+ /* compact sort control */
+ .sortbox{display:inline-flex;align-items:center;gap:0;border:1px solid #2b3240;
+          border-radius:6px;overflow:hidden;background:#1d222c}
+ .sortsel{appearance:none;-webkit-appearance:none;background:#1d222c;color:var(--fg);
+          border:none;padding:5px 8px;font-size:13px;font-family:inherit;
+          cursor:pointer;outline:none}
+ .sortsel:hover{background:#252b37}
+ .sortdir{color:var(--link);text-decoration:none;padding:5px 9px;font-size:12px;
+          background:#12151b;border-left:1px solid #2b3240}
+ .sortdir:hover{background:#252b37}
+ </style>
+ </head>
+ <body>
+  <header class="topbar">
+  %%CRUMBS%%
+  <span class="spacer"></span>
+  <div class="header-actions" id="header-actions">
+  %%SORTBOX%%
+  %%FOLDERDL%%
+  %%ACTIONS%%
+  <button class="btn" id="dp-toggle" type="button" title="Toggle the details pane">
+   📋 <span class="btn-text">Details</span>
+  </button>
+  </div>
+  <button class="hamburger" id="hamburger" type="button"
+          title="Menu" aria-label="Menu">📂 <span class="btn-text">Menu</span>
+  </button>
+  </header>
+  <div class="layout">
+  <div class="listing">
+   <div class="groups">
+   %%GROUPS%%
+   </div>
+  </div>
+  <aside class="details-panel" id="details-panel" hidden>
+   <div class="dp-head">
+    <b>ℹ️ Details</b>
+    <button class="x" id="dp-close" type="button" title="Close">&times;</button>
+   </div>
+   <div class="dp-preview" id="dp-preview"></div>
+   <div class="dp-rows">
+    <div class="dp-row"><span>Name</span><b class="dp-value" id="dp-name"></b></div>
+    <div class="dp-row"><span>Type</span><b class="dp-value" id="dp-type">-</b></div>
+    <div class="dp-row"><span>Size</span><b class="dp-value" id="dp-size">-</b></div>
+    <div class="dp-row"><span>Created</span><b class="dp-value" id="dp-created">-</b></div>
+    <div class="dp-row"><span>Modified</span><b class="dp-value" id="dp-modified">-</b></div>
+    <div class="dp-row"><span>Path</span><b class="dp-value" id="dp-path">-</b></div>
+   </div>
+   <p class="dp-empty" id="dp-empty">Select a file to see its details.</p>
+   <div class="dp-actions">
+    <button class="btn" id="dp-open" type="button" disabled>Open</button>
+    <button class="btn" id="dp-download" type="button" disabled>📥 Download</button>
+   </div>
+  </aside>
+  </div>
+ <script>
+  (function () {
+    var KEY = "myftp.sort";
+    var GK = "myftp.groups";
+    var params = new URLSearchParams(location.search);
+    var current = (params.get("sort") || "name") + ":" + (params.get("order") || "asc");
+    var stored = null;
+    try { stored = localStorage.getItem(KEY); } catch (e) {}
+
+    /* this browser's own sort wins over the server-side default */
+    if (stored && stored !== current) {
+      var parts = stored.split(":");
+      var q = new URLSearchParams();
+      q.set("sort", parts[0] || "name");
+      q.set("order", parts[1] || "asc");
+      location.replace("?" + q.toString());
+      return;
+    }
+
+    function save(key, order) {
+      try { localStorage.setItem(KEY, key + ":" + order); } catch (e) {}
+    }
+
+    var sel = document.getElementById("sort-key");
+    if (sel) sel.addEventListener("change", function () {
+      save(sel.value, params.get("order") || "asc");
+      window.location.href = "?sort=" + encodeURIComponent(sel.value)
+        + "&order=" + (params.get("order") || "asc");
+    });
+
+    var dir = document.getElementById("sort-dir");
+    if (dir) dir.addEventListener("click", function (e) {
+      var m = /[?&]order=(asc|desc)/.exec(this.getAttribute("href")) || [];
+      e.preventDefault();
+      save(params.get("sort") || "name", m[1] || "desc");
+      window.location.href = this.getAttribute("href");
+    });
+
+    /* remember which date groups are collapsed */
+    var groups = Array.prototype.slice.call(
+      document.querySelectorAll("details.group"));
+    var hidden = [];
+    try { hidden = JSON.parse(localStorage.getItem(GK) || "[]"); } catch (e) {}
+    groups.forEach(function (d) {
+      var label = d.querySelector(".gname").textContent;
+      d.open = hidden.indexOf(label) === -1;
+      d.addEventListener("toggle", function () {
+        var now = groups.filter(function (x) { return !x.open; })
+          .map(function (x) { return x.querySelector(".gname").textContent; });
+        try { localStorage.setItem(GK, JSON.stringify(now)); } catch (e) {}
+      });
+    });
+  })();
+ </script>
+ </body>
+</html>

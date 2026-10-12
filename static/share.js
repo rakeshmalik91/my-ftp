@@ -3,7 +3,7 @@
   "use strict";
 
   var modal = document.getElementById("share-modal");
-  var openBtn = document.getElementById("share-btn");
+  var openBtn = document.getElementById("upload-btn");
   var closeBtn = document.getElementById("share-close");
   var filesInput = document.getElementById("share-files");
   var dirInput = document.getElementById("share-dir");

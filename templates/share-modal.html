@@ -1,0 +1,29 @@
+
+<div class="share-modal" id="share-modal" data-base="%%UPLOAD%%" hidden>
+ <div class="share-card" role="dialog" aria-modal="true" aria-label="Share files">
+  <div class="share-head">
+   <b>📤 Share a file or folder</b>
+   <button class="x" id="share-close" type="button" title="Close">&times;</button>
+  </div>
+  <div class="share-body">
+   <p class="hint">Uploaded to <code id="share-target"></code></p>
+   <div class="row">
+    <label class="filebtn">Choose files
+     <input type="file" id="share-files" multiple>
+    </label>
+    <label class="filebtn">Choose folder
+     <input type="file" id="share-dir" webkitdirectory directory multiple>
+    </label>
+   </div>
+   <ul class="share-queue" id="share-queue"></ul>
+   <div class="share-progress"><div id="share-progress"></div></div>
+   <div class="share-status" id="share-status">Nothing selected.</div>
+   <div class="share-actions">
+    <a class="btn hidden" id="share-open" href="#" target="_blank"
+       rel="noopener">Open SHARED folder</a>
+    <button class="btn" id="share-start" type="button" disabled>Upload</button>
+   </div>
+  </div>
+ </div>
+</div>
+<script src="/__static__/share.js"></script>

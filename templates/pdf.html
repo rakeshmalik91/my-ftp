@@ -1,0 +1,25 @@
+
+<div class="pdf-toolbar" id="pdf-toolbar">
+ <button class="tbtn" id="pdf-prev" title="Previous page (Left arrow)">🔼</button>
+ <input class="tpage" id="pdf-page" type="text" value="1" inputmode="numeric"
+        title="Page number - press Enter">
+ <span class="tsep">/</span><span id="pdf-total" title="Total pages">-</span>
+ <button class="tbtn" id="pdf-next" title="Next page (Right arrow)">▶️</button>
+ <span class="tgap"></span>
+ <button class="tbtn" id="pdf-zoom-out" title="Zoom out (-)">➖</button>
+ <span class="tsep" id="pdf-zoom-label">100%</span>
+ <button class="tbtn" id="pdf-zoom-in" title="Zoom in (+)">➕</button>
+ <button class="tbtn" id="pdf-fit" title="Fit width (0)">Fit</button>
+ <span class="tgap"></span>
+ <button class="tbtn" id="pdf-native" title="Open in the native PDF viewer">Native</button>
+ <button class="tbtn" id="pdf-download" title="Download">📥</button>
+</div>
+<div class="pdf-stage" id="pdf-stage">
+ <div class="pdf-loading" id="pdf-loading">Loading PDF&hellip;</div>
+</div>
+<div class="pdf-fallback" id="pdf-fallback" hidden>
+ <p>The built-in PDF viewer could not be loaded.</p>
+ <a class="biglink" href="%%PDFURL%%" target="_blank" rel="noopener">Open PDF</a>
+</div>
+<script>window.PDF_URL = %%PDFURL%%;</script>
+<script src="/__static__/pdf-viewer.js"></script>

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/my-ftp.ico">
+<title>myFTP - About</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--fg:#e6e6e6;--muted:#8b93a3;--link:#6cb6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+     font:15px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+ .topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+         padding:8px 14px;background:#171a21;border-bottom:1px solid #262b36}
+ .topbar .brand{display:flex;align-items:center;gap:8px;color:#e6e6e6;
+                text-decoration:none;white-space:nowrap}
+ .topbar .brand:hover{text-decoration:none}
+ .topbar .brand .logo{width:22px;height:22px;display:block;border-radius:5px}
+ .topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:.4px}
+ .topbar .title{font-weight:600;word-break:break-all;flex:1 1 160px;min-width:0}
+ .btn{color:var(--link);text-decoration:none;border:1px solid #2b3240;
+       padding:4px 10px;border-radius:6px;font-size:13px;white-space:nowrap;
+       background:#1d222c}
+ .btn:hover{background:#252b37;text-decoration:none}
+ .btn.active{color:#fff;background:#2563eb;border-color:#2563eb}
+main{max-width:720px;margin:0 auto;padding:20px 16px 60px}
+.card{background:var(--card);border:1px solid #262b36;border-radius:12px;
+      padding:22px}
+.card h1{margin:0 0 2px;font-size:22px}
+.card h2{margin:22px 0 8px;font-size:13px;text-transform:uppercase;
+         letter-spacing:.6px;color:var(--muted)}
+.card p{margin:6px 0;color:#cbd5e1}
+.card .small{color:var(--muted);font-size:13px}
+table.info{width:100%;border-collapse:collapse}
+table.info th{text-align:left;color:var(--muted);font-weight:500;padding:5px 8px 5px 0;
+              white-space:nowrap;vertical-align:top;width:110px}
+table.info td{padding:5px 0;word-break:break-all}
+</style>
+</head>
+<body>
+<header class="topbar">
+ <a class="brand" href="/" title="Home">
+  <img class="logo" src="/my-ftp.ico" alt="myFTP">
+  <span class="wordmark">myFTP</span>
+ </a>
+ <span class="title">About</span>
+ <span style="flex:1 1 auto"></span>
+ %%ACTIONS%%
+ <a class="btn" href="/" title="Home">🏠 Home</a>
+</header>
+<main>
+<div class="card">
+ <h1>myFTP</h1>
+ <p class="small">Serve any local folder over HTTP with in-browser previews.</p>
+
+ <p><b>&copy; Rakesh 2026</b></p>
+ <p>Co-authored by: Stepfun Step 5</p>
+
+ <h2>Build</h2>
+ <table class="info">
+ %%BODY%%
+ </table>
+
+ <h2>Licence</h2>
+ <p class="small">This program is free software: you can redistribute it and/or
+ modify it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or (at your
+ option) any later version. See the <code>LICENSE</code> file in the
+ repository.</p>
+</div>
+</main>
+</body>
+</html>
