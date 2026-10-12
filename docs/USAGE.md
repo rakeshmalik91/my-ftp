@@ -108,6 +108,31 @@ file as it grows, and offers Raw and Download views.
   folder as a `.zip` (skipping hidden files).
 - The app icon is also the site favicon.
 
+### Details pane
+
+The **Details** button in the header (clipboard icon) opens a pane next to the
+listing. While it is open, one click selects an entry instead of opening it -
+a double click (or Enter) still opens - and the pane shows the selected file's
+name, type, size, created/modified dates, path and a preview.
+
+The preview draws images, video with controls, audio, and the **first page of a
+PDF** (rendered with the bundled PDF.js, with the page count listed alongside
+the metadata). One small `?meta=1` JSON request per file adds the media
+details:
+
+| File type | Rows shown |
+| --- | --- |
+| Video / audio | runtime, dimensions (video), video and audio codec, frame rate, channels, sample rate, bitrate, container |
+| Image | pixel dimensions, megapixels, and the EXIF block when present: camera, lens, exposure, aperture, ISO, focal length, time taken |
+| PDF | page count |
+
+Everything comes from `ffprobe` (video/audio) and from the file headers
+(images, EXIF, PDF); answers are cached in the browser for the rest of the
+visit. Missing values simply leave their row out.
+
+Camera raw files (ARW, DNG, CR2, NEF, ...) report the sensor size and the EXIF
+camera settings read from their TIFF IFDs.
+
 ### Text files
 
 `.txt`, `.srt`/`.vtt`/`.ass`, `.java`, `.py`, `.html`, `.json`, `Makefile`,

@@ -20,9 +20,13 @@
   var toggleBtn = document.getElementById("dp-toggle");
   var closeBtn = document.getElementById("dp-close");
   var emptyEl = document.getElementById("dp-empty");
+  var rowsEl = panel.querySelector(".dp-rows");
+  var pathRow = pathEl ? pathEl.parentNode : null;
 
   var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
   var selected = null;
+  var selectToken = 0;          // drops metadata for a stale selection
+  var metaCache = {};           // ?meta=1 answers, per file URL
 
   function isOpen() { return !panel.hidden; }
 
@@ -58,8 +62,110 @@
     if (downloadBtn) downloadBtn.disabled = true;
     var rows = panel.querySelectorAll(".dp-body .dp-value");
     for (var i = 0; i < rows.length; i++) rows[i].textContent = "-";
+    clearMetaRows();
     var tiles = document.querySelectorAll(".tile.selected");
     for (var j = 0; j < tiles.length; j++) tiles[j].classList.remove("selected");
+  }
+
+  /* ---- media metadata rows (runtime, dimensions, EXIF, PDF pages) ---- */
+
+  function clearMetaRows() {
+    if (!rowsEl) return;
+    var rows = rowsEl.querySelectorAll(".dp-meta-row");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].parentNode) rows[i].parentNode.removeChild(rows[i]);
+    }
+  }
+
+  function addMetaRow(label, value) {
+    if (!rowsEl || !label || !value) return;
+    var rows = rowsEl.querySelectorAll(".dp-meta-row");
+    for (var i = 0; i < rows.length; i++) {
+      var span = rows[i].firstChild;
+      if (span && span.textContent === label) {
+        rows[i].lastChild.textContent = value;   // keep one row per label
+        return;
+      }
+    }
+    var row = document.createElement("div");
+    row.className = "dp-row dp-meta-row";
+    var name = document.createElement("span");
+    name.textContent = label;
+    var val = document.createElement("b");
+    val.className = "dp-value";
+    val.textContent = value;
+    row.appendChild(name);
+    row.appendChild(val);
+    // media details sit below Name/Type/Size/Created/Modified, above Path
+    if (pathRow && pathRow.parentNode === rowsEl) rowsEl.insertBefore(row, pathRow);
+    else rowsEl.appendChild(row);
+  }
+
+  function metaUrl(href) {
+    return href + (href.indexOf("?") === -1 ? "?meta=1" : "&meta=1");
+  }
+
+  function applyMeta(meta, token) {
+    if (token !== selectToken || !meta) return;
+    var rows = meta.rows || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i] && rows[i].length === 2) addMetaRow(rows[i][0], rows[i][1]);
+    }
+  }
+
+  function loadMeta(tile, token) {
+    var kind = tile.dataset.kind;
+    if (kind !== "image" && kind !== "video" && kind !== "audio") return;
+    var url = metaUrl(tile.dataset.href || "");
+    var cached = metaCache[url];
+    if (cached) { applyMeta(cached, token); return; }
+    fetch(url).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (data) {
+      if (!data) return;
+      metaCache[url] = data.meta || {};
+      applyMeta(data.meta, token);
+    }).catch(function () {});
+  }
+
+  /* PDF page one drawn on a canvas with the bundled PDF.js. */
+  function previewPdf(href, token) {
+    if (!preview) return;
+    var raw = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1");
+    var box = document.createElement("div");
+    box.className = "dp-pdf";
+    var canvas = document.createElement("canvas");
+    box.appendChild(canvas);
+    preview.appendChild(box);
+    return import("/__static__/pdfjs/pdf.min.mjs").then(function (pdfjs) {
+      if (pdfjs.GlobalWorkerOptions) {
+        pdfjs.GlobalWorkerOptions.workerSrc =
+          "/__static__/pdfjs/pdf.worker.min.mjs";
+      }
+      return pdfjs.getDocument({ url: raw }).promise;
+    }).then(function (doc) {
+      if (token !== selectToken) { doc.destroy(); return; }
+      addMetaRow("Pages", doc.numPages.toLocaleString());
+      return doc.getPage(1).then(function (page) {
+        if (token !== selectToken) return;
+        var base = page.getViewport({ scale: 1 });
+        var width = (preview.clientWidth || 280) - 24;
+        var viewport = page.getViewport({
+          scale: Math.max(0.05, Math.min(1.5, width / base.width)) });
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = Math.floor(viewport.width) + "px";
+        canvas.style.height = Math.floor(viewport.height) + "px";
+        var ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return page.render({ canvasContext: ctx, viewport: viewport }).promise;
+      });
+    }).catch(function () {
+      if (token === selectToken && box.parentNode) {
+        box.parentNode.removeChild(box);
+      }
+    });
   }
 
   function select(tile) {
@@ -68,6 +174,7 @@
     for (var i = 0; i < prev.length; i++) prev[i].classList.remove("selected");
     tile.classList.add("selected");
     selected = tile;
+    var token = ++selectToken;
 
     if (emptyEl) emptyEl.hidden = true;
     if (nameEl) nameEl.textContent = tile.dataset.name || "";
@@ -79,6 +186,7 @@
     if (pathEl) {
       pathEl.textContent = decodeURIComponent(tile.dataset.href || "").split("?")[0];
     }
+    clearMetaRows();
     if (preview) {
       preview.innerHTML = "";
       var href = tile.dataset.href || "";
@@ -95,6 +203,14 @@
         vid.controls = true;
         vid.preload = "metadata";
         preview.appendChild(vid);
+      } else if (kind === "audio") {
+        var aud = document.createElement("audio");
+        aud.src = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1");
+        aud.controls = true;
+        aud.preload = "metadata";
+        preview.appendChild(aud);
+      } else if (kind === "pdf") {
+        previewPdf(href, token);
       } else if (icon) {
         var big = document.createElement("span");
         big.className = "dp-icon";
@@ -109,6 +225,7 @@
         preview.appendChild(badge);
       }
     }
+    loadMeta(tile, token);
     if (openBtn) {
       openBtn.disabled = false;
       openBtn.textContent = isDir ? "Open folder" : "Open";

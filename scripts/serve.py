@@ -28,6 +28,7 @@ import mimetypes
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -150,6 +151,12 @@ VIDEO_EXTS = {".mp4", ".webm", ".ogv", ".mov", ".m4v", ".mkv", ".avi", ".flv",
               ".3gp", ".ts", ".m2ts", ".wmv", ".asf", ".rm", ".rmvb", ".vob"}
 AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac", ".opus", ".wma",
               ".aiff", ".aif", ".alac", ".amr", ".mid", ".midi", ".ac3", ".dts"}
+
+# Camera raw formats built on TIFF (Sony ARW, Adobe DNG, Canon CR2, Nikon
+# NEF, ...). No browser can show them, but their TIFF IFDs still hold the real
+# dimensions and the EXIF block, which the details panel reads.
+RAW_IMAGE_EXTS = {".arw", ".dng", ".cr2", ".nef", ".nrw", ".orf", ".pef",
+                  ".rw2", ".srw", ".sr2", ".3fr", ".erf", ".mef"}
 
 # Extensions that are text even though the content sniffing below might miss
 # them (or that would be slow to sniff on huge files).
@@ -341,43 +348,146 @@ WEB_SAFE_CONTAINERS = {".mp4", ".m4v", ".webm", ".ogv", ".ogg", ".mov"}
 WEB_SAFE_VIDEO_CODECS = {"h264", "vp8", "vp9", "av1", "theora"}
 WEB_SAFE_AUDIO_CODECS = {"aac", "mp3", "opus", "vorbis", "flac", "pcm_s16le"}
 
-PROBE_CACHE = {}
+# Runtime, dimensions, bitrate... shown in the details panel. Cached per file
+# version so browsing a folder full of videos stays fast.
+INFO_CACHE = {}
+
+
+def _stat_key(path):
+    """(mtime, size) used to invalidate every metadata cache entry."""
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _int(value):
+    """ffprobe reports numbers as strings; keep only the usable ones."""
+    return _number(value, int)
+
+
+def _number(value, cast=float):
+    try:
+        return cast(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _stream_rotation(stream):
+    """Display rotation in degrees, when ffprobe reports one."""
+    tags = stream.get("tags") or {}
+    rotation = _int(tags.get("rotate"))
+    if rotation is not None:
+        return rotation % 360
+    for side in stream.get("side_data_list") or []:
+        value = _int(side.get("rotation"))
+        if value is not None:
+            return value % 360
+    return None
+
+
+def ffprobe_info(path):
+    """Everything ffprobe knows about a file, or None when it cannot tell.
+
+    Returns the container bitrate/duration plus the first video and audio
+    streams, so both the transcode decision and the details panel can use one
+    probe instead of several small ones.
+    """
+    key = _stat_key(path)
+    if key is None:
+        return None
+    cached = INFO_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+
+    ffprobe = shutil.which("ffprobe")
+    info = None
+    if ffprobe:
+        try:
+            out = subprocess.run(
+                [ffprobe, "-v", "error", "-print_format", "json",
+                 "-show_format", "-show_streams", path],
+                capture_output=True, text=True, timeout=60, check=False,
+                creationflags=NO_WINDOW).stdout
+            info = ffprobe_summary(json.loads(out) if out.strip() else {})
+        except (OSError, subprocess.SubprocessError, ValueError):
+            info = None
+    if len(INFO_CACHE) > 256:
+        INFO_CACHE.clear()
+    INFO_CACHE[path] = (key, info)
+    return info
+
+
+# ffprobe reports the container as a long name or a comma list; the panel
+# shows the short form instead.
+CONTAINER_NAMES = {
+    "mov": "MP4", "mp4": "MP4", "m4v": "MP4", "webm": "WebM",
+    "matroska": "Matroska (MKV)", "ogg": "Ogg", "mp3": "MP3", "flac": "FLAC",
+    "wav": "WAV", "avi": "AVI", "asf": "WMV/ASF", "aiff": "AIFF",
+    "mpegts": "MPEG-TS", "dsf": "DSD",
+}
+
+
+def container_name(fmt):
+    """Short container name from ffprobe's format tags."""
+    name = (fmt.get("format_name") or "").split(",")[0].strip()
+    if name in CONTAINER_NAMES:
+        return CONTAINER_NAMES[name]
+    return (fmt.get("format_long_name") or name or "").strip()
+
+
+def ffprobe_summary(data):
+    """Flatten ffprobe JSON into the fields the rest of the app needs."""
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if not fmt and not video and not audio:
+        return None
+    width = _int((video or {}).get("width"))
+    height = _int((video or {}).get("height"))
+    rotation = _stream_rotation(video) if video else None
+    if rotation in (90, 270) and width and height:
+        width, height = height, width
+    frame_rate = None
+    if video:
+        for field in ("avg_frame_rate", "r_frame_rate"):
+            value = str(video.get(field) or "")
+            if "/" in value:
+                num, _, den = value.partition("/")
+                try:
+                    num, den = float(num), float(den)
+                    if den:
+                        frame_rate = num / den
+                        break
+                except ValueError:
+                    pass
+    duration = _number(fmt.get("duration"))
+    return {
+        "container": container_name(fmt),
+        "duration": int(duration) if duration is not None else None,
+        "bit_rate": _int(fmt.get("bit_rate")),
+        "video_codec": (video or {}).get("codec_name"),
+        "width": width,
+        "height": height,
+        "rotation": rotation,
+        "frame_rate": frame_rate,
+        "video_bit_rate": _int((video or {}).get("bit_rate")),
+        "audio_codec": (audio or {}).get("codec_name"),
+        "channels": _int((audio or {}).get("channels")),
+        "channel_layout": (audio or {}).get("channel_layout") or "",
+        "sample_rate": _int((audio or {}).get("sample_rate")),
+        "audio_bit_rate": _int((audio or {}).get("bit_rate")),
+    }
 
 
 def probe_codecs(path):
     """Return (video_codec, audio_codec) via ffprobe, cached per file."""
-    try:
-        st = os.stat(path)
-        key = (st.st_mtime_ns, st.st_size)
-    except OSError:
+    info = ffprobe_info(path)
+    if not info:
         return None, None
-    cached = PROBE_CACHE.get(path)
-    if cached and cached[0] == key:
-        return cached[1], cached[2]
-    video, audio = None, None
-    ffprobe = shutil.which("ffprobe")
-    if ffprobe:
-        try:
-            def probe(selector):
-                return subprocess.run(
-                    [ffprobe, "-v", "error", "-select_streams", selector,
-                     "-show_entries", "stream=codec_name", "-of",
-                     "csv=p=0", path],
-                    capture_output=True, text=True, timeout=30, check=False,
-                    creationflags=NO_WINDOW).stdout.strip().splitlines()
-
-            first = probe("v:0")
-            if first and first[0].strip():
-                video = first[0].strip()
-            first = probe("a:0")
-            if first and first[0].strip():
-                audio = first[0].strip()
-        except (OSError, subprocess.SubprocessError):
-            pass
-    if len(PROBE_CACHE) > 256:
-        PROBE_CACHE.clear()
-    PROBE_CACHE[path] = (key, video, audio)
-    return video, audio
+    return info.get("video_codec"), info.get("audio_codec")
 
 
 def mp4_moov_at_front(path, scan_limit=32 * 1024 * 1024):
@@ -440,6 +550,386 @@ def needs_transcode(path):
     if ext in (".mp4", ".m4v", ".mov") and not mp4_moov_at_front(path):
         return True
     return False
+
+
+# ---- details panel metadata ----------------------------------------------
+# Video/audio comes from ffprobe; images and camera raw files (ARW, DNG,
+# CR2, ...) are read straight from their headers, so serve.py still needs no
+# third-party module.
+
+CODEC_NAMES = {
+    "h264": "H.264", "hevc": "HEVC", "vp8": "VP8", "vp9": "VP9", "av1": "AV1",
+    "mpeg4": "MPEG-4", "mpeg2video": "MPEG-2", "theora": "Theora",
+    "prores": "ProRes", "dnxhd": "DNxHD", "rawvideo": "Raw video",
+    "aac": "AAC", "mp3": "MP3", "opus": "Opus", "vorbis": "Vorbis",
+    "flac": "FLAC", "alac": "ALAC", "pcm_s16le": "PCM", "pcm_s24le": "PCM",
+    "ac3": "Dolby Digital", "eac3": "Dolby Digital Plus", "dts": "DTS",
+    "amr_nb": "AMR", "wmav2": "WMA",
+}
+
+
+def fmt_runtime(seconds):
+    """75 -> 1:15, 3725 -> 1:02:05."""
+    if not seconds or seconds < 0:
+        return ""
+    total = int(seconds)
+    s, m, h = total % 60, total // 60 % 60, total // 3600
+    return "%d:%02d:%02d" % (h, m, s) if h else "%d:%02d" % (m, s)
+
+
+def fmt_bitrate(bps):
+    if bps >= 1000000:
+        return "%.1f Mbps" % (bps / 1000000.0)
+    if bps >= 1000:
+        return "%.0f kbps" % (bps / 1000.0)
+    return "%d bps" % bps
+
+
+def fmt_frame_rate(rate):
+    return ("%.2f" % rate).rstrip("0").rstrip(".") + " fps"
+
+
+def fmt_sample_rate(hz):
+    return "%.4g kHz" % (hz / 1000.0)
+
+
+def fmt_number(value):
+    return "%d" % value if abs(value - round(value)) < 0.05 else "%.1f" % value
+
+
+def fmt_exposure(seconds):
+    if seconds >= 1:
+        return "%s s" % fmt_number(round(seconds, 2))
+    return "1/%d s" % round(1 / seconds)
+
+
+def codec_name(name):
+    return CODEC_NAMES.get((name or "").lower(), (name or "").upper())
+
+
+def media_meta(path):
+    """Details panel rows for a video or audio file."""
+    info = ffprobe_info(path)
+    if not info:
+        return None
+    rows = []
+    if info["duration"]:
+        rows.append(["Runtime", fmt_runtime(info["duration"])])
+    if info["width"] and info["height"]:
+        rows.append(["Dimensions", "%d × %d" % (info["width"], info["height"])])
+    if info["video_codec"]:
+        rows.append(["Video codec", codec_name(info["video_codec"])])
+        if info["frame_rate"]:
+            rows.append(["Frame rate", fmt_frame_rate(info["frame_rate"])])
+    if info["audio_codec"]:
+        rows.append(["Audio codec", codec_name(info["audio_codec"])])
+        channels = info["channels"] or 0
+        if channels:
+            layout = info["channel_layout"]
+            rows.append(["Channels", "%d%s" % (
+                channels, " (%s)" % layout if layout else "")])
+        if info["sample_rate"]:
+            rows.append(["Sample rate", fmt_sample_rate(info["sample_rate"])])
+    bitrate = info["bit_rate"] or info["video_bit_rate"] or info["audio_bit_rate"]
+    if bitrate:
+        rows.append(["Bitrate", fmt_bitrate(bitrate)])
+    if info["container"]:
+        rows.append(["Container", info["container"]])
+    return {"rows": rows}
+
+
+# TIFF field sizes; ASCII, RATIONAL and SRATIONAL need extra handling.
+TIFF_TYPES = {1: ("B", 1), 2: ("s", 1), 3: ("H", 2), 4: ("I", 4), 5: ("II", 8),
+              6: ("b", 1), 7: ("B", 1), 8: ("h", 2), 9: ("i", 4), 10: ("ii", 8),
+              11: ("f", 4), 12: ("d", 8)}
+# Pointers from one IFD to another: SubIFDs, EXIF, GPS and Interoperability.
+TIFF_LINKS = (330, 34665, 34853, 40965)
+TIFF_WIDTH, TIFF_HEIGHT = 256, 257
+TIFF_ORIENTATION = 274
+TIFF_EXIF_WIDTH, TIFF_EXIF_HEIGHT = 40962, 40963
+EXIF_MAKE, EXIF_MODEL, EXIF_SOFTWARE = 271, 272, 305
+EXIF_EXPOSURE, EXIF_APERTURE, EXIF_ISO = 33434, 33437, 34855
+EXIF_TAKEN = 36867
+EXIF_FOCAL, EXIF_LENS = 37386, 42036
+IMAGE_CACHE = {}
+
+
+def tiff_value(reader, endian, raw, tcode, count):
+    """One TIFF entry: text as a string, rationals as floats, rest as numbers."""
+    fmt, size = TIFF_TYPES.get(tcode, (None, 1))
+    order = "little" if endian == "<" else "big"
+    count = int(count)
+    if count <= 0 or count > 4096:
+        return None
+    total = size * count
+    if total > 4:                       # the value lives at an offset
+        raw = reader(int.from_bytes(raw[:4], order), total)
+        if len(raw) < total:
+            return None
+    if tcode == 2:                      # ASCII: one NUL terminated string
+        return raw[:total].split(b"\x00")[0].decode("latin-1", "replace").strip()
+    if tcode in (5, 10):                # RATIONAL / SRATIONAL
+        pairs = struct.unpack("%s%d%s" % (endian, count, fmt), raw[:total])
+        return tuple(a / b if b else None for a, b in zip(pairs[0::2], pairs[1::2]))
+    if fmt:
+        return struct.unpack("%s%d%s" % (endian, count, fmt), raw[:total])
+    return raw[:min(total, 4)]          # unknown type: keep the raw bytes
+
+
+def tiff_ifds(reader):
+    """Every IFD of a TIFF stream as {tag: value}, following links once.
+
+    JPEG EXIF lives in one IFD; raw files spread the image description, the
+    thumbnail and the EXIF block over several IFDs, so all of them are walked.
+    """
+    header = reader(0, 8)
+    if len(header) < 8:
+        return None
+    if header[:2] == b"II":
+        endian, order = "<", "little"
+    elif header[:2] == b"MM":
+        endian, order = ">", "big"
+    else:
+        return None
+    if int.from_bytes(header[2:4], order) != 42:        # classic TIFF only
+        return None
+
+    def walk(offset, seen, out):
+        for _ in range(16):
+            if offset <= 0 or offset in seen:
+                return
+            seen.add(offset)
+            head = reader(offset, 2)
+            if len(head) < 2:
+                return
+            count = int.from_bytes(head, order)
+            if count > 1024:
+                return
+            block = reader(offset, 2 + 12 * count + 4)
+            entries = {}
+            for i in range(count):
+                raw = block[2 + i * 12:2 + i * 12 + 12]
+                if len(raw) < 12:
+                    break
+                value = tiff_value(reader, endian, raw[8:12],
+                                   int.from_bytes(raw[2:4], order),
+                                   int.from_bytes(raw[4:8], order))
+                if value is not None:
+                    entries[int.from_bytes(raw[0:2], order)] = value
+            out.append(entries)
+            offset = int.from_bytes(block[2 + 12 * count:6 + 12 * count],
+                                    order)
+
+    ifds, seen = [], set()
+    walk(int.from_bytes(header[4:8], order), seen, ifds)
+    for entries in list(ifds):
+        for tag in TIFF_LINKS:
+            value = entries.get(tag)
+            if value is None:
+                continue
+            for sub in (value if isinstance(value, tuple) else (value,)):
+                offset = sub[0] if isinstance(sub, tuple) else sub
+                if isinstance(offset, (int, float)) and offset not in seen:
+                    walk(int(offset), seen, ifds)
+    return ifds, endian
+
+
+def tiff_tag(ifds, tag):
+    """First value found for a tag, searching every IFD."""
+    for entries in ifds:
+        value = entries.get(tag)
+        if value is None or (isinstance(value, tuple) and not value):
+            continue
+        return value
+    return None
+
+
+def tiff_number(ifds, tag):
+    value = tiff_tag(ifds, tag)
+    if isinstance(value, tuple):
+        value = value[0] if value else None
+    if isinstance(value, (int, float)):
+        return value
+    return None
+
+
+def tiff_text(ifds, tag):
+    value = tiff_tag(ifds, tag)
+    return value if isinstance(value, str) and value else None
+
+
+def tiff_size(ifds):
+    """Image size: the EXIF pixel dimensions, else the largest IFD pair.
+
+    Raw files keep a small preview in IFD0 and the real sensor data in a
+    SubIFD, so the biggest width/height pair wins.
+    """
+    width = tiff_number(ifds, TIFF_EXIF_WIDTH)
+    height = tiff_number(ifds, TIFF_EXIF_HEIGHT)
+    if width and height:
+        return width, height
+    width = height = 0
+    for entries in ifds:
+        pair = [entries.get(TIFF_WIDTH), entries.get(TIFF_HEIGHT)]
+        pair = [v[0] if isinstance(v, tuple) and v else None for v in pair]
+        if pair[0] and pair[1] and pair[0] * pair[1] > width * height:
+            width, height = pair
+    return (width, height) if width and height else None
+
+
+def png_size(head):
+    if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+        return (int.from_bytes(head[16:20], "big"),
+                int.from_bytes(head[20:24], "big"))
+    return None
+
+
+def gif_size(head):
+    if head[:6] in (b"GIF87a", b"GIF89a") and len(head) >= 10:
+        return (int.from_bytes(head[6:8], "little"),
+                int.from_bytes(head[8:10], "little"))
+    return None
+
+
+def bmp_size(head):
+    if head[:2] == b"BM" and len(head) >= 26:
+        return (int.from_bytes(head[18:22], "little"),
+                int.from_bytes(head[22:26], "little"))
+    return None
+
+
+def webp_size(head):
+    if len(head) < 16 or head[:4] != b"RIFF" or head[8:12] != b"WEBP":
+        return None
+    chunk = head[12:16]
+    if chunk == b"VP8 " and len(head) >= 30:   # lossy: two 14-bit LE fields
+        return (1 + (int.from_bytes(head[26:28], "little") & 0x3FFF),
+                1 + (int.from_bytes(head[28:30], "little") & 0x3FFF))
+    if chunk == b"VP8L" and len(head) >= 25:   # lossless: w/h packed in 4 bytes
+        bits = int.from_bytes(head[21:25], "little")
+        return ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
+    if chunk == b"VP8X" and len(head) >= 30:   # extended: two 3-byte fields
+        return (1 + (head[24] | head[25] << 8 | head[26] << 16),
+                1 + (head[27] | head[28] << 8 | head[29] << 16))
+    return None
+
+
+def jpeg_size_and_exif(head):
+    """Width/height from the first SOF marker plus the EXIF IFDs."""
+    i, size, ifds = 2, None, []
+    while i + 4 <= len(head):
+        if head[i] != 0xFF:
+            break
+        marker = head[i + 1]
+        if marker == 0xFF:
+            i += 1
+            continue
+        if marker in (0x01, 0xD8) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        seg = int.from_bytes(head[i + 2:i + 4], "big")
+        if seg < 2:
+            break
+        payload = head[i + 4:i + 2 + seg]
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9,
+                      0xCA, 0xCB, 0xCD, 0xCE, 0xCF) and len(payload) >= 5:
+            size = (int.from_bytes(payload[3:5], "big"),
+                    int.from_bytes(payload[1:3], "big"))
+        elif marker == 0xE1 and payload.startswith(b"Exif\x00\x00"):
+            parsed = tiff_ifds(lambda off, n: payload[6:][off:off + n])
+            if parsed:
+                ifds = parsed[0]
+        if marker == 0xDA:            # start of scan: metadata is over
+            break
+        i += 2 + seg
+    return size, ifds
+
+
+def exif_rows(ifds):
+    """Camera settings as panel rows; empty when the file carries no EXIF."""
+    if not ifds:
+        return []
+    rows = []
+    taken = tiff_text(ifds, EXIF_TAKEN)
+    if taken:
+        rows.append(["Taken", taken.replace(":", "-", 2)])
+    camera = tiff_text(ifds, EXIF_MODEL) or ""
+    make = tiff_text(ifds, EXIF_MAKE) or ""
+    if camera and make and camera.lower().startswith(make.lower()):
+        rows.append(["Camera", camera])
+    elif camera or make:
+        rows.append(["Camera", (make + " " + camera).strip()])
+    lens = tiff_text(ifds, EXIF_LENS)
+    if lens:
+        rows.append(["Lens", lens])
+    exposure = tiff_number(ifds, EXIF_EXPOSURE)
+    if exposure:
+        rows.append(["Exposure", fmt_exposure(exposure)])
+    aperture = tiff_number(ifds, EXIF_APERTURE)
+    if aperture:
+        rows.append(["Aperture", "f/%s" % fmt_number(aperture)])
+    iso = tiff_number(ifds, EXIF_ISO)
+    if iso:
+        rows.append(["ISO", "%d" % round(iso)])
+    focal = tiff_number(ifds, EXIF_FOCAL)
+    if focal:
+        rows.append(["Focal length", "%s mm" % fmt_number(focal)])
+    software = tiff_text(ifds, EXIF_SOFTWARE)
+    if software:
+        rows.append(["Software", software])
+    return rows
+
+
+def exif_size_oriented(ifds, size):
+    """Swap width/height when the EXIF orientation is a 90/270 degree turn."""
+    orientation = tiff_number(ifds, TIFF_ORIENTATION) or 1
+    if int(orientation) in (5, 6, 7, 8) and size:
+        return size[1], size[0]
+    return size
+
+
+def _image_meta(path):
+    with open(path, "rb") as f:
+        head = f.read(256 * 1024)
+        ifds = ()
+        size = (png_size(head) or gif_size(head) or bmp_size(head)
+                or webp_size(head))
+        if not size and head[:2] == b"\xff\xd8":
+            size, ifds = jpeg_size_and_exif(head)
+        if not size and head[:4] in (b"II\x2a\x00", b"MM\x00\x2a"):
+            def reader(offset, length, f=f):
+                f.seek(offset)
+                return f.read(length)
+            parsed = tiff_ifds(reader)
+            if parsed:
+                ifds, size = parsed[0], tiff_size(parsed[0])
+        if not size:
+            return None
+        size = exif_size_oriented(ifds, size)
+        rows = [["Dimensions", "%d × %d" % size]]
+        megapixels = size[0] * size[1] / 1e6
+        if megapixels >= 0.2:
+            rows.append(["Resolution", "%.1f MP" % megapixels])
+        rows.extend(exif_rows(ifds))
+        return {"rows": rows}
+
+
+def image_meta(path):
+    """Dimensions and EXIF rows for an image or a camera raw file."""
+    key = _stat_key(path)
+    if key is None:
+        return None
+    cached = IMAGE_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    try:
+        meta = _image_meta(path)
+    except (OSError, struct.error, ValueError, UnicodeDecodeError):
+        meta = None
+    if len(IMAGE_CACHE) > 512:
+        IMAGE_CACHE.clear()
+    IMAGE_CACHE[path] = (key, meta)
+    return meta
 
 
 SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".sub")
@@ -526,6 +1016,8 @@ def file_kind(name, path=None):
     ext = os.path.splitext(name)[1].lower()
     if ext in IMAGE_EXTS:
         return "image"
+    if ext in RAW_IMAGE_EXTS:
+        return "raw"
     if ext in VIDEO_EXTS:
         return "video"
     if ext in AUDIO_EXTS:
@@ -864,10 +1356,11 @@ class Handler(BaseHTTPRequestHandler):
                              trailing_slash=is_dir)
                 size = "" if is_dir else human_size(stats[name][0])
                 icon = ("\U0001F4C1" if is_dir else
-                        {"image": "\U0001F5BC", "video": "\U0001F3AC",
-                         "audio": "\U0001F3B5", "pdf": "\U0001F4D8",
-                         "text": "\U0001F4C4", "file": "\U0001F4C4",
-                         "download": "\U0001F4E6"}[file_kind(name, full)])
+                        {"image": "\U0001F5BC", "raw": "\U0001F5BC",
+                         "video": "\U0001F3AC", "audio": "\U0001F3B5",
+                         "pdf": "\U0001F4D8", "text": "\U0001F4C4",
+                         "file": "\U0001F4C4", "download": "\U0001F4E6"}
+                        [file_kind(name, full)])
                 try:
                     when = datetime.fromtimestamp(stats[name][1]).strftime(
                         "%Y-%m-%d %H:%M")
@@ -997,6 +1490,22 @@ class Handler(BaseHTTPRequestHandler):
         if LOG.handlers:
             LOG.info("zipped %d entries from %s", sent, base)
 
+    # ---- details panel metadata -----------------------------------------
+    def send_file_meta(self, full):
+        """JSON metadata for the details panel: runtime, dimensions, EXIF.
+
+        Rows arrive preformatted, the same way the listing already ships
+        sizes and dates, so the panel only has to render them.
+        """
+        name = os.path.basename(full)
+        kind = file_kind(name, full)
+        meta = None
+        if kind in ("video", "audio"):
+            meta = media_meta(full)
+        elif kind in ("image", "raw"):
+            meta = image_meta(full)
+        self.send_json(200, {"kind": kind, "meta": meta or {"rows": []}})
+
     # ---- viewer page ---------------------------------------------------
     def send_viewer(self, rel_path):
         q = link_for(rel_path)
@@ -1042,9 +1551,9 @@ class Handler(BaseHTTPRequestHandler):
                     f'Open</a>' if kind == "pdf" else "")
         # same breadcrumbs as the folder view: Home / ... / this file
         crumbs = breadcrumbs(rel_path)
-        icon = {"image": "\U0001F5BC", "video": "\U0001F3AC", "audio": "\U0001F3B5",
-                "pdf": "\U0001F4D8", "text": "\U0001F4C4", "file": "\U0001F4C4",
-                "download": "\U0001F4E6"}[kind]
+        icon = {"image": "\U0001F5BC", "raw": "\U0001F5BC", "video": "\U0001F3AC",
+                "audio": "\U0001F3B5", "pdf": "\U0001F4D8", "text": "\U0001F4C4",
+                "file": "\U0001F4C4", "download": "\U0001F4E6"}[kind]
         crumbs = crumbs.replace(
             '<span class="crumb current" aria-current="page">',
             '<span class="crumb current" aria-current="page">'
@@ -1316,6 +1825,10 @@ class Handler(BaseHTTPRequestHandler):
             if query.get("transcode"):
                 return self.send_transcode(full, query)
             return self.send_file(full)
+
+        # ?meta=1 answers the details panel instead of showing the viewer.
+        if (query.get("meta") or [""])[0] == "1":
+            return self.send_file_meta(full)
 
         # PDFs render in-page with PDF.js on every device, so no client gets
         # redirected away to the native viewer.
