@@ -1,0 +1,282 @@
+/* my-ftp in-page PDF viewer (PDF.js), served by serve.py at /__static__/.
+   window.PDF_URL must point at the raw PDF (served with Range support).
+
+   Fluid view: every page is laid out in one scrolling column and only the
+   pages near the viewport are rendered, so long documents stay light. */
+(function () {
+  "use strict";
+
+  var stage = document.getElementById("pdf-stage");
+  var canvas = document.getElementById("pdf-canvas");
+  var fallback = document.getElementById("pdf-fallback");
+  var pageInput = document.getElementById("pdf-page");
+  var totalLabel = document.getElementById("pdf-total");
+  var zoomLabel = document.getElementById("pdf-zoom-label");
+  var loading = document.getElementById("pdf-loading");
+  var pdfUrl = window.PDF_URL;
+
+  var pagesWrap = null;
+  var state = { pdf: null, page: 1, total: 0, zoom: 1, fitWidth: true,
+                pages: [], scale: 1, building: false, rafPending: false };
+
+  function fail() {
+    if (stage) stage.hidden = true;
+    if (fallback) fallback.hidden = false;
+    var bar = document.querySelector(".pdf-toolbar");
+    if (bar) bar.hidden = true;
+  }
+
+  function clampPage(n) {
+    return Math.max(1, Math.min(state.total || 1, n | 0));
+  }
+
+  function on(id, fn) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener("click", fn);
+  }
+
+  /* ---- layout ------------------------------------------------------- */
+
+  function stageWidth() {
+    return (stage.clientWidth || 800) - 24;
+  }
+
+  /* The page may never be wider than the stage, so there is no sideways
+     scrolling: fit-width is the largest usable zoom. Spreads (double-width
+     pages) are scaled down to fit as well. */
+  function fitScaleFor(p) {
+    return Math.max(0.05, stageWidth() / p.base.width);
+  }
+
+  function fitScale() {
+    return state.pages.length ? fitScaleFor(state.pages[0]) : 1;
+  }
+
+  function applyScale() {
+    if (!state.pages.length) return;
+    var cap = fitScale();
+    var scale = state.fitWidth ? cap : Math.min(state.zoom, cap);
+    for (var i = 0; i < state.pages.length; i++) {
+      var p = state.pages[i];
+      var v = p.page.getViewport({ scale: Math.min(scale, fitScaleFor(p)) });
+      p.viewport = v;
+      p.box.style.width = Math.floor(v.width) + "px";
+      p.box.style.height = Math.floor(v.height) + "px";
+      p.scale = scale;
+      release(p);
+    }
+    state.scale = scale;
+    if (zoomLabel) zoomLabel.textContent = Math.round(scale * 100) + "%";
+    updateVisible();
+  }
+
+  function shrink(p) {
+    if (p.canvas.width !== 1 || p.canvas.height !== 1) {
+      p.canvas.width = 1;    // drop the bitmap, keep the element
+      p.canvas.height = 1;
+    }
+  }
+
+  function release(p) {
+    p.rendered = false;
+    p.released = true;
+    if (p.pending) return;    // shrink once the in-flight render finishes
+    shrink(p);
+  }
+
+  function ensure(p) {
+    if (p.rendered || p.pending) return;
+    p.released = false;
+    p.pending = render(p).catch(function (err) {
+      if (err && err.name !== "RenderingCancelledException") throw err;
+    }).then(function () {
+      p.pending = null;
+      p.rendered = true;
+      if (p.released) shrink(p);
+    });
+  }
+
+  function render(p) {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var v = p.viewport;
+    var w = Math.floor(v.width * dpr), h = Math.floor(v.height * dpr);
+    if (p.canvas.width !== w || p.canvas.height !== h) {
+      p.canvas.width = w;
+      p.canvas.height = h;
+    }
+    var ctx = p.canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return p.page.render({ canvasContext: ctx, viewport: v }).promise
+      .then(function () { p.rendered = true; })
+      .catch(function (err) {
+        if (err && err.name !== "RenderingCancelledException") throw err;
+      });
+  }
+
+  /* ---- continuous view --------------------------------------------- */
+
+  function updateVisible() {
+    if (!state.pages.length) return;
+    var rect = stage.getBoundingClientRect();
+    var top = rect.top, bottom = rect.bottom;
+    for (var i = 0; i < state.pages.length; i++) {
+      var p = state.pages[i];
+      var r = p.box.getBoundingClientRect();
+      if (r.bottom > top - rect.height && r.top < bottom + rect.height) {
+        ensure(p);
+      } else if (p.rendered) {
+        release(p);
+      }
+    }
+  }
+
+  function updateCurrent() {
+    if (!state.pages.length) return;
+    var rect = stage.getBoundingClientRect();
+    var line = rect.top + Math.min(80, rect.height / 4);
+    var current = 1;
+    for (var i = 0; i < state.pages.length; i++) {
+      if (state.pages[i].box.getBoundingClientRect().top <= line) {
+        current = state.pages[i].num;
+      } else break;
+    }
+    if (current !== state.page) {
+      state.page = current;
+      if (pageInput && document.activeElement !== pageInput) pageInput.value = current;
+      var url = new URL(window.location.href);
+      url.hash = "page=" + current;
+      window.history.replaceState(null, "", url.toString());
+    }
+  }
+
+  function refresh() {
+    if (state.rafPending) return;
+    state.rafPending = true;
+    window.requestAnimationFrame(function () {
+      state.rafPending = false;
+      updateVisible();
+      updateCurrent();
+    });
+  }
+
+  function gotoPage(n) {
+    var p = state.pages[clampPage(n) - 1];
+    if (!p) return;
+    var rect = stage.getBoundingClientRect();
+    var target = rect.top + stage.scrollTop
+      + (p.box.getBoundingClientRect().top - rect.top) - 8;
+    stage.scrollTop = Math.max(0, target);
+  }
+
+  function scrollPages(delta) {
+    var rect = stage.getBoundingClientRect();
+    stage.scrollTop += Math.round(rect.height * delta);
+  }
+
+  function setZoom(z) {
+    state.fitWidth = false;
+    state.zoom = Math.max(0.25, Math.min(4, z));
+    applyScale();
+  }
+
+  function fitWidth() {
+    state.fitWidth = !state.fitWidth;
+    applyScale();
+  }
+
+  function controls() {
+    on("pdf-prev", function () { gotoPage(state.page - 1); });
+    on("pdf-next", function () { gotoPage(state.page + 1); });
+    on("pdf-zoom-in", function () { setZoom((state.zoom || 1) * 1.2); });
+    on("pdf-zoom-out", function () { setZoom((state.zoom || 1) / 1.2); });
+    on("pdf-fit", fitWidth);
+    on("pdf-native", function () { window.open(pdfUrl, "_blank", "noopener"); });
+    on("pdf-download", function () { window.location.href = pdfUrl; });
+
+    if (pageInput) {
+      pageInput.addEventListener("change", function () { gotoPage(pageInput.value); });
+      pageInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { gotoPage(pageInput.value); pageInput.blur(); }
+      });
+    }
+
+    document.addEventListener("keydown", function (e) {
+      var t = e.target;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowLeft" || e.key === "PageUp") { scrollPages(-0.85); e.preventDefault(); }
+      else if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { scrollPages(0.85); e.preventDefault(); }
+      else if (e.key === "ArrowUp") { scrollPages(-0.12); e.preventDefault(); }
+      else if (e.key === "ArrowDown") { scrollPages(0.12); e.preventDefault(); }
+      else if (e.key === "Home") { stage.scrollTop = 0; e.preventDefault(); }
+      else if (e.key === "End") { stage.scrollTop = stage.scrollHeight; e.preventDefault(); }
+      else if (e.key === "+" || e.key === "=") { setZoom((state.zoom || 1) * 1.2); }
+      else if (e.key === "-") { setZoom((state.zoom || 1) / 1.2); }
+      else if (e.key === "0") { fitWidth(); }
+    });
+
+    stage.addEventListener("scroll", refresh, { passive: true });
+    window.addEventListener("resize", function () {
+      if (state.fitWidth) applyScale(); else refresh();
+    });
+  }
+
+  /* ---- boot --------------------------------------------------------- */
+
+  function buildPages() {
+    pagesWrap = document.createElement("div");
+    pagesWrap.id = "pdf-pages";
+    stage.appendChild(pagesWrap);
+    var chain = Promise.resolve();
+    for (var n = 1; n <= state.total; n++) {
+      (function (num) {
+        chain = chain.then(function () {
+          return state.pdf.getPage(num).then(function (page) {
+            var box = document.createElement("div");
+            box.className = "pdf-page";
+            box.dataset.page = String(num);
+            var c = document.createElement("canvas");
+            box.appendChild(c);
+            pagesWrap.appendChild(box);
+            var base = page.getViewport({ scale: 1 });
+            state.pages.push({ num: num, page: page, box: box, canvas: c,
+                               base: base, viewport: null, rendered: false });
+          });
+        });
+      }(n));
+    }
+    return chain;
+  }
+
+  async function init() {
+    if (!pdfUrl || !stage) return;
+    var pdfjs;
+    try {
+      pdfjs = await import("/__static__/pdfjs/pdf.min.mjs");
+    } catch (err) {
+      return fail();
+    }
+    if (pdfjs.GlobalWorkerOptions) {
+      pdfjs.GlobalWorkerOptions.workerSrc = "/__static__/pdfjs/pdf.worker.min.mjs";
+    }
+    try {
+      var doc = await pdfjs.getDocument({ url: pdfUrl }).promise;
+      state.pdf = doc;
+      state.total = doc.numPages;
+      if (totalLabel) totalLabel.textContent = String(doc.numPages);
+      if (loading) loading.remove();
+      await buildPages();
+      controls();
+      applyScale();
+      var hash = parseInt((window.location.hash.match(/page=(\d+)/) || [])[1], 10);
+      if (hash) {
+        state.page = clampPage(hash);
+        gotoPage(state.page);
+      }
+      refresh();
+    } catch (err) {
+      fail();
+    }
+  }
+
+  init();
+})();

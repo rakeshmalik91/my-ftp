@@ -1,0 +1,5 @@
+# serve.py, icon.py, run.bat and stop.bat need nothing but Python 3.8+.
+#
+# The system tray app (tray.pyw) uses one Qt binding - the first one
+# installed wins: PySide6, PyQt6, PyQt5 or PySide2.
+PySide6>=6.4
