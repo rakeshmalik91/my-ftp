@@ -20,14 +20,18 @@ Copyright (C) 2026 rakeshmalik91
 """
 
 import argparse
+import hashlib
 import html
 import json
 import logging
 import mimetypes
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
+import threading
 import traceback
 import urllib.parse
 from datetime import datetime
@@ -36,14 +40,19 @@ from logging.handlers import TimedRotatingFileHandler
 
 # All request/error diagnostics go here; the console stays clean.
 LOG = logging.getLogger("my-ftp")
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
-STATIC_DIR = os.path.join(SCRIPT_DIR, "static")
+# layout:  <root>/scripts/serve.py  +  <root>/assets  +  <root>/static
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))          # scripts/
+ROOT_DIR = os.path.dirname(SCRIPT_DIR)                          # project root
+ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
+STATIC_DIR = os.path.join(ROOT_DIR, "static")
 STATIC_URL = "/__static__/"
+LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
 DEFAULT_LOG = os.path.join(LOG_DIR, "serve-debug.log")
-VIEW_CONFIG = os.path.join(SCRIPT_DIR, "view-config.json")
+VIEW_CONFIG = os.path.join(ASSETS_DIR, "view-config.json")
+APP_ICON = os.path.join(ASSETS_DIR, "my-ftp.ico")
 LOG_BACKUPS = 3  # days of logs kept
 APP_VERSION = "1.0"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
 SHARE_DIR_NAME = "SHARED"  # uploads land in <shared root>/SHARED/
 UPLOAD_BASE = "/"         # every upload goes to <shared root>/SHARED/
 
@@ -267,17 +276,184 @@ def is_hidden_name(name):
     return name.startswith(".") or lowered in HIDDEN_NAMES
 
 
+SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".sub")
+
+# Containers and codecs every browser can play; anything else is converted
+# with ffmpeg before it reaches the page.
+WEB_SAFE_CONTAINERS = {".mp4", ".m4v", ".webm", ".ogv", ".ogg", ".mov"}
+WEB_SAFE_VIDEO_CODECS = {"h264", "vp8", "vp9", "av1", "theora"}
+WEB_SAFE_AUDIO_CODECS = {"aac", "mp3", "opus", "vorbis", "flac", "pcm_s16le"}
+
+PROBE_CACHE = {}
+
+
+def probe_codecs(path):
+    """Return (video_codec, audio_codec) via ffprobe, cached per file."""
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None, None
+    cached = PROBE_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1], cached[2]
+    video, audio = None, None
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        try:
+            def probe(selector):
+                return subprocess.run(
+                    [ffprobe, "-v", "error", "-select_streams", selector,
+                     "-show_entries", "stream=codec_name", "-of",
+                     "csv=p=0", path],
+                    capture_output=True, text=True, timeout=30, check=False,
+                    creationflags=NO_WINDOW).stdout.strip().splitlines()
+
+            first = probe("v:0")
+            if first and first[0].strip():
+                video = first[0].strip()
+            first = probe("a:0")
+            if first and first[0].strip():
+                audio = first[0].strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if len(PROBE_CACHE) > 256:
+        PROBE_CACHE.clear()
+    PROBE_CACHE[path] = (key, video, audio)
+    return video, audio
+
+
+def mp4_moov_at_front(path, scan_limit=32 * 1024 * 1024):
+    """True when an MP4/MOV has its moov atom before the mdat.
+
+    Files written without +faststart put moov at the end, and iOS then refuses
+    to play them over HTTP until the whole file is downloaded.
+    """
+    try:
+        with open(path, "rb") as f:
+            header = f.read(16)
+            if len(header) < 8:
+                return True                      # cannot tell, assume fine
+            if header[4:8] not in (b"ftyp", b"moov", b"free", b"skip",
+                                   b"mdat", b"wide", b"styp"):
+                return True                      # not an ISO-BMFF file
+            size, kind = int.from_bytes(header[0:4], "big"), header[4:8]
+            offset = 0
+            while offset < scan_limit:
+                if size == 1:                    # 64-bit size follows
+                    ext = f.read(8)
+                    size = int.from_bytes(ext[0:8], "big")
+                    kind = f.read(4)
+                    offset += 16
+                elif size == 0:                  # extends to end of file
+                    return False
+                if kind == b"moov":
+                    return True
+                if kind == b"mdat":
+                    return False
+                if size < 8:
+                    return True                  # malformed, do not guess
+                f.seek(size - 8, os.SEEK_CUR)
+                offset += size
+                head = f.read(8)
+                if len(head) < 8:
+                    return True
+                size, kind = int.from_bytes(head[0:4], "big"), head[4:8]
+            return True
+    except OSError:
+        return True
+
+
+def needs_transcode(path):
+    """True when the browser is unlikely to decode this file natively."""
+    video, audio = probe_codecs(path)
+    if video is None:
+        # ffprobe missing or failed: trust the extension only.
+        ext = os.path.splitext(path)[1].lower()
+        return ext not in WEB_SAFE_CONTAINERS
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in WEB_SAFE_CONTAINERS:
+        return True
+    if video.lower() not in WEB_SAFE_VIDEO_CODECS:
+        return True
+    if audio and audio.lower() not in WEB_SAFE_AUDIO_CODECS:
+        return True
+    # MP4/MOV with the moov atom at the end: stream-copy with faststart so
+    # every browser (iOS especially) can play it progressively.
+    if ext in (".mp4", ".m4v", ".mov") and not mp4_moov_at_front(path):
+        return True
+    return False
+
+
+SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".sub")
+SUBTITLE_FOLDER_NAMES = ("subs", "sub", "subtitles")
+
+
+def _match_in_folder(folder, base):
+    """A subtitle inside folder whose name matches the video's basename."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    for ext in SUBTITLE_EXTS:            # Movie.mkv -> Movie.srt
+        for name in names:
+            if name.lower() == base + ext:
+                return name
+    for name in names:                   # Movie.mkv -> Movie.en.srt
+        lowered = name.lower()
+        if not lowered.startswith(base + "."):
+            continue
+        if not lowered.endswith(SUBTITLE_EXTS):
+            continue
+        if is_hidden_name(name):
+            continue
+        return name
+    return None
+
+
+def _only_subtitle(folder):
+    """The single subtitle file in a subs/ folder, or None when ambiguous."""
+    try:
+        names = [n for n in sorted(os.listdir(folder))
+                 if n.lower().endswith(SUBTITLE_EXTS) and not is_hidden_name(n)]
+    except OSError:
+        return None
+    return names[0] if len(names) == 1 else None
+
+
+def find_subtitle(video_path):
+    """Find a subtitle next to the video, or in a sibling subs/ / sub/ folder.
+
+    Returns a path relative to the video's folder, e.g. `subs/Movie.en.srt`.
+    """
+    folder = os.path.dirname(video_path)
+    base = os.path.splitext(os.path.basename(video_path))[0].lower()
+
+    found = _match_in_folder(folder, base)
+    if found:
+        return found
+    for name in SUBTITLE_FOLDER_NAMES:
+        sub_dir = os.path.join(folder, name)
+        if not os.path.isdir(sub_dir):
+            continue
+        found = _match_in_folder(sub_dir, base) or _only_subtitle(sub_dir)
+        if found:
+            return "%s/%s" % (name, found)
+    return None
+
+
 def section_buttons(active=""):
-    """About / Logs / Share buttons shown at the top right of every page."""
+    """About / Logs / Share buttons shown at the top right of every page.
+
+    About and Logs open in an in-page dialog; the full pages are still
+    reachable at ?about and ?logs.
+    """
     parts = []
-    for key, label, href in (("about", "\u2139 About", "?about"),
-                             ("logs", "\U0001F4DC Logs", "?logs")):
+    for key, label in (("about", "\u2139 About"), ("logs", "\U0001F4DC Logs")):
         cls = "btn active" if key == active else "btn"
-        # Logs opens in a popup so the current folder stays where it is.
-        target = ' target="_blank" rel="noopener"' if key == "logs" else ""
-        parts.append(f'<a class="{cls}" href="{href}"{target} '
+        parts.append(f'<button class="{cls}" id="{key}-btn" type="button" '
                      f'aria-current="{"page" if key == active else "false"}">'
-                     f'{label}</a>')
+                     f'{label}</button>')
     parts.append('<button class="btn" id="share-btn" type="button" '
                  'title="Upload files or a folder to this folder\'s SHARED '
                  'directory">\U0001F4E4 Share</button>')
@@ -342,6 +518,135 @@ def parse_range(header, size):
     return start, min(end, size - 1)
 
 
+# ---- ffmpeg transcode (browsers cannot decode some containers) ------
+# iOS/WKWebView and some players cannot read a fragmented stream written on
+# the fly, so conversions are written to a cache file with +faststart (moov at
+# the front) and served like any other file, with byte ranges. The player polls
+# ?status=1 while the conversion runs.
+CONVERT_DIR = os.path.join(tempfile.gettempdir(), "myftp-converted")
+CONVERT_CACHE_LIMIT = 8 * 1024 * 1024 * 1024  # keep 8 GB of converted files
+CONVERT_LOCK = threading.Lock()
+CONVERT_JOBS = {}          # source path -> {"thread", "error"}
+
+
+def conversion_target(src):
+    """Cache file name for a converted copy of src (stable per file version)."""
+    try:
+        st = os.stat(src)
+    except OSError:
+        return None
+    key = "%s|%d|%d" % (os.path.abspath(src), st.st_mtime_ns, st.st_size)
+    digest = hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:20]
+    return os.path.join(CONVERT_DIR, digest + ".mp4")
+
+
+def conversion_ready(target):
+    try:
+        return bool(target) and os.path.isfile(target) and os.path.getsize(target) > 0
+    except OSError:
+        return False
+
+
+def conversion_progress(src, target):
+    """Rough progress from the size of the partial file vs the original."""
+    if conversion_ready(target):
+        return 1.0
+    try:
+        partial = target + ".part"
+        made = os.path.getsize(partial) if os.path.isfile(partial) else 0
+        size = os.path.getsize(src)
+    except OSError:
+        return 0.0
+    return min(0.99, made / max(1, size))
+
+
+def convert_command(src, tmp, ffmpeg):
+    """Stream-copy when only the container is wrong, re-encode otherwise."""
+    video_codec, audio_codec = probe_codecs(src)
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+           "-map", "0:v:0", "-map", "0:a:0?"]
+    if video_codec in WEB_SAFE_VIDEO_CODECS:
+        cmd += ["-c:v", "copy"]
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p"]
+    if audio_codec in WEB_SAFE_AUDIO_CODECS:
+        cmd += ["-c:a", "copy"]
+    else:
+        cmd += ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+    # +faststart puts the moov atom first, which is what players expect; the
+    # format is explicit because the partial file does not end in .mp4.
+    cmd += ["-movflags", "+faststart", "-f", "mp4", tmp]
+    return cmd
+
+
+def prune_convert_cache():
+    """Delete the oldest converted files once the cache grows too big."""
+    try:
+        entries = []
+        total = 0
+        for name in os.listdir(CONVERT_DIR):
+            path = os.path.join(CONVERT_DIR, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            entries.append((st.st_atime, st.st_size, path))
+            total += st.st_size
+        if total <= CONVERT_CACHE_LIMIT:
+            return
+        for _, size, path in sorted(entries)[:-3]:
+            try:
+                os.remove(path)
+                total -= size
+            except OSError:
+                pass
+            if total <= CONVERT_CACHE_LIMIT:
+                break
+    except OSError:
+        return
+
+
+def start_conversion(src, target, ffmpeg):
+    """Start converting src to target in the background if not already."""
+    with CONVERT_LOCK:
+        job = CONVERT_JOBS.get(src)
+        if job and job.get("thread") and job["thread"].is_alive():
+            return False
+    tmp = target + ".part"
+    cmd = convert_command(src, tmp, ffmpeg)
+
+    def worker(src=src, target=target, tmp=tmp, cmd=cmd):
+        error = ""
+        try:
+            os.makedirs(CONVERT_DIR, exist_ok=True)
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE,
+                                    creationflags=NO_WINDOW)
+            _, err = proc.communicate()
+            if proc.returncode == 0 and os.path.isfile(tmp):
+                os.replace(tmp, target)
+            elif os.path.isfile(tmp):
+                os.remove(tmp)
+            if proc.returncode != 0:
+                error = (err or b"").decode("utf-8", "replace").strip()[:400]
+        except OSError as exc:
+            error = str(exc)
+        with CONVERT_LOCK:
+            CONVERT_JOBS[src]["error"] = error
+        if error and LOG.handlers:
+            LOG.error("conversion failed for %s: %s", os.path.basename(src),
+                      error[:300])
+        prune_convert_cache()
+
+    with CONVERT_LOCK:
+        CONVERT_JOBS[src] = {"thread": threading.Thread(target=worker,
+                                                        daemon=True),
+                             "error": ""}
+        CONVERT_JOBS[src]["thread"].start()
+    return True
+
+
 class Handler(BaseHTTPRequestHandler):
     root = os.getcwd()
     server_version = "FolderServer/1.0"
@@ -367,7 +672,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path, inline=None, cache=None):
+    def send_file(self, path, inline=None, cache=None, download_name=None):
         ctype = EXTRA_MIME.get(os.path.splitext(path)[1].lower())
         ctype = ctype or mimetypes.guess_type(path)[0]
         ctype = ctype or "application/octet-stream"
@@ -376,6 +681,7 @@ class Handler(BaseHTTPRequestHandler):
             inline = ext in PREVIEWABLE
         # Let the browser render it instead of downloading it.
         disp = "inline" if inline else "attachment"
+        filename = download_name or os.path.basename(path)
         try:
             size = os.path.getsize(path)
             start, end = 0, size - 1
@@ -403,7 +709,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(key, value)
             self.send_header(
                 "Content-Disposition",
-                f'{disp}; filename="{os.path.basename(path)}"',
+                f'{disp}; filename="{filename}"',
             )
             self.end_headers()
             if self.command == "HEAD":
@@ -537,13 +843,25 @@ class Handler(BaseHTTPRequestHandler):
         media = ""
         if kind == "image":
             media = f'<img src="{q}?raw=1" alt="">'
-        elif kind in ("video", "audio"):
-            tag = "video" if kind == "video" else "audio"
-            extra = " playsinline" if tag == "video" else ""
-            mime = mime_of(full)
-            source_type = f' type="{mime}"' if mime else ""
-            media = (f'<{tag} controls{extra} preload="metadata">'
-                     f'<source src="{q}?raw=1"{source_type}></{tag}>')
+        elif kind == "video":
+            subtitle = find_subtitle(full)
+            sub_url = (link_for(os.path.relpath(
+                os.path.join(os.path.dirname(full), subtitle), self.root))
+                + "?raw=1") if subtitle else ""
+            # HEVC, mkv, avi, wmv... are played through ffmpeg instead of
+            # relying on the browser (which usually cannot decode them).
+            convert = needs_transcode(full) and shutil.which("ffmpeg") is not None
+            src = f"{q}?raw=1&transcode=1" if convert else f"{q}?raw=1"
+            media = VIDEO_TEMPLATE.replace("%%SRC%%", json.dumps(src))
+            media = media.replace("%%SUBS%%", json.dumps(sub_url))
+            media = media.replace("%%TRANSCODE%%",
+                                  json.dumps(f"{q}?raw=1&transcode=1"))
+            media = media.replace("%%NATIVE%%", json.dumps(f"{q}?raw=1"))
+            media = media.replace("%%CONVERTED%%",
+                                  "true" if convert else "false")
+        elif kind == "audio":
+            media = (f'<audio controls preload="metadata">'
+                     f'<source src="{q}?raw=1"></audio>')
         elif kind == "pdf":
             # Rendered in-page with PDF.js (static/pdf-viewer.js). Phones and
             # tablets only paint page 1 of an <iframe>, and the native viewer
@@ -568,8 +886,12 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%UP%%", up)
                 .replace("%%ACTIONS%%", section_buttons())
                 .replace("%%UPLOAD%%", UPLOAD_BASE)
-                .replace("%%VCLASS%%", " pdfview" if kind == "pdf" else "")
-                .replace("%%BODYCLASS%%", "pdf" if kind == "pdf" else ""))
+                .replace("%%VCLASS%%",
+                         " pdfview" if kind == "pdf"
+                         else (" videoview" if kind == "video" else ""))
+                .replace("%%BODYCLASS%%",
+                         "pdf" if kind == "pdf"
+                         else ("video" if kind == "video" else "")))
         body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -592,7 +914,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_files(self):
         try:
             names = [n for n in os.listdir(LOG_DIR)
-                     if os.path.isfile(os.path.join(LOG_DIR, n))]
+                     if os.path.isfile(os.path.join(LOG_DIR, n))
+                     and n != ".gitkeep"]
         except OSError:
             return []
         entries = []
@@ -606,12 +929,23 @@ class Handler(BaseHTTPRequestHandler):
         entries.sort(key=lambda item: item[2], reverse=True)
         return entries
 
-    def send_about(self):
+    def send_about(self, as_json=False):
+        info = {
+            "app": "myFTP",
+            "version": APP_VERSION,
+            "serving": self.root,
+            "address": "http://%s:%d/" % (self.request_host(),
+                                          self.server_port()),
+            "python": sys.version.split()[0],
+        }
+        if as_json:
+            return self.send_json(200, info)
         rows = [
-            ("Version", APP_VERSION),
-            ("Serving", self.root),
-            ("Address",
-             "http://%s:%d/" % (self.request_host(), self.server_port())),
+            ("Version", info["version"]),
+            ("Serving", info["serving"]),
+            ("Address", info["address"]),
+            ("Python", info["python"]),
+            ("Interface", "standard library; PDF.js under static/"),
         ]
         items = "\n".join(
             f'<tr><th>{html.escape(k)}</th><td>{html.escape(str(v))}</td></tr>'
@@ -623,7 +957,12 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%NAME%%", "About"))
         return self.send_html(page, "myFTP - About")
 
-    def send_logs(self, name=None, raw=False, download=False):
+    def send_logs(self, name=None, raw=False, download=False, files=False):
+        if files:
+            return self.send_json(200, {"files": [
+                {"name": f, "size": s,
+                 "modified": datetime.fromtimestamp(m).strftime("%Y-%m-%d %H:%M")}
+                for f, s, m in self.log_files()]})
         if raw and name:
             path = self.resolve_log_file(name)
             if not path:
@@ -664,6 +1003,43 @@ class Handler(BaseHTTPRequestHandler):
             return full
         return None
 
+    def send_transcode(self, path, query):
+        """Hand out a browser-playable copy of a file the browser cannot read."""
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return self.send_json(501, {
+                "error": "ffmpeg was not found on PATH, so this file cannot be "
+                         "converted. Install ffmpeg or play another file."})
+        target = conversion_target(path)
+        if not target:
+            return self.send_json(404, {"error": "file not found"})
+
+        if conversion_ready(target):
+            if (query.get("status") or [""])[0] == "1":
+                return self.send_json(200, {"status": "ready"})
+            # The converted copy is a normal MP4 with byte ranges, so it plays
+            # and seeks like any local file (Safari/iOS included).
+            if LOG.handlers:
+                LOG.info("serving converted copy of %s",
+                         os.path.basename(path))
+            return self.send_file(target, download_name=os.path.basename(path))
+
+        # not ready: make sure a conversion is running (idempotent)
+        start_conversion(path, target, ffmpeg)
+
+        with CONVERT_LOCK:
+            error = CONVERT_JOBS.get(path, {}).get("error") or ""
+        if error:
+            return self.send_json(500, {
+                "status": "error",
+                "error": "ffmpeg could not convert this file: %s" % error[:200]})
+
+        if LOG.handlers and (query.get("status") or [""])[0] != "quiet":
+            LOG.info("converting %s for playback", os.path.basename(path))
+        return self.send_json(202, {
+            "status": "preparing",
+            "progress": round(conversion_progress(path, target), 4)})
+
     def request_host(self):
         host = self.headers.get("Host") or "127.0.0.1"
         return host.split(":")[0]
@@ -693,12 +1069,14 @@ class Handler(BaseHTTPRequestHandler):
         flags = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query,
                                       keep_blank_values=True)
         if "about" in flags:
-            return self.send_about()
+            return self.send_about(
+                as_json=bool((flags.get("json") or [""])[0]))
         if "logs" in flags:
             return self.send_logs(
                 (flags.get("logs") or [""])[0],
                 raw=bool((flags.get("raw") or [""])[0]),
-                download=bool((flags.get("download") or [""])[0]))
+                download=bool((flags.get("download") or [""])[0]),
+                files=bool((flags.get("files") or [""])[0]))
 
         full = self.resolve(self.path)
         if full is None:
@@ -706,7 +1084,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.rstrip("/").endswith("/favicon.ico") or \
                 os.path.basename(url_path).lower() == "my-ftp.ico":
             # Browsers ask for a favicon, and the pages use it as their logo.
-            icon = os.path.join(SCRIPT_DIR, "my-ftp.ico")
+            icon = APP_ICON
             if os.path.isfile(icon):
                 return self.send_file(icon)
         if os.path.isdir(full):
@@ -724,6 +1102,8 @@ class Handler(BaseHTTPRequestHandler):
         # ?raw=1 serves the file itself (used inside the viewer page).
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         if query.get("raw"):
+            if query.get("transcode"):
+                return self.send_transcode(full, query)
             return self.send_file(full)
 
         # PDFs render in-page with PDF.js on every device, so no client gets
@@ -1142,6 +1522,10 @@ body{margin:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:c
  .pdf-fallback a.biglink{display:inline-block;margin-top:12px}
  /* the fluid PDF view owns the whole viewport so the stage is what scrolls */
  body.pdf{height:100vh;overflow:hidden}
+ /* video pages do the same: the player always fits under the header */
+ body.video{height:100vh;overflow:hidden}
+ .viewer.videoview{display:flex;padding:0;min-height:0;flex:1 1 auto}
+ .viewer.videoview .vplayer{width:100%;height:100%;max-height:100%}
  </style>
   </head>
   <body class="%%BODYCLASS%%">
@@ -1295,6 +1679,80 @@ SHARE_CSS = """
  /* share dialog */
  button.btn{font-family:inherit;font-size:13px;line-height:1.4;cursor:pointer;
            -webkit-appearance:none;appearance:none}
+ /* custom video player */
+ .vplayer{position:relative;width:100%;height:100%;background:#000;
+          display:flex;align-items:center;justify-content:center;overflow:hidden;
+          --accent:#2563eb}
+ .vplayer video{max-width:100%;max-height:100%;width:100%;height:100%;
+                object-fit:contain;background:#000}
+ .vplayer.hide-ui{cursor:none}
+ .vplayer.hide-ui .vp-controls{opacity:0;pointer-events:none;transform:translateY(6px)}
+ .vp-controls{position:absolute;left:0;right:0;bottom:0;padding:6px 12px 10px;
+              background:linear-gradient(transparent,rgba(0,0,0,.82));
+              transition:opacity .18s,transform .18s;z-index:3}
+ .vp-seek{position:relative;height:16px;display:flex;align-items:center;
+          cursor:pointer;margin:0 2px 4px}
+ .vp-seek::before{content:"";position:absolute;left:0;right:0;height:5px;
+                  border-radius:99px;background:rgba(255,255,255,.28)}
+ .vp-seek .vp-buffered,.vp-seek .vp-played{position:absolute;left:0;height:5px;
+          border-radius:99px;pointer-events:none}
+ .vp-seek .vp-buffered{background:rgba(255,255,255,.42);width:0}
+ .vp-seek .vp-played{background:var(--accent);width:0}
+ .vp-seek .vp-handle{position:absolute;top:50%;width:13px;height:13px;
+          margin-left:-6.5px;border-radius:50%;background:#fff;
+          transform:translateY(-50%);pointer-events:none;opacity:0;
+          transition:opacity .15s}
+ .vp-seek:hover .vp-handle,.vplayer.playing .vp-seek .vp-handle{opacity:1}
+ .vp-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+ .vplayer .vp-btn{background:none;border:none;color:#fff;font-size:15px;
+          line-height:1;padding:6px 8px;border-radius:6px;cursor:pointer;
+          font-family:inherit}
+ .vplayer .vp-btn:hover{background:rgba(255,255,255,.16)}
+ .vplayer .vp-btn.on{color:#6cb6ff}
+ .vplayer .vp-btn svg{display:block;fill:currentColor}
+ .vplayer #vp-play{font-size:17px;padding:6px 10px}
+ .vp-time{color:#e6e6e6;font-size:12.5px;padding:0 4px;white-space:nowrap;
+          font-variant-numeric:tabular-nums}
+ .vp-spacer{flex:1 1 auto}
+ .vp-slider{-webkit-appearance:none;appearance:none;width:86px;height:4px;
+          border-radius:99px;background:rgba(255,255,255,.32);cursor:pointer}
+ .vp-slider::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;
+          border-radius:50%;background:#fff}
+ .vp-slider::-moz-range-thumb{width:12px;height:12px;border:none;border-radius:50%;
+          background:#fff}
+ .vp-select{background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.24);
+          border-radius:6px;font-size:12.5px;padding:4px 6px;font-family:inherit}
+ .vp-tag{background:var(--accent);color:#fff;border:none;border-radius:6px;
+          font-size:12.5px;padding:5px 9px;cursor:pointer;font-family:inherit;
+          white-space:nowrap}
+ .vp-tag:hover{background:#1d4ed8}
+ .vp-tag[hidden]{display:none}
+ .vp-bigplay{position:absolute;inset:0;display:flex;align-items:center;
+          justify-content:center;background:rgba(0,0,0,.25);z-index:2;border:none;
+          cursor:pointer}
+ .vp-bigplay span{width:74px;height:74px;border-radius:50%;background:rgba(0,0,0,.55);
+          color:#fff;font-size:30px;display:flex;align-items:center;
+          justify-content:center;padding-left:6px}
+ .vp-bigplay[hidden]{display:none}
+ .vp-status{position:absolute;top:12px;left:50%;transform:translateX(-50%);
+          background:rgba(0,0,0,.66);color:#e6e6e6;font-size:13px;padding:6px 12px;
+          border-radius:8px;z-index:4;max-width:80%;text-align:center;opacity:0;
+          transition:opacity .2s}
+ .vplayer:not(.waiting):not(.error) .vp-status{opacity:0}
+ .vplayer.waiting .vp-status,.vplayer.error .vp-status{opacity:1}
+ .vplayer.error .vp-status{color:#fca5a5}
+ .vp-subtitle{position:absolute;left:0;right:0;bottom:78px;text-align:center;
+          color:#fff;font-size:clamp(14px,2.6vw,26px);line-height:1.35;
+          padding:0 8vw;pointer-events:none;z-index:2;white-space:pre-wrap;
+          text-shadow:0 2px 6px #000,0 0 3px #000}
+ .vplayer.has-subs .vp-subtitle[hidden]{display:none}
+ .vp-spinner{position:absolute;top:50%;left:50%;width:38px;height:38px;
+          margin:-19px 0 0 -19px;border:3px solid rgba(255,255,255,.25);
+          border-top-color:#fff;border-radius:50%;z-index:2;opacity:0;
+          transition:opacity .2s}
+ .vplayer.waiting .vp-spinner{opacity:1;animation:vp-spin .8s linear infinite}
+ @keyframes vp-spin{to{transform:rotate(360deg)}}
+ .vplayer:fullscreen{padding:0}
  .share-modal{position:fixed;inset:0;background:rgba(5,7,10,.72);
               display:flex;align-items:center;justify-content:center;
               padding:16px;z-index:50}
@@ -1366,10 +1824,170 @@ SHARE_MODAL = """
 <script src="/__static__/share.js"></script>
 """
 
+# About and Debug logs open over the current page instead of replacing it.
+DIALOG_MODAL = """
+<div class="dlg" id="about-dialog" hidden>
+ <div class="dlg-card" role="dialog" aria-modal="true" aria-label="About">
+  <div class="dlg-head">
+   <b>\u2139 About myFTP</b>
+   <button class="x" data-dlg-close type="button" title="Close">&times;</button>
+  </div>
+  <div class="dlg-body" id="about-body">Loading...</div>
+ </div>
+</div>
+
+<div class="dlg" id="logs-dialog" hidden>
+ <div class="dlg-card dlg-wide" role="dialog" aria-modal="true"
+      aria-label="Debug logs">
+  <div class="dlg-head">
+   <b>\U0001F4DC Debug logs</b>
+   <button class="x" data-dlg-close type="button" title="Close">&times;</button>
+  </div>
+  <div class="dlg-body">
+   <div class="logs-layout">
+    <div class="logs-files" id="logs-files"><p class="hint">Loading...</p></div>
+    <div class="logs-view">
+     <div class="logs-bar">
+      <span class="name" id="logs-name">-</span>
+      <a class="btn" id="logs-raw" href="#" target="_blank"
+         rel="noopener">Raw</a>
+      <a class="btn" id="logs-download" href="#">Download</a>
+     </div>
+     <pre id="logs-box">Loading...</pre>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+<script src="/__static__/dialogs.js"></script>
+"""
+
+DIALOG_CSS = """
+ /* the header stays put while the page scrolls */
+ .topbar{position:sticky;top:0;z-index:20}
+ /* iOS 100vh ignores the browser toolbars, which used to make the page
+    scroll and push the header away on media pages */
+ body.pdf,body.video{height:100dvh}
+ html,body{overscroll-behavior:none}
+ .pdf-stage,.vplayer,.viewer{overscroll-behavior:contain}
+ /* folder view: the header stays put and the list scrolls underneath it, so
+    the page itself never scrolls (the iOS toolbar cannot push it away) */
+ body:not(.pdf):not(.video){height:100dvh;overflow:hidden;
+                            display:flex;flex-direction:column}
+ main{flex:1 1 auto;min-height:0;overflow-y:auto;width:100%;max-width:900px;
+      margin:0 auto;padding:16px 16px 40px}
+ /* in-page dialogs (About, Logs) */
+ .dlg{position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;
+      align-items:center;justify-content:center;padding:16px;z-index:60}
+ .dlg[hidden]{display:none}
+ .dlg-card{width:min(520px,100%);max-height:88vh;overflow:auto;
+           background:#171a21;border:1px solid #2b3240;border-radius:14px;
+           box-shadow:0 24px 60px rgba(0,0,0,.55);display:flex;
+           flex-direction:column}
+ .dlg-card.dlg-wide{width:min(880px,100%)}
+ .dlg-head{display:flex;align-items:center;gap:10px;padding:12px 16px;
+           border-bottom:1px solid #262b36}
+ .dlg-head b{flex:1 1 auto;font-size:15px}
+ .dlg-head .x{background:none;border:none;color:var(--muted);font-size:20px;
+              cursor:pointer;line-height:1;padding:2px 6px;border-radius:6px}
+ .dlg-head .x:hover{background:#1d222c;color:#e6e6e6}
+ .dlg-body{padding:16px;overflow:auto}
+ .about-row{display:flex;gap:10px;font-size:13.5px;padding:4px 0}
+ .about-row span:first-child{color:var(--muted);min-width:84px}
+ .about-row span:last-child{word-break:break-all;color:#cbd5e1}
+ .logs-layout{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+ .logs-files{flex:0 0 240px;max-height:52vh;overflow:auto;background:#12151b;
+             border:1px solid #262b36;border-radius:10px;padding:6px}
+ .logs-files a{display:block;padding:6px 9px;border-radius:6px;color:var(--link);
+               text-decoration:none;font-size:13px;word-break:break-all}
+ .logs-files a:hover{background:#1d222c}
+ .logs-files a.current{background:#2563eb;color:#fff}
+ .logs-files .meta{display:block;color:var(--muted);font-size:11.5px;
+                   padding:0 9px 6px}
+ .logs-files a.current + .meta{color:#dbeafe}
+ .logs-view{flex:1 1 380px;min-width:0;background:#12151b;
+            border:1px solid #262b36;border-radius:10px;overflow:hidden}
+ .logs-bar{display:flex;gap:8px;align-items:center;padding:8px 10px;
+           border-bottom:1px solid #262b36;flex-wrap:wrap}
+ .logs-bar .name{font-weight:600;font-size:13px;word-break:break-all;
+                 flex:1 1 120px}
+ pre#logs-box{margin:0;padding:12px;max-height:46vh;overflow:auto;
+              font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;
+              white-space:pre-wrap;word-break:break-word;color:#cbd5e1}
+ .dlg .btn{font-family:inherit}
+ /* double-tap seek feedback in the video player */
+ .vp-seek-hint{position:absolute;top:50%;transform:translateY(-50%);
+               display:flex;align-items:center;justify-content:center;
+               width:88px;height:88px;border-radius:50%;
+               background:rgba(0,0,0,.45);color:#fff;font-size:15px;
+               font-weight:600;opacity:0;pointer-events:none;z-index:3}
+ .vp-seek-hint.show{animation:vpHint .6s ease-out}
+ .vp-seek-hint.left{left:6%} .vp-seek-hint.right{right:6%}
+ .vp-seek-hint.centre{left:50%;margin-left:-44px;font-size:34px}
+  @keyframes vpHint{0%{opacity:0;transform:translateY(-50%) scale(.8)}
+                    25%{opacity:1;transform:translateY(-50%) scale(1)}
+                   100%{opacity:0;transform:translateY(-50%) scale(1)}}
+"""
+
+# The custom video player: <video> plus its own controls, subtitles and an
+# ffmpeg transcode fallback for containers the browser cannot decode.
+VIDEO_TEMPLATE = """
+<div class="vplayer" id="vplayer">
+ <video id="vp-video" playsinline preload="metadata"></video>
+ <div class="vp-subtitle" id="vp-subs-overlay" hidden></div>
+ <button class="vp-bigplay" id="vp-bigplay" type="button" title="Play">
+  <span>&#9654;</span>
+ </button>
+ <div class="vp-spinner" id="vp-spinner"></div>
+ <div class="vp-status" id="vp-status">Loading video...</div>
+ <div class="vp-seek-hint centre" id="vp-playhint">&#9654;</div>
+ <div class="vp-controls">
+  <div class="vp-seek" id="vp-seek" role="slider" aria-label="Seek"
+       aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+   <div class="vp-buffered" id="vp-buffered"></div>
+   <div class="vp-played" id="vp-played"></div>
+   <div class="vp-handle" id="vp-handle"></div>
+  </div>
+  <div class="vp-row">
+   <button class="vp-btn" id="vp-play" type="button" title="Play/Pause (space)">&#9654;</button>
+   <span class="vp-time"><span id="vp-cur">0:00</span> / <span id="vp-dur">0:00</span></span>
+   <span class="vp-spacer"></span>
+   <button class="vp-btn" id="vp-cc" type="button" title="Subtitles (c)">CC</button>
+   <select class="vp-select" id="vp-speed" title="Playback speed">
+    <option value="0.5">0.5x</option>
+    <option value="0.75">0.75x</option>
+    <option value="1" selected>1x</option>
+    <option value="1.25">1.25x</option>
+    <option value="1.5">1.5x</option>
+    <option value="2">2x</option>
+   </select>
+   <button class="vp-btn" id="vp-mute" type="button" title="Mute (m)">&#128266;</button>
+   <input class="vp-slider" id="vp-volume" type="range" min="0" max="1" step="0.05"
+          value="1" title="Volume">
+   <button class="vp-btn" id="vp-pip" type="button" title="Picture in picture">&#128447;</button>
+   <button class="vp-btn" id="vp-full" type="button" title="Fullscreen (f)">&#9974;</button>
+   <button class="vp-tag" id="vp-convert" type="button" hidden
+           title="Convert with ffmpeg for browsers that cannot play this container">
+    Convert with ffmpeg
+   </button>
+  </div>
+ </div>
+</div>
+<script>
+ window.VP_SRC = %%SRC%%;
+ window.VP_SUBS = %%SUBS%% || null;
+ window.VP_TRANSCODE = %%TRANSCODE%% || null;
+ window.VP_NATIVE_SRC = %%NATIVE%% || null;
+ window.VP_CONVERTED = %%CONVERTED%% === true;
+</script>
+<script src="/__static__/video-player.js"></script>
+"""
+
 
 def _with_share(template):
-    return (template.replace("</style>", SHARE_CSS + "</style>", 1)
-                    .replace("</body>", SHARE_MODAL + "</body>", 1))
+    return (template.replace("</style>", SHARE_CSS + DIALOG_CSS + "</style>", 1)
+                    .replace("</body>",
+                             SHARE_MODAL + DIALOG_MODAL + "</body>", 1))
 
 
 for _name in ("PAGE_TEMPLATE", "VIEWER_TEMPLATE", "ABOUT_TEMPLATE",

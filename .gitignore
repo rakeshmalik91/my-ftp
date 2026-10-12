@@ -1,10 +1,8 @@
 # generated / local files
 __pycache__/
 *.py[cod]
-tray-config.json
-view-config.json
-my-ftp-tray.ico
-
-# rolling debug logs (keep the folder, not the files)
-logs/*
-!logs/.gitkeep
+scripts/logs/
+assets/tray-config.json
+assets/view-config.json
+!assets/icon.png
+!assets/my-ftp.ico

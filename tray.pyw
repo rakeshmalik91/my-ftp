@@ -30,14 +30,14 @@ import sys
 import time
 import traceback
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-if SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, SCRIPT_DIR)
-
-SERVE_PY = os.path.join(SCRIPT_DIR, "serve.py")
-CONFIG_PATH = os.path.join(SCRIPT_DIR, "tray-config.json")
-LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
-ICON_FILE = os.path.join(SCRIPT_DIR, "my-ftp.ico")
+# layout:  <root>/tray.pyw  +  <root>/scripts/serve.py  +  <root>/assets
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))          # project root
+SCRIPTS_DIR = os.path.join(SCRIPT_DIR, "scripts")
+ASSETS_DIR = os.path.join(SCRIPT_DIR, "assets")
+LOG_DIR = os.path.join(SCRIPTS_DIR, "logs")
+SERVE_PY = os.path.join(SCRIPTS_DIR, "serve.py")
+CONFIG_PATH = os.path.join(ASSETS_DIR, "tray-config.json")
+ICON_FILE = os.path.join(ASSETS_DIR, "my-ftp.ico")
 TRAY_LOG = os.path.join(LOG_DIR, "tray-debug.log")
 LOG_BACKUPS = 3  # days of logs kept
 
@@ -46,7 +46,7 @@ DEFAULT_CONFIG = {
     "host": "0.0.0.0",
     "port": 8999,
     "autostart": False,
-    "openOnStart": True,
+    "openOnStart": False,   # the browser is only opened on demand
 }
 
 # pythonw has no console, so failures are recorded here instead of vanishing.
@@ -256,14 +256,22 @@ def set_autostart(enabled, folder, parent=None):
                          folder.replace("'", "''"),
                          SCRIPT_DIR.replace("'", "''")))
     try:
-        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy",
-                        "Bypass", "-Command", script],
-                       check=True, timeout=60,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy",
+                    "Bypass", "-Command", script], timeout=60)
         return True
     except (OSError, subprocess.SubprocessError) as exc:
         warn(parent, "Could not add the startup item: %s" % exc)
         return False
+
+
+def run_hidden(cmd, timeout=60):
+    """Run a child process without flashing a console window over the GUI."""
+    kwargs = {}
+    creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if creation:
+        kwargs["creationflags"] = creation
+    return subprocess.run(cmd, timeout=timeout, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, **kwargs)
 
 
 def warn(parent, text, title="my-ftp"):

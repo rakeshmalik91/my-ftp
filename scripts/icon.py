@@ -111,7 +111,7 @@ def write_png(path, size=256):
 
 if __name__ == "__main__":
     here = os.path.dirname(os.path.abspath(__file__))
-    docs = os.path.join(here, "docs")
-    os.makedirs(docs, exist_ok=True)
-    print("wrote", write_ico(os.path.join(here, "my-ftp.ico")))
-    print("wrote", write_png(os.path.join(docs, "icon.png"), 256))
+    assets = os.path.join(os.path.dirname(here), "assets")
+    os.makedirs(assets, exist_ok=True)
+    print("wrote", write_ico(os.path.join(assets, "my-ftp.ico")))
+    print("wrote", write_png(os.path.join(assets, "icon.png"), 256))

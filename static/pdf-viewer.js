@@ -16,7 +16,7 @@
   var pdfUrl = window.PDF_URL;
 
   var pagesWrap = null;
-  var state = { pdf: null, page: 1, total: 0, zoom: 1, fitWidth: true,
+  var state = { pdf: null, page: 1, total: 0, zoom: 1.2, fitWidth: false,
                 pages: [], scale: 1, building: false, rafPending: false };
 
   function fail() {
