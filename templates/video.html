@@ -15,9 +15,13 @@
    <div class="vp-played" id="vp-played"></div>
    <div class="vp-handle" id="vp-handle"></div>
   </div>
-  <div class="vp-row">
-   <button class="vp-btn" id="vp-play" type="button" title="Play/Pause (space)">▶️</button>
-   <span class="vp-time"><span id="vp-cur">0:00</span> / <span id="vp-dur">0:00</span></span>
+   <div class="vp-row">
+    <button class="vp-btn" id="vp-play" type="button" title="Play/Pause (space)">▶️</button>
+    <button class="vp-btn" id="vp-prev" type="button"
+            title="Previous video in this folder (p)">⏮️</button>
+    <button class="vp-btn" id="vp-next" type="button"
+            title="Next video in this folder (n)">⏭️</button>
+    <span class="vp-time"><span id="vp-cur">0:00</span> / <span id="vp-dur">0:00</span></span>
    <span class="vp-spacer"></span>
    <button class="vp-btn" id="vp-cc" type="button" title="Subtitles (c)">CC</button>
    <select class="vp-select" id="vp-speed" title="Playback speed">
@@ -40,11 +44,12 @@
    </div>
   </div>
  </div>
-<script>
- window.VP_SRC = %%SRC%%;
- window.VP_SUBS = %%SUBS%% || null;
- window.VP_TRANSCODE = %%TRANSCODE%% || null;
- window.VP_NATIVE_SRC = %%NATIVE%% || null;
- window.VP_CONVERTED = %%CONVERTED%% === true;
-</script>
-<script src="/__static__/video-player.js"></script>
+ <script>
+  window.VP_SRC = %%SRC%%;
+  window.VP_SUBS = %%SUBS%% || null;
+  window.VP_TRANSCODE = %%TRANSCODE%% || null;
+  window.VP_NATIVE_SRC = %%NATIVE%% || null;
+  window.VP_CONVERTED = %%CONVERTED%% === true;
+  window.VP_NAV = %%NAV%% || null;
+ </script>
+ <script src="/__static__/video-player.js"></script>

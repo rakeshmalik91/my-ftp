@@ -17,6 +17,8 @@
 
   var ui = {
     play: document.getElementById("vp-play"),
+    prev: document.getElementById("vp-prev"),
+    next: document.getElementById("vp-next"),
     seek: document.getElementById("vp-seek"),
     buffered: document.getElementById("vp-buffered"),
     played: document.getElementById("vp-played"),
@@ -63,6 +65,31 @@
 
   /* ---- controls ------------------------------------------------------ */
 
+  /* The browser blocks sound until the page has been interacted with, so an
+     autoplay refusal is retried on the first click, key press or tap instead
+     of leaving the viewer waiting for the play button. */
+  var unlock = null;
+
+  function disarmAutoplay() {
+    if (!unlock) return;
+    document.removeEventListener("pointerdown", unlock, true);
+    document.removeEventListener("keydown", unlock, true);
+    document.removeEventListener("touchstart", unlock, true);
+    unlock = null;
+  }
+
+  function armAutoplay() {
+    if (unlock) return;
+    unlock = function () {
+      disarmAutoplay();
+      var retry = video.play();
+      if (retry && retry.catch) retry.catch(function () {});
+    };
+    document.addEventListener("pointerdown", unlock, true);
+    document.addEventListener("keydown", unlock, true);
+    document.addEventListener("touchstart", unlock, true);
+  }
+
   function setPlaying(playing) {
     wrap.classList.toggle("playing", playing);
     wrap.classList.toggle("paused", !playing);
@@ -91,6 +118,7 @@
     setPlaying(true);
     flashPlayHint(true);
     if (ui.bigplay) ui.bigplay.hidden = true;   // gone for good once started
+    disarmAutoplay();                            // no retry needed any more
   });
   video.addEventListener("pause", function () {
     setPlaying(false);
@@ -262,7 +290,9 @@
     wrap.classList.toggle("transcoding", transcoding);
     video.src = url;
     var attempt = video.play();
-    if (attempt && attempt.catch) attempt.catch(function () { /* autoplay blocked */ });
+    if (attempt && attempt.catch) {
+      attempt.catch(function () { armAutoplay(); });
+    }
     if (ui.convert) ui.convert.hidden = isTranscode || !transcodeUrl;
   }
 
@@ -414,7 +444,8 @@
     wrap.classList.add("waiting");
     startConvertedPlayback();
   } else if (src) {
-    video.src = src;
+    /* loadSource also starts playback, which is what opening a video does */
+    loadSource(src, false);
     refit();
   }
 
@@ -455,6 +486,29 @@
     if (!video.paused) wrap.classList.add("hide-ui");
   });
 
+  /* ---- next / previous video in this folder ---------------------------- */
+
+  /* The server hands the folder's videos in name order; stepping loads the
+     next page, which re-probes the file, so a container that needs ffmpeg
+     still gets the right source. */
+  function videoList() {
+    return (window.VP_NAV && window.VP_NAV.videos) || [];
+  }
+
+  function stepVideo(delta) {
+    var nav = window.VP_NAV;
+    var list = videoList();
+    if (!nav || list.length < 2) return;
+    var i = (nav.index + delta + list.length) % list.length;
+    window.location.href = list[i].href;
+  }
+
+  ui.prev && ui.prev.addEventListener("click", function () { stepVideo(-1); });
+  ui.next && ui.next.addEventListener("click", function () { stepVideo(1); });
+  var manyVideos = videoList().length > 1;
+  if (ui.prev) ui.prev.hidden = !manyVideos;
+  if (ui.next) ui.next.hidden = !manyVideos;
+
   /* ---- keyboard ------------------------------------------------------ */
 
   document.addEventListener("keydown", function (e) {
@@ -464,6 +518,8 @@
     var d = duration();
     switch (e.key) {
       case " ": case "k": e.preventDefault(); toggle(); break;
+      case "p": e.preventDefault(); stepVideo(-1); break;
+      case "n": e.preventDefault(); stepVideo(1); break;
       case "ArrowLeft": e.preventDefault(); seekTo(position() - 10); break;
       case "ArrowRight": e.preventDefault(); seekTo(position() + 10); break;
       case "j": seekTo(position() - 30); break;

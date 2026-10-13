@@ -118,8 +118,19 @@ multi-column grid, with the full name, size and modification date as a
 hover/focus tooltip. Double click or double tap to open; folders show their
 size as empty and always keep the trailing `/`.
 
-Dot files and Windows clutter (`desktop.ini`, `Thumbs.db`, ...) are not listed,
-though they remain reachable by direct URL.
+Dot files and Windows clutter (`desktop.ini`, `Thumbs.db`,
+`$RECYCLE.BIN`, `System Volume Information`, ...) are not listed, though they
+remain reachable by direct URL.
+
+**Image folders** - when more than 70% of the bytes below a folder are images,
+or more than 60% of the files are, the listing turns into a contact sheet: a
+grid of square thumbnails instead of rows, each showing the picture at a small
+size (camera raw files show the preview embedded in them). The name is
+overlaid at the bottom of each card, folders stay ordinary rows, and the
+thumbnails load as you scroll. The count bar is the lower of the two because a
+phone backup holds its pictures next to a good third as many videos - those
+pictures are still mostly images. The verdict is computed once per folder per
+hour and cached in the browser, the same way the music folder check is.
 
 **About** and **Logs** open as popups over the current page, so the folder you
 were browsing stays put (both also work as full pages at `?about` and `?logs`).
@@ -212,8 +223,9 @@ full-size preview JPEG as `NAME.jpg`.
 ### Music folders
 
 When more than 95% of the **bytes** below a folder (searched recursively) are
-audio, the folder is treated as a music folder and its header gains two
-buttons next to Download:
+audio - or more than 95% of the **files** are, counted the same way - the
+folder is treated as a music folder and its header gains two buttons next to
+Download:
 
 | Button | What it does |
 | --- | --- |
@@ -249,6 +261,12 @@ details pane shows it for a selected song or a selected folder. `Folder.jpg`,
 `Cover.jpg`, `Front.png` and `AlbumArtSmall.jpg` style names are preferred,
 otherwise the first picture in the folder is used; formats the browser cannot
 paint (camera raw) are skipped so the art never waits on a decode.
+
+**Visualizer** - on a desktop-width window the player adds a spectrum bar
+display under the controls, drawn with the Web Audio analyser. It appears the
+first time a track plays (the audio graph is only wired once the browser has
+let sound start) and freezes when you pause. Phones do not get it: the canvas
+is hidden below the 860px breakpoint, so no audio context is created there.
 
 The queue is built once per folder (cached per folder version) and covers up to
 2000 tracks; closing the popup pauses playback.
@@ -293,6 +311,10 @@ height**, centred, with the controls underneath, so it never gets cut off.
 
 - Play/pause on the big button, the control bar button or by tapping the video;
   a play/pause icon flashes in the middle as feedback.
+- **Next / previous video**: the ⏮️ and ⏭️ buttons in the control bar (or the
+  `p` and `n` keys) step through every other video in the same folder in name
+  order, wrapping around at the ends. With only one video in the folder the
+  buttons stay hidden.
 - A **double tap** (or click) on the left or right third of the video seeks
   **10 seconds** back or forward, with a `« 10s` / `10s »` ripple; a double tap
   in the middle toggles fullscreen.
@@ -300,8 +322,9 @@ height**, centred, with the controls underneath, so it never gets cut off.
   time, volume and mute, playback speed, subtitles toggle, picture-in-picture
   and fullscreen.
 - The controls hide themselves during playback and return on mouse movement.
-- Keyboard: space or `k`, arrows (wasd-style `j`/`l` for +/-30s), `Up`/`Down`
-  for volume, `m`, `f`, `c`, and `0`-`9` to jump to a percentage.
+- Keyboard: space or `k`, arrows (wasd-style `j`/`l` for +/-30s), `p`/`n` for
+  the previous/next video in the folder, `Up`/`Down` for volume, `m`, `f`, `c`,
+  and `0`-`9` to jump to a percentage.
 - Autoplay follows each browser's policy; the first click starts playback.
 
 **Subtitles** - the server looks for a subtitle file next to the video:

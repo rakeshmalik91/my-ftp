@@ -308,6 +308,11 @@
 
   /* Items open on a double click or tap, whether or not the pane is open,
      so a single click only ever selects. */
+  /* the search hides tiles the folder does not show: drop a hidden selection */
+  document.addEventListener("folder-filter", function () {
+    if (selected && selected.hidden) clearDetails();
+  });
+
   document.addEventListener("click", function (e) {
     var tile = e.target.closest ? e.target.closest(".tile") : null;
     if (!tile) return;

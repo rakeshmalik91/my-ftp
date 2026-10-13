@@ -55,12 +55,26 @@ LOG_BACKUPS = 3  # days of logs kept
 APP_VERSION = "1.0"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
 SHARE_DIR_NAME = "SHARED"  # uploads land in <viewed folder>/SHARED/
-# A folder whose files are almost all audio by size is a music folder: it gets
-# Play All and Shuffle and Play in the header. By size, because a folder of
-# lossless tracks is music even when it holds a few big scans.
-MUSIC_RATIO = 0.95
+# Bumped whenever the folder classification rules change: the browser keeps
+# each folder's verdict for an hour, and this number is what tells it that the
+# answer it has cached was produced by different rules and must be refetched.
+INFER_VERSION = 2
+# A folder whose files are almost all audio is a music folder: it gets Play
+# All and Shuffle and Play in the header. It qualifies on either measure - a
+# folder of many short tracks is music just as much as one with a few long
+# lossless files next to its scans - so the two bars are separate knobs.
+MUSIC_SIZE_RATIO = 0.95    # audio bytes below the folder
+MUSIC_COUNT_RATIO = 0.95   # audio files below the folder
 MUSIC_SCAN_LIMIT = 5000    # files walked before judging is given up
 MUSIC_TRACK_LIMIT = 2000   # tracks built into a playlist at most
+# An image folder shows a contact sheet instead of rows, on the same terms.
+# The count bar sits lower than the size bar: a phone backup holds pictures
+# next to a third as many videos, and those pictures are still mostly images.
+IMAGE_SIZE_RATIO = 0.70    # image bytes below the folder
+IMAGE_COUNT_RATIO = 0.60   # image files below the folder
+IMAGE_DIR_RATIO = 0.90     # a folder this full of subfolders is not a contact
+                           # sheet, however many pictures are deeper inside
+IMAGE_CACHE = {}
 MUSIC_CACHE = {}
 # Cover art names people actually use, looked for in this order.
 ART_NAMES = ("cover", "folder", "front", "album", "artwork", "coverart")
@@ -302,7 +316,8 @@ def mime_of(path):
 
 # Windows shell metadata and other noise that is never worth browsing.
 HIDDEN_NAMES = {"desktop.ini", "thumbs.db", "ehthumbs.db", "folder.htt",
-                "pagefile.sys", "hiberfil.sys"}
+               "pagefile.sys", "hiberfil.sys",
+               "$recycle.bin", "system volume information"}
 
 
 def is_hidden_name(name):
@@ -342,7 +357,7 @@ def date_group(mtime):
 
 
 def album_art(folder):
-    """The cover art of a music folder: cover.jpg, folder.png, front.webp...
+    """The cover art of a folder: cover.jpg, folder.png, front.webp...
 
     Anything the browser paints is fair game; formats that need decoding are
     skipped so the art never waits on a resize.
@@ -409,21 +424,28 @@ def music_tracks(path):
     return tracks
 
 
-def folder_is_music(path):
-    """True when more than MUSIC_RATIO of the bytes below path are audio.
+def folder_share(path, exts, ratios, cache, limit=MUSIC_SCAN_LIMIT):
+    """True when the bytes or the count of matching files below path pass.
+
+    `ratios` is a (size_ratio, count_ratio) pair. A ratio of None turns that
+    measure off, so a caller can qualify a folder by size alone (a music
+    library keeps its few big scans) or by either measure (an image folder can
+    be many small files or a few huge raw ones).
 
     Only names and sizes are read, so a library-sized tree still takes
-    milliseconds; the walk stops at MUSIC_SCAN_LIMIT files. The answer is
-    cached per folder version, and the browser keeps it too (see
-    static/music-inference.js), so the listing itself never waits on it.
+    milliseconds; the walk stops at `limit` files. The answer is cached per
+    folder version, and the browser keeps it too (see static/
+    folder-inference.js), so the listing itself never waits on it.
     """
+    size_ratio, count_ratio = ratios
     key = _stat_key(path)
     if key is None:
         return False
-    cached = MUSIC_CACHE.get(path)
+    cached = cache.get(path)
     if cached and cached[0] == key:
         return cached[1]
-    audio_bytes = total_bytes = 0
+    wanted_bytes = total_bytes = 0
+    wanted_count = total_count = 0
     walked = 0
     try:
         for base, dirs, files in os.walk(path):
@@ -436,20 +458,64 @@ def folder_is_music(path):
                 except OSError:
                     continue
                 total_bytes += size
-                if os.path.splitext(name)[1].lower() in AUDIO_EXTS:
-                    audio_bytes += size
+                total_count += 1
+                if os.path.splitext(name)[1].lower() in exts:
+                    wanted_bytes += size
+                    wanted_count += 1
                 walked += 1
-                if walked >= MUSIC_SCAN_LIMIT:
+                if walked >= limit:
                     break
-            if walked >= MUSIC_SCAN_LIMIT:
+            if walked >= limit:
                 break
     except OSError:
         total_bytes = 0
-    music = bool(total_bytes) and audio_bytes / total_bytes > MUSIC_RATIO
-    if len(MUSIC_CACHE) > 256:
-        MUSIC_CACHE.clear()
-    MUSIC_CACHE[path] = (key, music)
-    return music
+        total_count = 0
+    verdict = False
+    if total_bytes and size_ratio is not None:
+        verdict = wanted_bytes / total_bytes > size_ratio
+    if not verdict and total_count and count_ratio is not None:
+        verdict = wanted_count / total_count > count_ratio
+    if len(cache) > 256:
+        cache.clear()
+    cache[path] = (key, verdict)
+    return verdict
+
+
+def folder_is_music(path):
+    """True when the bytes or the count of the files below path are audio."""
+    return folder_share(path, AUDIO_EXTS,
+                        (MUSIC_SIZE_RATIO, MUSIC_COUNT_RATIO), MUSIC_CACHE)
+
+
+def mostly_subfolders(path, ratio):
+    """True when a folder's own entries are overwhelmingly folders.
+
+    Such a folder is a container - a year of albums, an event of days - and
+    listing it as a contact sheet would show nothing but folder rows, so it
+    keeps the ordinary listing even when deep inside it is all pictures.
+    """
+    try:
+        names = [n for n in os.listdir(path) if not is_hidden_name(n)]
+    except OSError:
+        return False
+    if not names:
+        return False
+    folders = sum(1 for n in names
+                  if os.path.isdir(os.path.join(path, n)))
+    return folders / len(names) > ratio
+
+
+def folder_is_image(path):
+    """True when the bytes or the count of the files below path are images.
+
+    Such a folder is shown as a grid of thumbnails instead of rows, so a card
+    of raw files reads like a contact sheet. A folder that is itself mostly
+    subfolders never is one.
+    """
+    if mostly_subfolders(path, IMAGE_DIR_RATIO):
+        return False
+    return folder_share(path, IMAGE_EXTS,
+                        (IMAGE_SIZE_RATIO, IMAGE_COUNT_RATIO), IMAGE_CACHE)
 
 
 def breadcrumbs(rel):
@@ -640,7 +706,7 @@ def probe_codecs(path):
     return info.get("video_codec"), info.get("audio_codec")
 
 
-def mp4_moov_at_front(path, scan_limit=32 * 1024 * 1024):
+def mp4_moov_at_front(path, scan_limit=64 * 1024 * 1024):
     """True when an MP4/MOV has its moov atom before the mdat.
 
     Files written without +faststart put moov at the end, and iOS then refuses
@@ -648,37 +714,27 @@ def mp4_moov_at_front(path, scan_limit=32 * 1024 * 1024):
     """
     try:
         with open(path, "rb") as f:
-            header = f.read(16)
-            if len(header) < 8:
-                return True                      # cannot tell, assume fine
-            if header[4:8] not in (b"ftyp", b"moov", b"free", b"skip",
-                                   b"mdat", b"wide", b"styp"):
-                return True                      # not an ISO-BMFF file
-            size, kind = int.from_bytes(header[0:4], "big"), header[4:8]
             offset = 0
             while offset < scan_limit:
-                if size == 1:                    # 64-bit size follows
-                    ext = f.read(8)
-                    size = int.from_bytes(ext[0:8], "big")
-                    kind = f.read(4)
-                    offset += 16
-                elif size == 0:                  # extends to end of file
-                    return False
+                header = f.read(8)
+                if len(header) < 8:
+                    return True                  # truncated: do not guess
+                size = int.from_bytes(header[0:4], "big")
+                kind = header[4:8]
                 if kind == b"moov":
                     return True
                 if kind == b"mdat":
                     return False
+                if size == 1:                    # 64-bit size follows
+                    size = int.from_bytes(f.read(8), "big")
+                elif size == 0:                  # extends to end of file
+                    return True                  # a box-sized moov is absent
                 if size < 8:
                     return True                  # malformed, do not guess
                 f.seek(size - 8, os.SEEK_CUR)
                 offset += size
-                head = f.read(8)
-                if len(head) < 8:
-                    return True
-                size, kind = int.from_bytes(head[0:4], "big"), head[4:8]
-            return True
     except OSError:
-        return True
+        return True                              # cannot tell, assume fine
 
 
 def needs_transcode(path):
@@ -1676,6 +1732,26 @@ def start_conversion(src, target, ffmpeg):
     return True
 
 
+def sibling_videos(full_path, rel_path):
+    """Every video next to this one, in name order, for the player arrows."""
+    dir_path = os.path.dirname(full_path)
+    folder = ("%s/" % os.path.dirname(rel_path)).replace("\\", "/")
+    name = os.path.basename(full_path)
+    try:
+        names = sorted((f for f in os.listdir(dir_path)
+                        if not is_hidden_name(f)
+                        and os.path.isfile(os.path.join(dir_path, f))),
+                       key=lambda n: n.lower())
+    except OSError:
+        names = [name]
+    videos = [n for n in names if file_kind(n) == "video"]
+    if name not in videos:
+        videos.insert(0, name)       # keep the playing file reachable
+    return {"index": videos.index(name),
+            "videos": [{"name": n, "href": link_for(folder + n)}
+                       for n in videos]}
+
+
 class Handler(BaseHTTPRequestHandler):
     root = os.getcwd()
     server_version = "FolderServer/1.0"
@@ -1698,12 +1774,16 @@ class Handler(BaseHTTPRequestHandler):
         if real is None:
             return None, None
         base = SHARES[real]
+        # a share can be a whole drive ("S:\"), which already ends in a
+        # separator - comparing against the stripped root keeps that a plain
+        # directory too
+        root = base.rstrip("/\\")
         rest = rest.rstrip("/")
         if not rest:
             return real, base
         full = os.path.normpath(os.path.join(base, rest))
         # Prevent directory traversal outside the served folder.
-        if full != base and not full.startswith(base + os.sep):
+        if full not in (base, root) and not full.startswith(root + os.sep):
             return None, None
         return "%s/%s" % (real, rest.replace(os.sep, "/")), full
 
@@ -1715,9 +1795,12 @@ class Handler(BaseHTTPRequestHandler):
     def rel_of(self, full):
         """Virtual path of a filesystem path: Share/sub/path."""
         for name, base in SHARES.items():
+            # a share can be a whole drive, whose path already ends in a
+            # separator - see split_url
+            root = base.rstrip("/\\")
             if full == base:
                 return name
-            if full.startswith(base + os.sep):
+            if full.startswith(root + os.sep):
                 return "%s/%s" % (name, os.path.relpath(full, base)
                                   .replace(os.sep, "/"))
         return ""
@@ -1803,14 +1886,15 @@ class Handler(BaseHTTPRequestHandler):
         return sort_key, order
 
     def send_listing(self, dir_path, rel, unavailable=False, music_popup=False,
-                      shuffle=False):
+                      shuffle=False, query=""):
         """Render a folder listing.
 
         dir_path is None for the home page, which lists the served folders
         themselves (the folder names are the entries, shown as folders). A
         folder that is not mounted right now (an unplugged drive) gets a
         short page saying so instead of an error. music_popup opens the
-        playlist of a music folder as a popup on top of this same listing.
+        playlist of a music folder as a popup on top of this same listing,
+        and query is the live search term.
         """
         home = dir_path is None
         sort_key, order = self.sort_state()
@@ -1932,21 +2016,29 @@ class Handler(BaseHTTPRequestHandler):
                                       plain=home,
                                       music_popup=self.music_popup_html(
                                           dir_path, shuffle) if music_popup
-                                      else "")
+                                      else "", query=query)
 
     def _send_folder_page(self, rel, sort_key, order, groups_html,
-                          plain=False, music_popup=""):
+                          plain=False, music_popup="", query=""):
         """Fill the folder template around an already built grid.
 
         plain=True drops the folder-only actions (zip download, upload): the
          home page and a folder that is not available have neither, and
-         music_popup carries the playlist popup over the listing.
+         music_popup carries the playlist popup over the listing. query is the
+         live search term, which only lives in the URL - the listing itself is
+         always complete, so a browser reload keeps the filter.
         """
         display = "/" if not rel else "/" + rel
         crumbs = breadcrumbs(rel)
         zip_btn = ("" if plain else
                    '<a class="btn" href="?zip=1" title="Download this '
                    'folder as a zip archive">\U0001F4E5 Download</a>')
+        search_box = ("" if plain else
+                      '<input class="fsearch" id="folder-search" type="search" '
+                      f'value="{html.escape(query, quote=True)}" '
+                      'placeholder="\U0001F50D Search" '
+                      'title="Filter this folder (Esc clears)" '
+                      'autocomplete="off" spellcheck="false">')
         opts = "".join(
             f'<option value="{k}"{" selected" if k == sort_key else ""}>{lab}</option>'
             for k, lab in (("name", "Name"), ("size", "Size"), ("mtime", "Date")))
@@ -1961,6 +2053,8 @@ class Handler(BaseHTTPRequestHandler):
             f'<select class="sortsel" id="sort-key" aria-label="Sort by">{opts}</select>'
             '</span>')
         page = PAGE_TEMPLATE.replace("%%PATH%%", html.escape(display))
+        page = page.replace("<body>",
+                            '<body data-infer-version="%d">' % INFER_VERSION)
         page = page.replace("%%CRUMBS%%", crumbs)
         page = page.replace("%%GROUPS%%", groups_html)
         page = page.replace("%%TITLE%%", "myFTP - " + html.escape(display))
@@ -1968,6 +2062,7 @@ class Handler(BaseHTTPRequestHandler):
         page = page.replace("%%FOLDERDL%%", zip_btn)
         page = page.replace("%%MUSICPOP%%", music_popup)
         page = page.replace("%%SORTBOX%%", sort_box)
+        page = page.replace("%%SEARCH%%", search_box)
         # uploads go to the SHARED folder of the folder being viewed
         page = page.replace("%%UPLOAD%%", "" if plain else "/" + rel)
         body = page.encode("utf-8")
@@ -2151,7 +2246,7 @@ class Handler(BaseHTTPRequestHandler):
         elif kind == "video":
             subtitle = find_subtitle(full)
             sub_url = (link_for(os.path.join(
-                os.path.dirname(rel), subtitle).replace(os.sep, "/"))
+                os.path.dirname(rel_path), subtitle).replace(os.sep, "/"))
                 + "?raw=1") if subtitle else ""
             # HEVC, mkv, avi, wmv... are played through ffmpeg instead of
             # relying on the browser (which usually cannot decode them).
@@ -2164,6 +2259,8 @@ class Handler(BaseHTTPRequestHandler):
             media = media.replace("%%NATIVE%%", json.dumps(f"{q}?raw=1"))
             media = media.replace("%%CONVERTED%%",
                                   "true" if convert else "false")
+            media = media.replace("%%NAV%%", json.dumps(
+                sibling_videos(full, rel_path)).replace("<", "\\u003c"))
         elif kind == "audio":
             # one song plays in the same popup player as a whole folder
             media = ""
@@ -2188,7 +2285,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(rel_path)[1].lower()
         jpg_btn = (f'<a class="btn" href="{q}?jpg=1" download '
                    f'title="Save {html.escape(os.path.basename(rel_path))} '
-                   f'as a JPEG">\U0001F4F7 Save as JPG</a>'
+                   f'as a JPEG">\U0001F5BC\uFE0F Save as JPG</a>'
                    if kind == "image" and ext not in NATIVE_IMAGE_EXTS else "")
         # same breadcrumbs as the folder view: Home / ... / this file
         crumbs = breadcrumbs(rel_path)
@@ -2272,7 +2369,6 @@ class Handler(BaseHTTPRequestHandler):
     # ---- image viewer navigation ----------------------------------------
     def sibling_images(self, full_path, rel_path):
         """Every image next to this one, in listing order, for the arrows.
-
         Each entry carries the page URL and the viewer URL (already scaled),
         so moving to the next image is a src swap, not a page load. Folders
         and hidden files never appear.
@@ -2578,11 +2674,14 @@ class Handler(BaseHTTPRequestHandler):
         if full is None:
             # the home page: the list of served folders
             return self.send_listing(None, "")
+        # the folder and file branches share one parsed query: a folder that
+        # is not there right now (a drive that is not connected) still wants
+        # the search term it was opened with
+        folder_query = urllib.parse.parse_qs(
+            urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+        search = (folder_query.get("q") or [""])[0]
         if os.path.isdir(full):
             url_path = urllib.parse.urlsplit(self.path).path
-            folder_query = urllib.parse.parse_qs(
-                urllib.parse.urlsplit(self.path).query,
-                keep_blank_values=True)
             if folder_query.get("zip"):
                 # download the whole folder as a zip archive
                 return self.send_folder_zip(full, rel)
@@ -2590,19 +2689,26 @@ class Handler(BaseHTTPRequestHandler):
                 # the details pane asks about folders too, for their cover art
                 return self.send_file_meta(full)
             if folder_query.get("infer"):
-                # "is this a music folder, and does it have cover art" is a
-                # walk the browser caches for itself (see music-inference.js)
+                # "what kind of folder is this, and does it have cover art" is
+                # a walk the browser caches for itself (see folder-inference.js)
                 art_name = album_art(full)
                 return self.send_json(200, {
                     "rel": rel,
+                    "v": INFER_VERSION,
                     "music": folder_is_music(full),
+                    "image": folder_is_image(full),
                     "art": (link_for(self.rel_of(os.path.join(
                         full, art_name))) + "?raw=1&scale=0.05")
                     if art_name else None,
                 })
             if url_path and not url_path.endswith("/"):
+                # a folder keeps its query when it gains the trailing slash
+                target = link_for(rel, trailing_slash=True)
+                if search:
+                    target += ("?q=%s"
+                               % urllib.parse.quote_plus(search))
                 self.send_response(302)
-                self.send_header("Location", link_for(rel, trailing_slash=True))
+                self.send_header("Location", target)
                 self.end_headers()
                 return
             if folder_query.get("play"):
@@ -2611,13 +2717,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_listing(full, rel, music_popup=True,
                                           shuffle=bool(
                                               (folder_query.get("shuffle")
-                                               or [""])[0]))
-            return self.send_listing(full, rel)
+                                               or [""])[0]), query=search)
+            return self.send_listing(full, rel, query=search)
         if not os.path.isfile(full):
             # a folder that is simply not mounted reads as "not available"
             name = rel.split("/", 1)[0]
             if name in SHARES and rel == name:
-                return self.send_listing(full, rel, unavailable=True)
+                return self.send_listing(full, rel, unavailable=True,
+                                         query=search)
             return self.send_error(404, "Not found")
 
         # ?raw=1 serves the file itself (used inside the viewer page).
@@ -2719,7 +2826,8 @@ class Handler(BaseHTTPRequestHandler):
         if base is None:
             return self.send_json(400, {"error": "open a folder first"})
         share_dir = os.path.normpath(os.path.join(base, SHARE_DIR_NAME))
-        if share_dir != base and not share_dir.startswith(base + os.sep):
+        if share_dir not in (base, base.rstrip("/\\")) \
+                and not share_dir.startswith(base.rstrip("/\\") + os.sep):
             return self.send_json(403, {"error": "forbidden"})
 
         dest = safe_upload_path(share_dir, (query.get("share") or [""])[0])
@@ -2777,7 +2885,7 @@ def load_template(name, full_page=True):
     html = _read_template(name)
     if full_page:
         shared = (_read_template("_share.css") + _read_template("_dialog.css")
-                  + _read_template("_music.css"))
+                  + _read_template("_music.css") + _read_template("_thumbs.css"))
         if "</style>" in html:
             html = html.replace("</style>", shared + "</style>", 1)
         if "</body>" in html:

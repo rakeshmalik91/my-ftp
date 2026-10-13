@@ -145,18 +145,19 @@ body{margin:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:c
  </style>
   </head>
   <body class="%%BODYCLASS%%">
-   <header class="topbar">
-   %%CRUMBS%%
-   <span class="spacer"></span>
-   <div class="header-actions" id="header-actions">
-   %%OPEN%%
-    <a class="btn" href="%%HREF%%?raw=1" download>Download</a>
-    %%ACTIONS%%
-   </div>
-   <button class="hamburger" id="hamburger" type="button"
-            title="Menu" aria-label="Menu">📂 <span class="btn-text">Menu</span>
-   </button>
-    </header>
+    <header class="topbar filepage">
+    %%CRUMBS%%
+    <span class="spacer"></span>
+    <button class="hamburger" id="hamburger" type="button"
+            title="Menu" aria-label="Menu" aria-expanded="false">
+     <span class="hb-lines" aria-hidden="true"></span> <span class="btn-text">Menu</span>
+    </button>
+    <div class="header-actions" id="header-actions">
+    %%OPEN%%
+     <a class="btn" href="%%HREF%%?raw=1" download>📥 Download</a>
+     %%ACTIONS%%
+    </div>
+     </header>
     <div class="viewer%%VCLASS%%">%%MEDIA%%</div>
     %%MUSICPOP%%
   </body>

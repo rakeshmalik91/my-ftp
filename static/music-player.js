@@ -254,6 +254,112 @@
   });
   audio.addEventListener("pause", function () { playing = false; });
 
+  /* ---- visualizer ------------------------------------------------------
+     The audio element is routed through an analyser, which can only be set up
+     once a click has let the AudioContext start: wiring it while the context
+     is suspended would silence the element. So the graph is built lazily on
+     the first successful play. */
+  var canvas = document.getElementById("mp-vis");
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  var audioCtx = null, analyser = null, freq = null, frame = null;
+  /* a level meter: green at the bottom, yellow in the middle, red on top */
+  var METER = ["#22c55e", "#eab308", "#ef4444"];
+
+  function sizeCanvas() {
+    if (!canvas) return;
+    var box = canvas.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(box.width * dpr);
+    canvas.height = Math.round(box.height * dpr);
+  }
+
+  function drawBars() {
+    frame = requestAnimationFrame(drawBars);
+    if (!analyser || !canvas) return;
+    var ctx = canvas.getContext("2d");
+    var w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    analyser.getByteFrequencyData(freq);
+    var bars = Math.max(16, Math.min(56, Math.round(w / 9)));
+    var gap = Math.max(1, w / bars / 6);
+    var bw = (w - gap * (bars - 1)) / bars;
+    var third = h / 3;
+    for (var i = 0; i < bars; i++) {
+      // the top of the range is mostly empty for music, so sample from the
+      // lower part of the bins
+      var value = freq[Math.floor(i * (freq.length * 0.55) / bars)] / 255;
+      var bh = Math.max(2, Math.round(value * (h - 2)));
+      var x = i * (bw + gap);
+      // three stacked segments: green, then yellow, then red on top
+      var greenH = Math.min(bh, third);
+      ctx.fillStyle = METER[0];
+      ctx.fillRect(x, h - greenH, bw, greenH);
+      if (bh > third) {
+        var yellowH = Math.min(bh - third, third);
+        ctx.fillStyle = METER[1];
+        ctx.fillRect(x, h - third - yellowH, bw, yellowH);
+      }
+      if (bh > 2 * third) {
+        var redH = bh - 2 * third;
+        ctx.fillStyle = METER[2];
+        ctx.fillRect(x, h - 2 * third - redH, bw, redH);
+      }
+    }
+  }
+
+  function startVisualizer() {
+    if (!canvas || !AudioCtx) return;
+    canvas.hidden = false;
+    if (!analyser) {
+      audioCtx = new AudioCtx();
+      var wire = function () {
+        try {
+          var node = audioCtx.createMediaElementSource(audio);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          analyser.smoothingTimeConstant = 0.75;
+          freq = new Uint8Array(analyser.frequencyBinCount);
+          node.connect(analyser);
+          analyser.connect(audioCtx.destination);
+        } catch (err) {
+          analyser = null;                 // no graph, no bars, sound stays put
+          return;
+        }
+        sizeCanvas();
+        if (!frame) drawBars();
+      };
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().then(wire).catch(function () {});
+      } else {
+        wire();
+      }
+      return;
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().then(function () {
+        if (!frame) drawBars();
+      }).catch(function () {});
+      return;
+    }
+    if (!frame) drawBars();
+  }
+
+  function stopVisualizer() {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+  }
+
+  audio.addEventListener("play", startVisualizer);
+  audio.addEventListener("pause", stopVisualizer);
+  audio.addEventListener("ended", stopVisualizer);
+  window.addEventListener("resize", function () {
+    if (analyser) sizeCanvas();
+  });
+  sizeCanvas();
+
   shuffleBtn && shuffleBtn.addEventListener("click", function () {
     if (shuffleBtn.classList.contains("on")) {
       shuffleBtn.classList.remove("on");

@@ -1,13 +1,7 @@
 
  /* the header stays put while the page scrolls */
- .topbar{position:sticky;top:0;z-index:20}
- /* hamburger menu (shared by every page so buttons never fall back to the
-    browser's default white background) */
- .hamburger{display:none;background:#1d222c;border:1px solid #2b3240;
-            color:var(--fg);border-radius:6px;padding:5px 11px;font-size:16px;
-            line-height:1;cursor:pointer}
- .hamburger:hover{background:#252b37}
- .btn-text{display:none}
+  .topbar{position:sticky;top:0;z-index:20}
+  .btn-text{display:none}
  .spacer{flex:1 1 auto}
  /* "URL copied" toast (touch devices cannot see title tooltips); the
     animation carries its own timeout so it always fades away */
@@ -24,32 +18,55 @@
    78%{opacity:1;transform:translate(-50%,0)}
    100%{opacity:0;transform:translate(-50%,8px)}
  }
- .sortlabel{display:none}
- /* desktop: header buttons inline */
- @media (min-width:861px){
-   .header-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
- }
- /* phones/tablets: the buttons collapse into a hamburger, flush left and
-    indented; ".ra" anchors the menu to the right edge instead */
- @media (max-width:860px){
-   .topbar{position:relative}
-   .header-actions{display:none;position:absolute;top:calc(100% + 4px);
-                   right:8px;z-index:40;flex-direction:column;
-                   align-items:stretch;gap:6px;width:max-content;
-                   min-width:220px;max-width:calc(100vw - 24px);padding:10px;
-                   background:#171a21;border:1px solid #2b3240;border-radius:10px;
-                   box-shadow:0 14px 34px rgba(0,0,0,.5)}
-   .header-actions.open{display:flex}
-   /* every entry flush left, icon and text in a straight column */
-   .header-actions .btn,.header-actions .crumb,.header-actions .sortbox{
-                   display:inline-flex;align-items:center;gap:8px;
-                   justify-content:flex-start;text-align:left;width:100%}
-   .header-actions .btn-text{display:inline}
-   /* the sort row gets its "Order by" label and the arrow ships it */
-   .header-actions .sortlabel{display:inline;color:var(--muted);
-                              font-size:13px;white-space:nowrap}
-   .hamburger{display:inline-flex}
- }
+  .sortlabel{display:none}
+  /* the sort and search controls stay in the header, everything else lives in
+     the hamburger menu - on phones and on desktop alike. The whole group keeps
+     one line: the buttons never wrap and the search box shrinks instead. */
+  .header-quick{display:inline-flex;align-items:center;gap:8px;
+                flex-wrap:nowrap;min-width:0;flex:0 1 auto}
+  .header-quick .btn{white-space:nowrap;flex:0 0 auto}
+  .header-quick .fsearch{flex:0 1 auto;width:150px;min-width:52px}
+  .hamburger{display:inline-flex;align-items:center;gap:7px;background:#1d222c;
+             border:1px solid #2b3240;color:var(--fg);border-radius:6px;
+             padding:6px 11px;font-size:15px;line-height:1;cursor:pointer}
+  .hamburger:hover{background:#252b37}
+  .hamburger[aria-expanded="true"]{background:#2563eb;border-color:#2563eb}
+  /* three stacked bars, drawn so it needs no icon font */
+  .hb-lines{display:block;width:16px;height:12px;
+            background:linear-gradient(to bottom,
+              currentColor 0 2px, transparent 2px 5px,
+              currentColor 5px 7px, transparent 7px 10px,
+              currentColor 10px 12px)}
+  .btn-text{display:none}
+  .spacer{flex:1 1 auto}
+  .header-actions{display:none;position:absolute;top:calc(100% + 4px);right:8px;
+                  z-index:40;flex-direction:column;align-items:stretch;gap:6px;
+                  width:max-content;min-width:220px;
+                  max-width:calc(100vw - 24px);padding:10px;background:#171a21;
+                  border:1px solid #2b3240;border-radius:10px;
+                  box-shadow:0 14px 34px rgba(0,0,0,.5)}
+  .header-actions.open{display:flex}
+  /* every entry flush left, icon and text in a straight column */
+  .header-actions .btn,.header-actions .crumb,.header-actions .sortbox,
+  .header-actions .fsearch{
+                  display:inline-flex;align-items:center;gap:8px;
+                  justify-content:flex-start;text-align:left;width:100%}
+  .header-actions .btn-text{display:inline}
+  /* the sort row gets its "Order by" label and the arrow ships it */
+  .header-actions .sortlabel{display:inline;color:var(--muted);
+                             font-size:13px;white-space:nowrap}
+   /* a narrow header drops the sticky positioning so the menu has room, and
+      the breadcrumbs take the first line on their own */
+   @media (max-width:860px){
+    .topbar{position:relative;flex-wrap:wrap;row-gap:2px}
+    /* a full-width spacer pushes search + menu onto a row of their own,
+       and the auto margin right-aligns that row */
+    .spacer{flex:1 1 100%}
+    .header-quick{margin-left:auto}
+    /* a page without the search box right-aligns its menu button alone, so it
+       sits above its dropdown instead of on the far left */
+    .topbar.filepage .hamburger{margin-left:auto}
+   }
  /* breadcrumbs (folder and file pages) */
  .crumb{color:var(--link);text-decoration:none;border:1px solid #2b3240;
         background:#1d222c;border-radius:6px;padding:4px 10px;font-size:13px;

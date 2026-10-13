@@ -6,16 +6,28 @@
   var burger = document.getElementById("hamburger");
   var actions = document.getElementById("header-actions");
   if (burger && actions) {
-    var closeMenu = function () { actions.classList.remove("open"); };
+    var closeMenu = function () {
+      actions.classList.remove("open");
+      burger.setAttribute("aria-expanded", "false");
+    };
     burger.addEventListener("click", function (e) {
       e.stopPropagation();
-      actions.classList.toggle("open");
+      var open = actions.classList.toggle("open");
+      burger.setAttribute("aria-expanded", open ? "true" : "false");
     });
     document.addEventListener("click", function (e) {
       if (actions.classList.contains("open") && !actions.contains(e.target)) {
         closeMenu();
       }
     });
+    /* a click on one of the entries closes the menu again (the native list of
+       the sort select is not a click on the page) */
+    actions.addEventListener("click", function (e) {
+      if (e.target && e.target.closest && e.target.closest("select")) return;
+      closeMenu();
+    });
+    var sortSelect = actions.querySelector("#sort-key");
+    if (sortSelect) sortSelect.addEventListener("change", closeMenu);
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape") closeMenu();
     });

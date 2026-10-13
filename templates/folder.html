@@ -70,18 +70,31 @@ body{margin:0;background:var(--bg);color:var(--fg);
  .dp-row b{font-weight:500;word-break:break-all;min-width:0}
  .dp-empty{margin:0;padding:14px 12px;color:var(--muted);font-size:13px}
  .dp-empty[hidden]{display:none}
- .dp-actions{margin-top:auto;display:flex;gap:8px;padding:12px;
-             border-top:1px solid #262b36}
-  /* phones: the header buttons collapse into a hamburger, flush left and
-     indented; ".ra" anchors the menu to the right edge instead */
-  @media (max-width:860px){
-   .layout{flex-direction:column}
-   .listing{order:1;flex:1 1 auto;padding:12px 12px 24px}
-   .details-panel{order:2;position:sticky;bottom:0;top:auto;flex:0 0 auto;
-                  width:100%;max-width:none;height:auto;max-height:62vh;
-                  border-left:none;border-top:1px solid #262b36;
-                  border-radius:12px 12px 0 0}
-  }
+  .dp-actions{margin-top:auto;display:flex;gap:8px;padding:12px;
+              border-top:1px solid #262b36;flex-wrap:wrap}
+   /* phones: the header buttons collapse into a hamburger, flush left and
+      indented; ".ra" anchors the menu to the right edge instead */
+   @media (max-width:860px){
+    .layout{flex-direction:column}
+    .listing{order:1;flex:1 1 auto;padding:12px 12px 24px}
+    /* a short sheet, no preview: the details alone, scrolling when long */
+    .details-panel{order:2;position:sticky;bottom:0;top:auto;flex:0 0 auto;
+                   width:100%;max-width:none;height:25vh;max-height:25vh;
+                   display:flex;flex-direction:column;
+                   border-left:none;border-top:1px solid #262b36;
+                   border-radius:12px 12px 0 0;overflow:hidden}
+    /* dvh follows the mobile browser's collapsing toolbars, so the sheet
+       keeps its quarter of the *visible* screen */
+    @supports (height:1dvh){
+     .details-panel{height:25dvh;max-height:25dvh}
+    }
+    .dp-preview{display:none}
+    .dp-rows{flex:1 1 auto;min-height:0;overflow-y:auto;
+             -webkit-overflow-scrolling:touch}
+    .dp-row{gap:8px;padding:4px 12px;font-size:12.5px}
+    .dp-row span{flex:0 0 70px}
+    .dp-actions{flex:0 0 auto;padding:10px 12px}
+   }
   .dp-actions .btn:disabled{opacity:.45;cursor:default}
   /* cover art shown at the top of the details pane */
   .dp-preview .dp-art{display:block;max-width:100%;max-height:200px;
@@ -128,33 +141,45 @@ body{margin:0;background:var(--bg);color:var(--fg);
            cursor:pointer;outline:none}
   .sortsel:hover{background:#252b37}
   .sortsel option{background:#1d222c;color:var(--fg)}
-  .sortdir{color:var(--link);text-decoration:none;padding:5px 9px;font-size:12px;
-           background:#12151b;border-left:1px solid #2b3240}
-  .sortdir:hover{background:#252b37}
+   .sortdir{color:var(--link);text-decoration:none;padding:5px 9px;font-size:12px;
+            background:#12151b;border-left:1px solid #2b3240}
+   .sortdir:hover{background:#252b37}
+  /* search: filters the listing as you type, and stays in the URL */
+  .fsearch{background:#1d222c;color:var(--fg);border:1px solid #2b3240;
+           border-radius:6px;padding:5px 8px;font-size:13px;font-family:inherit;
+           width:min(210px,100%);outline:none}
+  .fsearch::placeholder{color:var(--muted)}
+  .fsearch:focus{border-color:#2563eb}
+  .tile[hidden],details.group[hidden]{display:none}
  </style>
   </head>
- <body>
-  <header class="topbar">
-  %%CRUMBS%%
-  <span class="spacer"></span>
-  <div class="header-actions" id="header-actions">
-  %%SORTBOX%%
-  %%FOLDERDL%%
-  %%ACTIONS%%
-  <button class="btn" id="dp-toggle" type="button" title="Toggle the details pane">
-   📋 <span class="btn-text">Details</span>
-  </button>
-  </div>
-  <button class="hamburger" id="hamburger" type="button"
-          title="Menu" aria-label="Menu">📂 <span class="btn-text">Menu</span>
-  </button>
-  </header>
-  <div class="layout">
-  <div class="listing">
-   <div class="groups">
-   %%GROUPS%%
+  <body>
+   <header class="topbar">
+   %%CRUMBS%%
+   <span class="spacer"></span>
+    <div class="header-quick" id="header-quick">
+    %%SEARCH%%
+    </div>
+    <button class="hamburger" id="hamburger" type="button"
+            title="Menu" aria-label="Menu" aria-expanded="false">
+     <span class="hb-lines" aria-hidden="true"></span> <span class="btn-text">Menu</span>
+    </button>
+    <div class="header-actions" id="header-actions">
+    %%SORTBOX%%
+    %%FOLDERDL%%
+    %%ACTIONS%%
+    <button class="btn" id="dp-toggle" type="button" title="Toggle the details pane">
+     📋 <span class="btn-text">Details</span>
+    </button>
+    </div>
+   </header>
+   <div class="layout">
+   <div class="listing">
+    <div class="groups">
+    %%GROUPS%%
+    </div>
+    <p class="empty" id="search-empty" hidden>No items match your search.</p>
    </div>
-  </div>
   <aside class="details-panel" id="details-panel" hidden>
    <div class="dp-head">
     <b>ℹ️ Details</b>
@@ -174,7 +199,7 @@ body{margin:0;background:var(--bg);color:var(--fg);
      <button class="btn" id="dp-open" type="button" disabled>Open</button>
      <button class="btn" id="dp-download" type="button" disabled>📥 Download</button>
      <button class="btn" id="dp-jpg" type="button" disabled
-             title="Save this raw or HEIC file as a JPEG">📷 Save as JPG</button>
+             title="Save this raw or HEIC file as a JPEG">🖼️ Save as JPG</button>
     </div>
   </aside>
   </div>
@@ -190,11 +215,19 @@ body{margin:0;background:var(--bg);color:var(--fg);
     /* this browser's own sort wins over the server-side default */
     if (stored && stored !== current) {
       var parts = stored.split(":");
-      var q = new URLSearchParams();
-      q.set("sort", parts[0] || "name");
-      q.set("order", parts[1] || "asc");
-      location.replace("?" + q.toString());
+      var keep = new URLSearchParams();
+      keep.set("sort", parts[0] || "name");
+      keep.set("order", parts[1] || "asc");
+      if (params.get("q")) keep.set("q", params.get("q"));
+      location.replace("?" + keep.toString());
       return;
+    }
+
+    /* keep a search term in the links the header builds */
+    function urlWith(extra) {
+      var next = new URLSearchParams(location.search);
+      Object.keys(extra).forEach(function (k) { next.set(k, extra[k]); });
+      return "?" + next.toString();
     }
 
     function save(key, order) {
@@ -204,8 +237,8 @@ body{margin:0;background:var(--bg);color:var(--fg);
     var sel = document.getElementById("sort-key");
     if (sel) sel.addEventListener("change", function () {
       save(sel.value, params.get("order") || "asc");
-      window.location.href = "?sort=" + encodeURIComponent(sel.value)
-        + "&order=" + (params.get("order") || "asc");
+      window.location.href = urlWith({
+        sort: sel.value, order: params.get("order") || "asc" });
     });
 
     var dir = document.getElementById("sort-dir");
@@ -213,7 +246,8 @@ body{margin:0;background:var(--bg);color:var(--fg);
       var m = /[?&]order=(asc|desc)/.exec(this.getAttribute("href")) || [];
       e.preventDefault();
       save(params.get("sort") || "name", m[1] || "desc");
-      window.location.href = this.getAttribute("href");
+      window.location.href = urlWith({
+        sort: params.get("sort") || "name", order: m[1] || "desc" });
     });
 
     /* remember which date groups are collapsed */
@@ -230,6 +264,81 @@ body{margin:0;background:var(--bg);color:var(--fg);
         try { localStorage.setItem(GK, JSON.stringify(now)); } catch (e) {}
       });
     });
+
+    /* ---- search -------------------------------------------------------- */
+    /* Filters the listing in place as you type and keeps the term in the URL,
+       so a reload or a shared link shows the same filtered folder. */
+    var box = document.getElementById("folder-search");
+    var empty = document.getElementById("search-empty");
+    if (box) {
+      /* the group blocks are re-created for a music folder, so always ask the
+         page for the current ones (and remember each one's full count) */
+      function eachGroup(fn) {
+
+        Array.prototype.forEach.call(
+          document.querySelectorAll("details.group"), function (d) {
+            var badge = d.querySelector(".gcount");
+            if (badge && badge.dataset.total === undefined) {
+              badge.dataset.total = badge.textContent;
+            }
+            fn(d, badge);
+          });
+      }
+
+      function filter() {
+        var term = box.value.trim().toLowerCase();
+        var shown = 0;
+        var tiles = document.querySelectorAll(".tile");
+        for (var i = 0; i < tiles.length; i++) {
+          var name = tiles[i].querySelector(".tname");
+          var text = (name ? name.textContent : "").toLowerCase();
+          tiles[i].hidden = !!term && text.indexOf(term) === -1;
+          if (!tiles[i].hidden) shown++;
+        }
+        eachGroup(function (d, badge) {
+          var visible = d.querySelectorAll(".tile:not([hidden])").length;
+          if (badge) {
+            badge.textContent = term ? String(visible)
+                                     : (badge.dataset.total || "");
+          }
+          d.hidden = !!term && !visible;
+        });
+        if (empty) empty.hidden = !term || shown > 0;
+        /* keep the address bar in step without a reload */
+        var next = new URLSearchParams(location.search);
+        if (term) next.set("q", term); else next.delete("q");
+        var url = location.pathname
+          + (next.toString() ? "?" + next.toString() : "");
+        window.history.replaceState(null, "", url);
+        document.dispatchEvent(new CustomEvent("folder-filter"));
+      }
+
+      /* a music folder may re-group after this runs: re-apply the term then */
+      document.addEventListener("folder-grouped", function () {
+        if (box.value.trim()) filter();
+      });
+
+      box.value = (new URLSearchParams(location.search)).get("q") || "";
+      if (box.value) filter();
+      box.addEventListener("input", filter);
+      box.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          box.value = "";
+          filter();
+        }
+        e.stopPropagation();               // the player's keys keep working
+      });
+      /* "/" jumps to the box from anywhere (unless something is typed) */
+      document.addEventListener("keydown", function (e) {
+        if (e.key !== "/" || box.value) return;
+        var t = e.target;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA"
+                  || t.tagName === "SELECT" || t.isContentEditable)) return;
+        e.preventDefault();
+        box.focus();
+        box.select();
+      });
+    }
    })();
   </script>
   %%MUSICPOP%%

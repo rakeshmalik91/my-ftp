@@ -1,0 +1,198 @@
+/* myFTP folder inference, cached in the browser.
+
+   "What kind of folder is this - music, images, neither - and does it hold
+   cover art?" needs a walk of the whole subtree, which is too slow to do
+   while the listing renders. The answer comes from ?infer=1 and is kept in
+   localStorage with an expiry, so the walk happens once per folder per hour
+   instead of on every view - and the buttons, the grouping and the
+   thumbnails appear straight away on the next visit. */
+(function () {
+  "use strict";
+
+  var KEY = "myftp.infer.";
+  var TTL = 60 * 60 * 1000;                 // one hour
+  /* the page carries the version of the rules that produced its answers; a
+     cached verdict from different rules is refetched, not trusted */
+  var rules = (document.body.getAttribute("data-infer-version") || "") + "";
+  var actions = document.getElementById("header-actions");
+  var quick = document.getElementById("header-quick");
+  if (!actions || !quick) return;
+  /* only a folder listing has tiles to play: the home page lists the served
+     folders themselves, and file pages have a viewer instead */
+  var grid = document.querySelector(".grid");
+  if (!grid || grid.classList.contains("homegrid")) return;
+
+  var rel = decodeURIComponent(
+      location.pathname.replace(/^\/+/, "").replace(/\/+$/, ""));
+  if (!rel) return;
+
+  function read() {
+    try {
+      var raw = localStorage.getItem(KEY + rel);
+      if (!raw) return null;
+      var data = JSON.parse(raw);
+      if (!data || typeof data.music !== "boolean"
+          || typeof data.image !== "boolean") return null;
+      if (String(data.v) !== rules) return null;
+      return Date.now() - (data.t || 0) > TTL ? null : data;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function write(data) {
+    try {
+      var entry = {v: data.v, music: !!data.music, image: !!data.image,
+                   t: Date.now()};
+      localStorage.setItem(KEY + rel, JSON.stringify(entry));
+    } catch (err) {}
+  }
+
+  function apply(data) {
+    var music = !!(data && data.music);
+    document.body.setAttribute("data-music", music ? "1" : "0");
+    document.body.setAttribute("data-image", data && data.image ? "1" : "0");
+    if (data && data.image) makeThumbs();
+    if (music) groupMusic();
+    if (!music || document.getElementById("play-all-btn")) return;
+    var all = document.createElement("a");
+    all.className = "btn";
+    all.id = "play-all-btn";
+    all.href = "?play=1";
+    all.title = "Play every audio file in this folder, in order";
+    all.textContent = "\u25B6\uFE0F Play All";
+    var shuf = document.createElement("a");
+    shuf.className = "btn";
+    shuf.id = "play-shuffle-btn";
+    shuf.href = "?play=1&shuffle=1";
+    shuf.title = "Play every audio file in this folder, shuffled";
+    shuf.textContent = "\u{1F500} Shuffle and Play";
+    /* Play All and Shuffle and Play stay in the header itself, to the left of
+       the search box; everything else is in the hamburger menu */
+    var box = document.getElementById("folder-search");
+    quick.insertBefore(all, box);
+    quick.insertBefore(shuf, box);
+  }
+
+  /* A music folder is more useful grouped by what things are than by date:
+     Folders, Music, Other files. The tiles are simply moved, so the listing
+     keeps its sort order inside each group. */
+  var GROUP_ORDER = ["Folders", "Music", "Other Files"];
+  var GROUP_KEY = "myftp.groups";
+
+  function groupMusic() {
+    var host = document.querySelector(".groups");
+    if (!host) return;
+    var buckets = {"Folders": [], "Music": [], "Other Files": []};
+    Array.prototype.slice.call(
+      document.querySelectorAll(".tile")).forEach(function (tile) {
+      if (tile.getAttribute("data-dir") === "1") {
+        buckets["Folders"].push(tile);
+      } else if (tile.getAttribute("data-kind") === "audio") {
+        buckets["Music"].push(tile);
+      } else {
+        buckets["Other Files"].push(tile);
+      }
+    });
+    while (host.firstChild) host.removeChild(host.firstChild);
+    var hidden = [];
+    try {
+      hidden = JSON.parse(localStorage.getItem(GROUP_KEY) || "[]");
+    } catch (err) {}
+    var groups = [];
+    GROUP_ORDER.forEach(function (label) {
+      var items = buckets[label];
+      if (!items.length) return;
+      var block = document.createElement("details");
+      block.className = "group";
+      var summary = document.createElement("summary");
+      var chev = document.createElement("span");
+      chev.className = "chev";
+      var name = document.createElement("span");
+      name.className = "gname";
+      name.textContent = label;
+      var badge = document.createElement("span");
+      badge.className = "gcount";
+      badge.textContent = String(items.length);
+      summary.appendChild(chev);
+      summary.appendChild(name);
+      summary.appendChild(badge);
+      block.appendChild(summary);
+      var grid = document.createElement("div");
+      grid.className = "grid";
+      items.forEach(function (tile) { grid.appendChild(tile); });
+      block.appendChild(grid);
+      block.open = hidden.indexOf(label) === -1;
+      block.addEventListener("toggle", function () {
+        var now = groups.filter(function (g) { return !g.open; })
+          .map(function (g) {
+            return g.querySelector(".gname").textContent;
+          });
+        try {
+          localStorage.setItem(GROUP_KEY, JSON.stringify(now));
+        } catch (err) {}
+      });
+      groups.push(block);
+      host.appendChild(block);
+    });
+    if (!groups.length) {
+      var empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "This folder is empty.";
+      host.appendChild(empty);
+    }
+    document.dispatchEvent(new CustomEvent("folder-grouped"));
+  }
+
+  /* An image folder reads better as a contact sheet than as rows, so every
+     tile becomes the same square: pictures show the image, folders show their
+     icon enlarged to fill the same square - nothing mixes small icons with
+     thumbnails. The server scales any image, raw ones included, to a small
+     size, so the tile only has to ask for it. */
+  function makeThumbs() {
+    var host = document.querySelector(".groups");
+    if (!host) return;
+    Array.prototype.forEach.call(host.querySelectorAll(".grid"), function (g) {
+      g.classList.add("thumbgrid");
+    });
+    Array.prototype.forEach.call(host.querySelectorAll(".tile"), function (tile) {
+      tile.classList.add("thumb");
+      if (tile.getAttribute("data-dir") === "1") {
+        tile.classList.add("folder");      // same square, just the icon
+        return;
+      }
+      var href = tile.getAttribute("href") || "";
+      var src = href + (href.indexOf("?") === -1 ? "?" : "&")
+        + "raw=1&scale=0.05";
+      var art = document.createElement("img");
+      art.className = "thumb";
+      art.src = src;
+      art.alt = "";
+      art.loading = "lazy";
+      art.decoding = "async";
+      art.draggable = false;
+      art.onerror = function () {
+        art.hidden = true;                 // the icon shows through instead
+      };
+      var ticon = tile.querySelector(".ticon");
+      tile.insertBefore(art, ticon);
+    });
+    document.dispatchEvent(new CustomEvent("folder-thumbed"));
+  }
+
+  var cached = read();
+  if (cached) {
+    apply(cached);
+    return;
+  }
+  var url = location.pathname
+    + (location.search ? location.search + "&" : "?") + "infer=1";
+  fetch(url).then(function (res) {
+    return res.ok ? res.json() : null;
+  }).then(function (data) {
+    if (!data || typeof data.music !== "boolean"
+        || typeof data.image !== "boolean") return;
+    write(data);
+    apply(data);
+  }).catch(function () {});
+})();
