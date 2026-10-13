@@ -355,6 +355,23 @@ class ImageMetaTests(unittest.TestCase):
         _shutil.rmtree(self.root, ignore_errors=True)
 
 
+class VideoThumbTests(unittest.TestCase):
+    def test_none_when_the_path_is_missing(self):
+        self.assertIsNone(serve.video_thumb("/no/such/video.mp4"))
+
+    def test_none_for_an_undecodable_file(self):
+        # ffmpeg cannot draw a frame from junk; the helper returns None rather
+        # than raising, whether ffmpeg is installed or not
+        root = tempfile.mkdtemp(prefix="myftp-vthumb-")
+        try:
+            path = os.path.join(root, "clip.mp4")
+            with open(path, "wb") as f:
+                f.write(b"\x00" * 2048)
+            self.assertIsNone(serve.video_thumb(path))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class MetaRouteTests(unittest.TestCase):
     def test_share_of_mixed_folder_comes_from_one_walk(self):
         root = build()

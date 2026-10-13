@@ -19,5 +19,13 @@
                      white-space:nowrap}
   .tile.thumb .tsize{display:none}
   .tile.thumb.selected{border-color:#2563eb}
-  /* a thumbnail's own icon shows through only when the image failed */
-  .tile.thumb .thumb:not([hidden]) ~ .ticon{display:none}
+   /* a thumbnail's own icon shows through only when the image failed */
+   .tile.thumb .thumb:not([hidden]) ~ .ticon{display:none}
+   /* a play badge marks a video frame, so a video reads apart from a picture */
+   .tile.thumb .vbadge{position:absolute;top:50%;left:50%;
+                       transform:translate(-50%,-50%);width:44px;height:44px;
+                       border-radius:50%;background:rgba(9,11,16,.5);
+                       border:1.5px solid rgba(255,255,255,.85);color:#fff;
+                       display:flex;align-items:center;justify-content:center;
+                       font-size:19px;padding-left:3px;pointer-events:none;
+                       box-shadow:0 2px 8px rgba(0,0,0,.4)}

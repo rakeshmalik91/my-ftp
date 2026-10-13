@@ -146,9 +146,9 @@
 
   /* An image folder reads better as a contact sheet than as rows, so every
      tile becomes the same square: pictures show the image, folders show their
-     icon enlarged to fill the same square - nothing mixes small icons with
+     icon enlarged, videos show a frame - nothing mixes small icons with large
      thumbnails. The server scales any image, raw ones included, to a small
-     size, so the tile only has to ask for it. */
+     size and pulls a frame for videos, so the tile only has to ask. */
   function makeThumbs() {
     var host = document.querySelector(".groups");
     if (!host) return;
@@ -162,8 +162,10 @@
         return;
       }
       var href = tile.getAttribute("href") || "";
+      var kind = tile.getAttribute("data-kind");
+      /* a video's square is one frame the server grabs with ffmpeg */
       var src = href + (href.indexOf("?") === -1 ? "?" : "&")
-        + "raw=1&scale=0.05";
+        + (kind === "video" ? "raw=1&frame=1" : "raw=1&scale=0.05");
       var art = document.createElement("img");
       art.className = "thumb";
       art.src = src;
@@ -176,6 +178,15 @@
       };
       var ticon = tile.querySelector(".ticon");
       tile.insertBefore(art, ticon);
+      /* a play badge over the frame tells a video apart from a picture at a
+         glance, which one still frame on its own does not */
+      if (kind === "video") {
+        var badge = document.createElement("span");
+        badge.className = "vbadge";
+        badge.setAttribute("aria-hidden", "true");
+        badge.innerHTML = "&#9654;";
+        tile.appendChild(badge);
+      }
     });
     document.dispatchEvent(new CustomEvent("folder-thumbed"));
   }

@@ -20,6 +20,7 @@ Copyright (C) 2026 rakeshmalik91
 """
 
 import argparse
+import concurrent.futures
 import hashlib
 import html
 import json
@@ -66,7 +67,8 @@ INFER_VERSION = 2
 MUSIC_SIZE_RATIO = 0.95    # audio bytes below the folder
 MUSIC_COUNT_RATIO = 0.95   # audio files below the folder
 MUSIC_SCAN_LIMIT = 5000    # files walked before judging is given up
-MUSIC_TRACK_LIMIT = 2000   # tracks built into a playlist at most
+MUSIC_TRACK_LIMIT = 1000   # tracks built into a playlist at most
+MUSIC_DURATION_WORKERS = 8  # ffprobe calls run in parallel off the page path
 # An image folder shows a contact sheet instead of rows, on the same terms.
 # The count bar sits lower than the size bar: a phone backup holds pictures
 # next to a third as many videos, and those pictures are still mostly images.
@@ -404,10 +406,10 @@ def album_art(folder):
 
 
 def music_tracks(path):
-    """Every audio file below path, in path order (capped).
+    """Every audio file below path, in path order, capped at MUSIC_TRACK_LIMIT.
 
-    Walks the tree once with nothing but names, so a library-sized folder
-    still takes milliseconds, and stops early on huge trees.
+    The cap keeps a playlist bounded: opening one must not turn into probing
+    a whole library, and a thousand tracks is already many hours of music.
     """
     tracks = []
     try:
@@ -424,6 +426,12 @@ def music_tracks(path):
     except OSError:
         return tracks
     return tracks
+
+
+def cached_duration(path):
+    """A track's length when ffprobe has already read it, else None."""
+    info = ffprobe_info(path)
+    return (info or {}).get("duration")
 
 
 def folder_share(path, exts, ratios, cache, limit=MUSIC_SCAN_LIMIT):
@@ -630,7 +638,9 @@ def ffprobe_info(path):
             info = ffprobe_summary(json.loads(text) if text.strip() else {})
         except (OSError, subprocess.SubprocessError, ValueError):
             info = None
-    if len(INFO_CACHE) > 256:
+    # Kept large on purpose: probing a whole playlist must not evict the
+    # entries an earlier probe already paid for, or every replay re-runs them.
+    if len(INFO_CACHE) > 4096:
         INFO_CACHE.clear()
     INFO_CACHE[path] = (key, info)
     return info
@@ -1173,6 +1183,7 @@ def image_meta(path):
 IMAGE_SCALE_VIEW = 0.25
 IMAGE_CACHE_DIR = os.path.join(tempfile.gettempdir(), "myftp-images")
 IMAGE_CACHE_LIMIT = 4 * 1024 * 1024 * 1024
+VIDEO_THUMB_WIDTH = 320     # a frame grabs quicker and reads as a thumbnail
 IMAGE_LOCKS = {}
 IMAGE_LOCKS_GUARD = threading.Lock()
 PREVIEW_CACHE = {}
@@ -1438,6 +1449,47 @@ def scaled_image(path, scale=1.0, native_size=None):
                 os.replace(target + ".part", target)
             prune_image_cache()
             return target
+        return None
+
+
+def video_thumb(path, width=VIDEO_THUMB_WIDTH):
+    """One frame of a video as a small JPEG, for the image grid.
+
+    Lives in the same cache as the scaled images, keyed by width, so a folder
+    scrolls smoothly after the first pass and costs one ffmpeg call per file
+    version. None means ffmpeg could not produce a frame.
+    """
+    key = _stat_key(path)
+    if key is None:
+        return None
+    target = os.path.join(IMAGE_CACHE_DIR,
+                          "v" + _image_cache_key(path, key, width) + ".jpg")
+    if os.path.isfile(target):
+        return target
+    with _image_lock(target):
+        if os.path.isfile(target):
+            return target
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return None
+        tmp = target + ".part"        # ffmpeg is told the muxer explicitly
+        try:
+            os.makedirs(IMAGE_CACHE_DIR, exist_ok=True)
+            subprocess.run(
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                 "-i", path, "-vf", "scale=%d:-1" % max(1, width),
+                 "-frames:v", "1", "-f", "image2",
+                 "-c:v", "mjpeg", tmp],
+                capture_output=True, timeout=120, check=False,
+                creationflags=NO_WINDOW)
+            if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+                os.replace(tmp, target)
+                prune_image_cache()
+                return target
+            if os.path.isfile(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
         return None
 
 
@@ -2259,6 +2311,21 @@ class Handler(BaseHTTPRequestHandler):
                          "install Pillow or ffmpeg"})
         return self.send_file(path, inline=True, cache="no-cache")
 
+    # ---- a video frame for the thumbnail grid ---------------------------
+    def send_video_frame(self, full):
+        """?raw=1&frame=1 - one frame of a video as a small JPEG.
+
+        Only used inside an image folder, where the grid shows everything as
+        a thumbnail rather than mixing squares with icons.
+        """
+        if file_kind(os.path.basename(full), full) != "video":
+            return self.send_json(400, {"error": "not a video file"})
+        path = video_thumb(full)
+        if path is None:
+            return self.send_json(501, {"error": "ffmpeg is needed for a "
+                                                "video thumbnail"})
+        return self.send_file(path, inline=True, cache="no-cache")
+
     # ---- viewer page ---------------------------------------------------
     def send_viewer(self, rel_path, full):
         q = link_for(rel_path)
@@ -2364,16 +2431,25 @@ class Handler(BaseHTTPRequestHandler):
 
         A whole folder is the queue; `only` plays a single audio file instead
         (the file page uses it, so opening a song uses the same player).
+
+        Tracks are always sent in folder order: the browser shuffles them from
+        a seed it keeps in the URL, so the same ?shuffle=1&seed=... link
+        always produces the same queue on any device.
+
+        Durations are only carried when a track has been probed before - one
+        ffprobe per track would hold a big folder's page for minutes. The
+        missing ones are fetched right after, from ?durations=1, which runs
+        them off the page path.
         """
         tracks = [only] if only else music_tracks(dir_path)
-        if shuffle and not only:
-            import random
-            random.shuffle(tracks)
         nav = []
         for path in tracks:
             href = link_for(self.rel_of(path))
             art_name = album_art(os.path.dirname(path))
-            info = ffprobe_info(path) or {}
+            probed = INFO_CACHE.get(path)
+            dur = None
+            if probed and probed[0] == _stat_key(path):
+                dur = (probed[1] or {}).get("duration")
             nav.append({
                 "name": os.path.basename(path),
                 "rel": self.rel_of(path),
@@ -2382,7 +2458,7 @@ class Handler(BaseHTTPRequestHandler):
                 "art": (link_for(self.rel_of(
                     os.path.join(os.path.dirname(path), art_name)))
                     + "?raw=1&scale=0.05") if art_name else None,
-                "dur": info.get("duration"),
+                "dur": dur,
             })
         folder_art = album_art(dir_path)
         name = (os.path.basename((only or dir_path).rstrip("\\/")) or "music")
@@ -2398,8 +2474,33 @@ class Handler(BaseHTTPRequestHandler):
                     {"tracks": nav, "shuffle": bool(shuffle),
                      "folderArt": (link_for(self.rel_of(
                          os.path.join(dir_path, folder_art)))
-                         + "?raw=1&scale=0.05") if folder_art else None})
+                         + "?raw=1&scale=0.05") if folder_art else None,
+                     "durations": None if only else
+                     link_for(self.rel_of(dir_path),
+                              trailing_slash=True) + "?durations=1"})
                     .replace("<", "\\u003c")))
+
+    # ---- playlist runtimes ----------------------------------------------
+    def send_durations(self, full):
+        """?durations=1 - {relative path: seconds} for a folder's tracks.
+
+        This is what the playlist uses to show its total runtime, and it runs
+        off the page path: the popup opens at once with the tracks it has and
+        the missing lengths arrive here, one ffprobe per track but a handful at
+        a time so a large folder does not block anything.
+        """
+        tracks = music_tracks(full)
+        missing = [p for p in tracks if not cached_duration(p)]
+        if missing:
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=MUSIC_DURATION_WORKERS) as pool:
+                list(pool.map(ffprobe_info, missing))
+        out = {}
+        for path in tracks:
+            info = ffprobe_info(path)
+            if info and info.get("duration"):
+                out[self.rel_of(path)] = info["duration"]
+        return self.send_json(200, {"durations": out})
 
     # ---- image viewer navigation ----------------------------------------
     def sibling_images(self, full_path, rel_path):
@@ -2739,11 +2840,13 @@ class Handler(BaseHTTPRequestHandler):
                     if art_name else None,
                 })
             if url_path and not url_path.endswith("/"):
-                # a folder keeps its query when it gains the trailing slash
+                # a folder keeps its query when it gains the trailing slash,
+                # so ?play=1, ?durations=1 and ?q=... all survive the hop
                 target = link_for(rel, trailing_slash=True)
-                if search:
-                    target += ("?q=%s"
-                               % urllib.parse.quote_plus(search))
+                if folder_query:
+                    target += "?" + urllib.parse.urlencode(
+                        {k: v if isinstance(v, list) else [v]
+                         for k, v in folder_query.items()}, doseq=True)
                 self.send_response(302)
                 self.send_header("Location", target)
                 self.end_headers()
@@ -2755,6 +2858,9 @@ class Handler(BaseHTTPRequestHandler):
                                           shuffle=bool(
                                               (folder_query.get("shuffle")
                                                or [""])[0]), query=search)
+            if folder_query.get("durations"):
+                # runtimes for a playlist's tracks, off the page path
+                return self.send_durations(full)
             if folder_query.get("slideshow"):
                 # an image folder: its first image opens the viewer, whose
                 # arrows already walk the whole folder
@@ -2785,6 +2891,9 @@ class Handler(BaseHTTPRequestHandler):
             # ?raw=1&scale=0.25 hands out an image sized for the page
             if (query.get("scale") or [""])[0]:
                 return self.send_scaled_image(full, query["scale"][0])
+            # ?raw=1&frame=1 hands out one frame of a video, for the grid
+            if (query.get("frame") or [""])[0] == "1":
+                return self.send_video_frame(full)
             return self.send_file(full)
 
         # ?meta=1 answers the details panel instead of showing the viewer.

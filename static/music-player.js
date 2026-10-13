@@ -6,12 +6,16 @@
    and the URL bar stay put.
 
    A playlist also outlives the page it started on: the queue, the position
-   and the play/pause state are kept in sessionStorage, so walking to another
-   folder keeps the music going and the popup reappears on the next page. */
+   and the play/pause state are kept in localStorage, so walking to another
+   folder keeps the music going and the player comes back - minimized - on the
+   next page or the next launch. Closing the player clears the snapshot, so it
+   never reappears once dismissed. A shuffled playlist is generated from a seed
+   and the seed plus the position are written into the URL, so a refresh or a
+   shared link starts the same listener at the same track. */
 (function () {
   "use strict";
 
-  var STATE_KEY = "myftp.music";              // sessionStorage
+  var STATE_KEY = "myftp.music";              // localStorage
   var nav = window.MUSIC_NAV;
   var audio = document.getElementById("music-audio");
   var queue = document.getElementById("music-queue");
@@ -30,6 +34,7 @@
   var nextBtn = document.getElementById("music-next");
   var loopBtn = document.getElementById("music-loop");
   var shuffleBtn = document.getElementById("music-shuffle");
+  var minBtn = document.getElementById("music-min");
 
   /* A running playlist also has to survive a page the server rendered without
      a player, so on those pages the popup is rebuilt from the saved state and
@@ -46,6 +51,8 @@
       '<div class="mp-head">'
       + '<span class="mp-icon" aria-hidden="true">&#9835;</span>'
       + '<span class="mp-title" id="music-folder-name"></span>'
+      + '<button class="mp-min" id="music-min" type="button" '
+      + 'title="Minimize: keep playing, hide the song list">&#8211;</button>'
       + '<button class="mp-close" id="music-close" type="button" '
       + 'title="Close the player">&times;</button>'
       + '</div>'
@@ -97,6 +104,7 @@
     nextBtn = document.getElementById("music-next");
     loopBtn = document.getElementById("music-loop");
     shuffleBtn = document.getElementById("music-shuffle");
+    minBtn = document.getElementById("music-min");
     var folderName = document.getElementById("music-folder-name");
     if (folderName) folderName.textContent = bootState.title || "Music";
     nav = {tracks: bootState.tracks, shuffle: !!bootState.shuffled,
@@ -109,14 +117,21 @@
   var order = tracks.map(function (_t, i) { return i; });  // play order
   var at = 0;                                             // position in order
   var playing = false;
+  var dismissed = false;    // set when the player is closed: stop re-saving
+  var shuffleSeed = null;   // the seed behind the shuffled order (null = none)
+  var origin = null;        // the folder path that owns this playlist
   var unlock = null;      // one-shot gesture that unlocks blocked autoplay
   var loopMode = 0;       // 0: no loop, 1: loop all, 2: loop one
 
   /* ---- state that outlives the page ------------------------------------- */
 
+  /* The playlist's runtime endpoint stays bound to the folder that made the
+     playlist, so walking to another folder keeps asking the right one. */
+  var durationsUrl = nav && nav.durations ? nav.durations : null;
+
   function readState() {
     try {
-      var raw = sessionStorage.getItem(STATE_KEY);
+      var raw = localStorage.getItem(STATE_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch (err) {
       return null;
@@ -124,8 +139,13 @@
   }
 
   function writeState() {
+    /* A closed player must stay closed: audio.pause() fires a pause event
+       after close() has cleared the snapshot, and without this guard that
+       event would write it straight back and the player would reappear on
+       the next page. */
+    if (dismissed) return;
     try {
-      sessionStorage.setItem(STATE_KEY, JSON.stringify({
+      localStorage.setItem(STATE_KEY, JSON.stringify({
         tracks: tracks,
         folderArt: folderArt,
         title: nav && nav.name,
@@ -133,13 +153,23 @@
         order: order,
         playing: playing,
         loop: loopMode,
-        shuffled: !!shuffleBtn && shuffleBtn.classList.contains("on")
+        shuffled: !!shuffleBtn && shuffleBtn.classList.contains("on"),
+        durations: durationsUrl,
+        minimized: !!(pop && pop.classList.contains("minimized")),
+        seed: shuffleSeed,
+        origin: origin
       }));
     } catch (err) {}
   }
 
+  /* The UI state that should not rewrite the snapshot of what is playing -
+     minimized, seed, origin - is kept alongside it here. */
+  function persistUi() {
+    writeState();
+  }
+
   function clearState() {
-    try { sessionStorage.removeItem(STATE_KEY); } catch (err) {}
+    try { localStorage.removeItem(STATE_KEY); } catch (err) {}
   }
 
   /* ---- playlist runtime ------------------------------------------------ */
@@ -169,9 +199,9 @@
     var parts = [];
     if (sum > 0) {
       parts.push(fmtClock(sum));
-      if (missing) parts.push("of %d tracks" % tracks.length);
+      if (missing) parts.push("of " + tracks.length + " tracks");
     } else if (tracks.length) {
-      parts.push("%d tracks" % tracks.length);
+      parts.push(tracks.length + " tracks");
     }
     if (!parts.length) {
       total.hidden = true;
@@ -186,6 +216,136 @@
     item.duration = seconds;        // measured and better than the estimate
     showTotal();
   }
+
+  /* The page carries a duration only for tracks that were already probed, so
+     the rest are fetched here - one request for the whole playlist, after the
+     player is open, which is what keeps opening a big folder instant. */
+  function fetchDurations(url) {
+    if (!url) return;
+    fetch(url, { cache: "no-store" }).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (data) {
+      if (!data || !data.durations) return;
+      var changed = false;
+      tracks.forEach(function (track) {
+        var seconds = data.durations[track.rel];
+        if (seconds && !track.dur) { track.dur = seconds; changed = true; }
+      });
+      if (changed) showTotal();
+      writeState();
+    }).catch(function () {});
+  }
+
+  /* ---- shuffle seed, the URL and the OS media session --------------------
+     The shuffled order is generated from a seed rather than from chance, and
+     both the seed and the current position are written back into the URL, so
+     a refresh, a shared link or a bookmark reopens the very same queue, at the
+     very same track, instead of a different roll of the dice.
+
+     The OS media session rides along the same edge case: on Android and iOS it
+     is what lets an <audio> element keep playing when the tab is backgrounded
+     or the screen is locked, and it hands the lock screen its play, pause and
+     skip controls. */
+
+  function numParam(name) {
+    var value = new URLSearchParams(location.search).get(name);
+    if (value == null) return null;
+    var n = parseInt(value, 10);
+    return isNaN(n) ? null : n;
+  }
+
+  function newSeed() {
+    return 1 + Math.floor(Math.random() * 2147483646);
+  }
+
+  /* a tiny deterministic PRNG (mulberry32): same seed, same shuffle, always */
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* Fisher-Yates over a list of track indexes, driven by the seed so the
+     shuffled order is the same on every browser for the same seed */
+  function seededShuffle(list, seed) {
+    var rng = mulberry32(seed);
+    var out = list.slice();
+    for (var i = out.length - 1; i > 0; i--) {
+      var j = Math.floor(rng() * (i + 1));
+      var t = out[i]; out[i] = out[j]; out[j] = t;
+    }
+    return out;
+  }
+
+  function folderOrder() {
+    return tracks.map(function (_t, i) { return i; });
+  }
+
+  function syncUrl() {
+    if (dismissed || !history.replaceState || !closeBtn) return;
+    // Only the folder that owns the playlist carries these params: walking to
+    // other folders leaves their own links clean.
+    if (origin && decodeURI(location.pathname) !== decodeURI(origin)) return;
+    var q = new URLSearchParams(location.search);
+    if (shuffleBtn && shuffleBtn.classList.contains("on")) {
+      q.set("shuffle", "1");
+      q.set("seed", String(shuffleSeed || 1));
+    } else {
+      q.delete("shuffle");
+      q.delete("seed");
+    }
+    /* play=1 turns the folder link into a playlist opener, so a reload or a
+       shared link re-opens the player instead of a plain listing */
+    q.set("play", "1");
+    q.set("i", String(at));
+    var next = location.pathname + (q.toString() ? "?" + q.toString() : "");
+    if (next !== location.pathname + location.search) {
+      history.replaceState(null, "", next);
+    }
+  }
+
+  function setMediaMetadata(item) {
+    var ms = navigator.mediaSession;
+    if (!ms || !item || !window.MediaMetadata) return;
+    try {
+      var art = item.art || folderArt;
+      ms.metadata = new window.MediaMetadata({
+        title: item.name,
+        artist: playlistName(),
+        album: playlistName(),
+        artwork: art ? [{src: art, sizes: "512x512", type: "image/*"}] : []
+      });
+    } catch (err) {}
+  }
+
+  function setPlaybackState(active) {
+    var ms = navigator.mediaSession;
+    if (!ms) return;
+    try { ms.playbackState = active ? "playing" : "paused"; } catch (err) {}
+  }
+
+  function playlistName() {
+    return (nav && nav.name) || "myFTP";
+  }
+
+  /* the lock screen / notification controls talk back through here */
+  function installMediaSessionHandlers() {
+    var ms = navigator.mediaSession;
+    if (!ms || !ms.setActionHandler) return;
+    var actions = {
+      play: function () { audio.play().then(null, rejectAutoplay); },
+      pause: function () { audio.pause(); },
+      previoustrack: function () { prev(); },
+      nexttrack: function () { next(); }
+    };
+    Object.keys(actions).forEach(function (name) {
+      try { ms.setActionHandler(name, actions[name]); } catch (err) {}
+    });
+  }
+  installMediaSessionHandlers();
 
   var LOOP_LABELS = [
     {icon: "&#8635;", title: "Loop: off"},
@@ -247,26 +407,76 @@
   });
 
   function close() {
+    dismissed = true;        // the pause that follows must not re-save state
     audio.pause();
     if (pop) pop.hidden = true;
     if (overlay) overlay.hidden = true;
     /* closing ends the playlist, so the next page starts fresh */
     clearState();
-    /* closing also drops the ?play/?shuffle from the address bar, so the
-       folder URL is what a bookmark or a reload gets */
+    /* closing also drops the ?play/?shuffle (and the seed/position) from the
+       address bar, so the folder URL is what a bookmark or a reload gets */
     if (window.history && window.history.replaceState
-        && /[?&]play=/.test(location.search)) {
+        && /[?&](play|shuffle|seed|i)=/.test(location.search)) {
       var clean = new URLSearchParams(location.search);
       clean.delete("play");
       clean.delete("shuffle");
+      clean.delete("seed");
+      clean.delete("i");
       var search = clean.toString();
       window.history.replaceState(null, "",
                                   location.pathname + (search ? "?" + search : ""));
     }
   }
 
+  /* Minimize is not close: the player keeps playing and only the song list
+     folds away, so the music survives walking around the library.
+
+     It is a desktop affordance: on a phone the player is already a compact
+     sheet, so it never folds away - there it only ever closes. */
+  function isWide() {
+    return !!(window.matchMedia && window.matchMedia("(min-width: 861px)").matches);
+  }
+
+  function setMinimized(minimized) {
+    if (!pop) return;
+    if (minimized && !isWide()) return;     // phones do not minimize
+    pop.classList.toggle("minimized", minimized);
+    if (minBtn) {
+      minBtn.innerHTML = minimized ? "&#9650;" : "&#8211;";
+      minBtn.title = minimized
+        ? "Restore: show the song list"
+        : "Minimize: keep playing, hide the song list";
+      minBtn.setAttribute("aria-label", minBtn.title);
+    }
+    if (minimized && overlay) overlay.hidden = true;
+    /* drop any drag anchoring so the stylesheet places the window: docked to
+       the corner when minimized, centered when maximized */
+    if (isWide()) {
+      pop.style.transform = "";
+      pop.style.left = "";
+      pop.style.top = "";
+      pop.style.right = "";
+      pop.style.bottom = "";
+      pop.style.margin = "";
+    }
+    persistUi();
+  }
+
+  minBtn && minBtn.addEventListener("click", function () {
+    var minimized = !(pop && pop.classList.contains("minimized"));
+    setMinimized(minimized);
+  });
+
+  /* A click outside an open, non-minimized player minimizes it, the way a
+     tray window does - it never stops the music. */
+  document.addEventListener("pointerdown", function (e) {
+    if (!pop || pop.hidden) return;
+    if (pop.classList.contains("minimized")) return;
+    if (pop.contains(e.target)) return;
+    setMinimized(true);
+  });
+
   closeBtn && closeBtn.addEventListener("click", close);
-  overlay && closeBtn && overlay.addEventListener("click", close);
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && pop && !pop.hidden && closeBtn) {
       close();               // no close button: a single song has nothing to go back to
@@ -276,7 +486,7 @@
   /* drag the popup around by its title bar (desktop only: on a phone it is a
      full-screen sheet) */
   var head = document.querySelector(".mp-head");
-  var wide = window.matchMedia && window.matchMedia("(min-width: 861px)").matches;
+  var wide = isWide();
   var drag = null;
   if (head && wide) {
     head.addEventListener("pointerdown", function (e) {
@@ -310,10 +520,19 @@
   }
   head.addEventListener("pointerup", endDrag);
   head.addEventListener("pointercancel", endDrag);
+  }
 
-  /* a rotated or resized window must never leave the popup off-screen */
+  /* A rotated or resized window must never leave the popup off-screen, and
+     shrinking below the phone breakpoint folds a minimized bar back into the
+     sheet. Registered outside the (desktop-only) drag guard so it still reacts
+     on a page that loaded at phone width. */
   window.addEventListener("resize", function () {
-    if (!pop || !pop.style.left) return;      // still centred: nothing to do
+    if (!pop) return;
+    if (!isWide()) {
+      if (pop.classList.contains("minimized")) setMinimized(false);
+      return;
+    }
+    if (!pop.style.left) return;      // still centred: nothing to do
     var w = pop.offsetWidth, h = pop.offsetHeight;
     var x = Math.min(Math.max(0, parseFloat(pop.style.left) || 0),
                      Math.max(0, window.innerWidth - w));
@@ -322,7 +541,6 @@
     pop.style.left = x + "px";
     pop.style.top = y + "px";
   });
-  }
 
   /* iOS never allows playback that was not asked for, so the element is
      paused without a promise and this stays silent unless a gesture comes
@@ -360,13 +578,6 @@
     document.removeEventListener("touchend", unlock, true);
     document.removeEventListener("click", unlock, true);
     unlock = null;                 // the first tap has started the track
-  }
-
-  function shuffleOrder() {
-    for (var i = order.length - 1; i > 0; i--) {
-      var j = Math.floor(Math.random() * (i + 1));
-      var t = order[i]; order[i] = order[j]; order[j] = t;
-    }
   }
 
   function current() {
@@ -433,11 +644,10 @@
       play();
     }
     writeState();
+    /* the lock screen gets the track, and the address bar gets the position */
+    setMediaMetadata(item);
+    syncUrl();
   }
-
-  audio.addEventListener("loadedmetadata", function () {
-    rememberDuration(current(), audio.duration);
-  });
 
   function next() {
     if (unlock && playing) { unlock(); return; }   // let the gesture play
@@ -468,22 +678,32 @@
     if (hint) hint.hidden = true;      // sound started: no need to nudge
     disarmAutoplay();                  // nothing left to unlock
     setBigPlay(true);
+    setPlaybackState(true);
     writeState();
   });
   audio.addEventListener("pause", function () {
     playing = false;
     setBigPlay(false);
+    setPlaybackState(false);
     writeState();
   });
 
   /* ---- visualizer ------------------------------------------------------
-     The audio element is routed through an analyser, which can only be set up
-     once a click has let the AudioContext start: wiring it while the context
-     is suspended would silence the element. So the graph is built lazily on
-     the first successful play. */
-   var canvas = document.getElementById("mp-vis");
+     The playing element is never routed through Web Audio. Routing it was
+     the cause of the iPad bugs: iOS suspends an AudioContext whenever the
+     page is hidden, the screen dims or a call comes in, and an element whose
+     sound flows through a suspended context goes silent while still
+     reporting itself as playing.
+
+     Instead a twin of the same file feeds the analyser. The twin stays
+     unmuted - a muted element routes silence into the graph, which the
+     measurement below confirms - and is made inaudible by a gain of zero
+     after the tap, so the meter has real data and the speakers have nothing.
+     Sound now comes from the element itself, on the browser's normal media
+     path, and survives whatever the context does. */
+  var canvas = document.getElementById("mp-vis");
   var AudioCtx = window.AudioContext || window.webkitAudioContext;
-  var audioCtx = null, analyser = null, freq = null, frame = null, wired = false;
+  var audioCtx = null, analyser = null, freq = null, frame = null, twin = null;
   /* a level meter: green at the bottom, yellow in the middle, red on top */
   var METER = ["#22c55e", "#eab308", "#ef4444"];
 
@@ -530,38 +750,75 @@
     }
   }
 
-  /* The element is only connected once the context is really running: while a
-     context is suspended the element's sound flows nowhere, which is exactly
-     what a browser that has not seen a gesture yet has (iOS most of all). So
-     the graph is wired on the first play where that is allowed, and otherwise
-     from the tap that starts the track - iOS never lets a context start
-     without one. */
+  /* The twin follows the playing element, in position and in life: it is only
+     ever a source of samples, so losing it must never affect the sound. */
+  function syncTwin() {
+    if (!twin) return false;
+    if (twin.src !== audio.src) twin.src = audio.src;
+    if (Math.abs(twin.currentTime - audio.currentTime) > 0.35) {
+      try { twin.currentTime = audio.currentTime; } catch (err) {}
+    }
+    if (twin.paused && !audio.paused) {
+      twin.play().catch(function () {});
+    } else if (!twin.paused && audio.paused) {
+      twin.pause();
+    }
+    return true;
+  }
+
+  function ensureTwin() {
+    if (twin) return true;
+    if (!audio.src) return false;
+    twin = new Audio();
+    twin.preload = "auto";
+    twin.volume = 1;                    // muted would route silence
+    twin.muted = false;
+    twin.src = audio.src;
+    twin.addEventListener("ended", function () {
+      if (!audio.paused) twin.currentTime = 0;
+    });
+    return true;
+  }
+
+  /* The graph is wired only while the context is really running: a suspended
+     context gives the analyser nothing. */
   function wireAnalyser() {
-    if (wired || !audioCtx || audioCtx.state !== "running") return false;
+    if (analyser || !audioCtx || audioCtx.state !== "running") return false;
+    if (!ensureTwin()) return false;
     try {
-      var node = audioCtx.createMediaElementSource(audio);
+      var node = audioCtx.createMediaElementSource(twin);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.75;
       freq = new Uint8Array(analyser.frequencyBinCount);
       node.connect(analyser);
-      analyser.connect(audioCtx.destination);
+      /* the twin's own way out is silent: the meter taps before the gain */
+      var mute = audioCtx.createGain();
+      mute.gain.value = 0;
+      node.connect(mute);
+      mute.connect(audioCtx.destination);
     } catch (err) {
       analyser = null;                  // no graph, no bars, sound stays put
       return false;
     }
-    wired = true;
     sizeCanvas();
     if (!frame) drawBars();
+    syncTwin();
     return true;
   }
 
   function startVisualizer() {
     if (!canvas || !AudioCtx) return;
     canvas.hidden = false;
-    if (!audioCtx) audioCtx = new AudioCtx();
+    if (!audioCtx) {
+      audioCtx = new AudioCtx();
+      /* Only for tests: lets a test suspend the context the way iOS does
+         when the screen dims, without touching the player's own graph. */
+      window.__MP_AUDIOCTX = audioCtx;
+    }
     if (audioCtx.state === "suspended") {
-      /* wait for the gesture: the tap that starts playback resumes it */
+      /* a tap is the only thing that lets iOS start a context, so the graph
+         is wired straight from that gesture whenever play left it suspended */
       audioCtx.resume().then(function () { wireAnalyser(); },
                              function () {});
       return;
@@ -576,69 +833,83 @@
     }
   }
 
+  /* The position is followed, not polled: a seek or a new track moves the
+     twin with the element. */
   audio.addEventListener("play", startVisualizer);
   audio.addEventListener("pause", stopVisualizer);
   audio.addEventListener("ended", stopVisualizer);
+  audio.addEventListener("loadedmetadata", function () {
+    rememberDuration(current(), audio.duration);
+    syncTwin();
+  });
+  audio.addEventListener("seeked", syncTwin);
+  audio.addEventListener("timeupdate", function () {
+    if (twin && !twin.paused) syncTwin();
+  });
   window.addEventListener("resize", function () {
-    if (wired) sizeCanvas();
+    if (analyser) sizeCanvas();
   });
   sizeCanvas();
 
-  /* WebKit suspends an AudioContext when the page is backgrounded, and the
-     element's sound flows through that context - so the player goes silent
-     until the context is resumed. Coming back to the page is the only moment
-     that is allowed to happen from, which covers both the no-sound and the
-     frozen-visualizer cases on iPhone and iPad. */
+  /* WebKit interrupts a context without any event at all when the page is
+     hidden, the screen dims or the screen locks, and the meter can only come
+     back when the context runs again. So the context is nudged on every way
+     back into the page and, because dimming and locking often report nothing
+     at all, also watched while something is playing. */
+  function reviveVisualizer() {
+    if (!audioCtx || !canvas || canvas.hidden) return;
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().then(function () {
+        wireAnalyser();
+        syncTwin();
+        if (!audio.paused && !frame) drawBars();
+      }, function () {});
+    } else {
+      syncTwin();
+    }
+  }
+
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden || !audioCtx) return;
-    if (audioCtx.state !== "suspended") return;
-    audioCtx.resume().then(function () {
-      wireAnalyser();
-      if (!audio.paused && !frame) drawBars();
-    }, function () {});
+    if (!document.hidden) reviveVisualizer();
+  });
+  window.addEventListener("pageshow", reviveVisualizer);
+  window.addEventListener("focus", reviveVisualizer);
+  var revivers = ["pointerdown", "touchend", "keydown"];
+  revivers.forEach(function (type) {
+    document.addEventListener(type, reviveVisualizer, true);
   });
 
-  /* The context can also be interrupted while the page stays visible (an
-     incoming call, a system dialog): the next gesture resumes it. */
-  document.addEventListener("pointerdown", function () {
-    if (audioCtx && audioCtx.state === "suspended" && !audio.paused) {
-      audioCtx.resume().then(function () { wireAnalyser(); }, function () {});
+  /* The watchdog: while the element is playing, the twin and its context are
+     kept honest, so a meter that died with the screen comes back by itself.
+     Nothing here can affect the sound, which no longer depends on it. */
+  setInterval(function () {
+    if (audio.paused || !audioCtx) return;
+    if (audioCtx.state !== "running") {
+      reviveVisualizer();
+      return;
     }
-  }, {once: true});
-
-  /* a tap on iOS is the only thing that lets the context start, so the graph
-     is wired straight from that gesture whenever the play event left it
-     suspended */
-  var visualizerGesture = function () {
-    startVisualizer();
-    document.removeEventListener("pointerdown", visualizerGesture, true);
-    document.removeEventListener("keydown", visualizerGesture, true);
-    document.removeEventListener("touchend", visualizerGesture, true);
-    document.removeEventListener("click", visualizerGesture, true);
-  };
-  document.addEventListener("pointerdown", visualizerGesture, true);
-  document.addEventListener("keydown", visualizerGesture, true);
-  document.addEventListener("touchend", visualizerGesture, true);
-  document.addEventListener("click", visualizerGesture, true);
+    syncTwin();
+  }, 1000);
 
   shuffleBtn && shuffleBtn.addEventListener("click", function () {
+    var currentTrack = tracks[order[at]];
     if (shuffleBtn.classList.contains("on")) {
       shuffleBtn.classList.remove("on");
       shuffleBtn.title = "Shuffle the queue";
       // back to the plain folder order, keeping the current track
-      var track = tracks[order[at]];
-      order = tracks.map(function (_t, i) { return i; });
-      at = tracks.indexOf(track);
+      order = folderOrder();
+      shuffleSeed = null;
+      at = tracks.indexOf(currentTrack);
     } else {
       shuffleBtn.classList.add("on");
       shuffleBtn.title = "Play in folder order";
-      var currentTrack = tracks[order[at]];
-      order = tracks.map(function (_t, i) { return i; });
-      shuffleOrder();
+      shuffleSeed = newSeed();
+      order = seededShuffle(folderOrder(), shuffleSeed);
       at = order.indexOf(tracks.indexOf(currentTrack));
     }
     if (count) count.textContent = (at + 1) + " / " + order.length;
     renderQueue();
+    syncUrl();
   });
 
   // the queue: click a row to play it
@@ -658,31 +929,56 @@
     }
   });
 
-  if (nav.shuffle) {
-    shuffleOrder();
-    shuffleBtn && shuffleBtn.classList.add("on");
-  }
-  showLoop();
-
-  /* A playlist that is already running (this folder was opened by Play All,
-     or an earlier page kept one) continues where it left off instead of
-     restarting, so the music survives a walk to another folder. */
+  /* Play All / Shuffle and Play arrive here as an explicit request: the
+     server rendered this folder's tracks (they carry a durations endpoint),
+     so it takes over any playlist that was running and opens maximized - a
+     click on those buttons always resets the player. Any other page - a
+     folder reached by walking around, a reload, the next launch - restores
+     the saved playlist, minimized, right where it was left. */
+  var explicit = !!(window.MUSIC_NAV && window.MUSIC_NAV.tracks
+                    && window.MUSIC_NAV.tracks.length
+                    && window.MUSIC_NAV.durations);
+  var urlSeed = numParam("seed");
+  var urlAt = numParam("i");
   var saved = readState();
-  if (saved && saved.tracks && saved.tracks.length) {
+  if (!explicit && saved && saved.tracks && saved.tracks.length) {
+    dismissed = false;
     tracks = saved.tracks;
     folderArt = saved.folderArt || null;
-    order = saved.order && saved.order.length === tracks.length
-      ? saved.order : tracks.map(function (_t, i) { return i; });
     loopMode = saved.loop || 0;
+    origin = saved.origin || null;
+    shuffleSeed = (saved.seed == null ? null : saved.seed);
     if (saved.shuffled) {
+      if (shuffleSeed == null) shuffleSeed = newSeed();
+      order = seededShuffle(folderOrder(), shuffleSeed);
       shuffleBtn && shuffleBtn.classList.add("on");
+      shuffleBtn && (shuffleBtn.title = "Play in folder order");
+    } else {
+      order = folderOrder();
+      shuffleSeed = null;
     }
+    if (saved.durations) durationsUrl = saved.durations;
     renderQueue();
     showTotal();
     if (pop) pop.hidden = false;
     if (overlay && closeBtn) overlay.hidden = false;
     load(saved.at || 0, !!saved.playing);
+    fetchDurations(durationsUrl);
+    /* Walking to this folder minimizes the player, so the list folds away and
+       only the now-playing bar rides along until it is restored by hand. */
+    setMinimized(true);
   } else {
+    dismissed = false;
+    origin = location.pathname;       // this folder owns the playlist
+    if (window.MUSIC_NAV && window.MUSIC_NAV.shuffle) {
+      shuffleSeed = (urlSeed == null ? newSeed() : urlSeed);
+      order = seededShuffle(folderOrder(), shuffleSeed);
+      shuffleBtn && shuffleBtn.classList.add("on");
+      shuffleBtn && (shuffleBtn.title = "Play in folder order");
+    } else {
+      order = folderOrder();
+      shuffleSeed = null;
+    }
     renderQueue();        // rows first: mark() highlights and scrolls them
     showTotal();
     if (pop) pop.hidden = false;
@@ -690,12 +986,21 @@
        nothing behind it to dim */
     if (overlay && closeBtn) overlay.hidden = false;
     setBigPlay(false);
-    load(0, true);
+    load(urlAt == null ? 0 : urlAt, true);
+    fetchDurations(durationsUrl);
+    /* an explicit play (Play All / Shuffle, or a single song) opens the whole
+       list, never minimized */
+    setMinimized(false);
   }
+  showLoop();
+  /* the seed and the position are now folded back into this folder's link */
+  syncUrl();
 
   /* The header buttons reload the folder page to open the popup - but a click
      on a link to the very same URL does not reload, so after closing the
-     popup the buttons would do nothing. Reopen and reshuffle by hand. */
+     popup the buttons would do nothing. Reopen and replace the playlist by
+     hand, which is also how a folder with music of its own takes over the
+     playlist that was playing before. */
   ["play-all-btn", "play-shuffle-btn"].forEach(function (id) {
     var btn = document.getElementById(id);
     if (!btn) return;
@@ -707,11 +1012,30 @@
         return;                       // a different folder: let it navigate
       }
       e.preventDefault();
+      dismissed = false;         // a fresh Play All can be saved again
       if (pop) pop.hidden = false;
-      if (overlay) overlay.hidden = false;
-      if (id === "play-shuffle-btn" && !shuffleBtn.classList.contains("on")) {
-        shuffleBtn.click();
+      /* A playlist already running is replaced, not added to: the new folder
+         becomes the queue, the shuffle state follows this click, and the
+         measured durations of the old playlist are gone. */
+      if (window.MUSIC_NAV && window.MUSIC_NAV.tracks) {
+        tracks = window.MUSIC_NAV.tracks.slice();
+        folderArt = window.MUSIC_NAV.folderArt || null;
+        durationsUrl = window.MUSIC_NAV.durations || null;
+        order = tracks.map(function (_t, i) { return i; });
+        at = 0;
+        playing = false;
+        if (id === "play-shuffle-btn" && !shuffleBtn.classList.contains("on")) {
+          shuffleBtn.click();
+        }
+        if (id === "play-all-btn" && shuffleBtn.classList.contains("on")) {
+          shuffleBtn.click();
+        }
+        setMinimized(false);
+        renderQueue();
+        showTotal();
+        fetchDurations(durationsUrl);
       }
+      if (overlay && closeBtn) overlay.hidden = false;
       load(0, true);
     });
   });

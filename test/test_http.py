@@ -264,6 +264,23 @@ class VideoTests(HttpCase):
         self.assertIn("vp-prev", html)
         self.assertIn("b.mp4", html)
 
+    def test_video_frame_is_refused_for_a_non_video(self):
+        # ?raw=1&frame=1 only ever answers for a video, whatever the extension
+        status, _, body = self.get("/Downloads/photos/note.txt?raw=1&frame=1")
+        self.assertEqual(status, 400)
+        self.assertIn("not a video file", body.decode("utf-8"))
+
+    def test_video_frame_route_runs_for_a_video(self):
+        # the fixture clip is synthetic, so ffmpeg cannot draw a real frame: a
+        # decodable video answers 200 image/jpeg, anything else a 501 - but
+        # never a broken image
+        status, headers, body = self.get("/Downloads/mixed/b.mp4?raw=1&frame=1")
+        if status == 200:
+            self.assertEqual(headers.get("Content-Type"), "image/jpeg")
+            self.assertTrue(body.startswith(b"\xff\xd8"))
+        else:
+            self.assertEqual(status, 501)
+
     def test_prev_and_next_navigation(self):
         audio_url = "/Downloads/music/01%20one.mp3"
         status, _, body = self.get(audio_url)
@@ -326,6 +343,23 @@ class AudioPlayerTests(HttpCase):
         nav = json.loads(
             re.search(r"window\.MUSIC_NAV = (\{.*?\});", html).group(1))
         self.assertEqual(nav["shuffle"], True)
+
+    def test_shuffle_payload_keeps_folder_order(self):
+        # the browser shuffles from a seed now, so the server must always send
+        # the same canonical folder order - whatever the seed is, it lands on
+        # the same queue on every device
+        def order(search):
+            _, _, body = self.get("/Downloads/music/?play=1" + search)
+            nav = json.loads(
+                re.search(r"window\.MUSIC_NAV = (\{.*?\});",
+                          body.decode("utf-8")).group(1))
+            return [track["rel"] for track in nav["tracks"]]
+        plain = order("")
+        shuffled1 = order("&shuffle=1")
+        shuffled2 = order("&shuffle=1&seed=12345")
+        self.assertGreater(len(plain), 2)
+        self.assertEqual(plain, shuffled1)
+        self.assertEqual(plain, shuffled2)
 
     def test_a_song_in_a_folder_redirects_to_the_playlist(self):
         status, where = self.redirect(

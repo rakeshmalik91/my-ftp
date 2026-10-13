@@ -168,6 +168,38 @@ async function testImageFolderBecomesThumbnails() {
   console.log("ok 6  image folders show thumbnails, folders stay icon tiles");
 }
 
+async function testVideoTilesCarryAFrameAndBadge() {
+  const tiles = [
+    dom.tile("IMG_0001.JPG", {kind: "image"}),
+    dom.tile("clip.mp4", {kind: "video"}),
+    dom.tile("sub", {dir: true}),
+  ];
+  const {page} = setup({
+    tiles,
+    fetch: () => Promise.resolve({ok: true, json: () => Promise.resolve({
+      v: 2, music: false, image: true, art: null})}),
+  });
+  load();
+  await tick();
+  assert.equal(page.document.body.getAttribute("data-image"), "1");
+  // a video square is a single frame the server grabs, unlike a picture's
+  // downscaled image
+  const video = tiles[1];
+  const frame = video.querySelector("img.thumb");
+  assert.ok(frame, "the video tile carries a thumbnail");
+  assert.match(frame.getAttribute("src"), /raw=1&frame=1/);
+  assert.ok(video.querySelector(".vbadge"),
+            "a video thumbnail wears a distinguishing play badge");
+  // a picture keeps its scaled image and gets no video badge
+  assert.match(tiles[0].querySelector("img.thumb").getAttribute("src"),
+               /raw=1&scale=0\.05/);
+  assert.equal(tiles[0].querySelector(".vbadge"), null);
+  // a folder stays an icon tile with neither image nor badge
+  assert.equal(tiles[2].querySelectorAll("img").length, 0);
+  assert.equal(tiles[2].querySelector(".vbadge"), null);
+  console.log("ok 6b video tiles fetch a frame and wear a play badge");
+}
+
 async function testNeitherKeepsTheListing() {
   const tiles = [dom.tile("notes.txt")];
   const {page} = setup({
@@ -209,6 +241,7 @@ async function testGroupingSurvivesASecondRegroup() {
   await testStaleRulesAreRefetched();
   await testExpiredVerdictIsRefetched();
   await testImageFolderBecomesThumbnails();
+  await testVideoTilesCarryAFrameAndBadge();
   await testNeitherKeepsTheListing();
   await testGroupingSurvivesASecondRegroup();
   console.log("\nclient: folder-inference.js - all assertions passed");

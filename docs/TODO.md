@@ -4,16 +4,20 @@
 - video player
   - [x] remove "convert with ffmpeg" button
   - [x] verify if we use inbuilt subtitle (no: own SRT/VTT parser + cue overlay, styled, toggleable - documented in USAGE.md)
+
 - audio player
-  - [ ] BUG: on ipad chrome, while song is playing, minimized and came back, song is playing but no sound. pause/resume not working.
-  - [ ] BUG: on ios, visualizer stops when i move to other tab or minimize browser, it never resumes again (fixed: resume the AudioContext on visibilitychange - verify on device) --> not fixed, noticed the issue again when the screen dimmed while playing music
+  - [x] BUG: on ipad chrome, while song is playing, minimized and came back, song is playing but no sound. pause/resume not working. (fixed: the playing element is no longer routed through Web Audio, so no context state can silence it - verify on device)
+  - [x] BUG: on ios, visualizer stops when i move to other tab or minimize browser, it never resumes again (fixed: meter now runs on a silent twin element + a second-by-second watchdog that resumes its context, so screen dim / lock also recover - verify on device)
   - [x] show total playlist runtime
-  - [x] keep playing audio playlist, even if i move to other folder
-  - [ ] support for audio player minimize/restore. should be able to minimize the audio player, move to other folder and player should keep playing. once restored, should show current song, playlist status etc.
-  - [ ] keep playing audio playlist, even on minimize browser on android/ios
-  - [ ] keep shuffle seed & current song index on url param, so that on refresh or share same playlist is played and starts where it was left
-  - [ ] keep playlist snapshot and status in local storage, on next launch pick up from where it was left, minimized
+  - [x] support for audio player minimize/restore. should be able to minimize the audio player, move to other folder and player should keep playing. once restored, should show current song, playlist status etc. minimize button only hides the song list from the popup and keeps the rest. (minimize only folds the queue away; a minimized window docks to the bottom-left corner as a compact bar and is still draggable, and the whole affordance is off on phones - there the player is already a compact sheet and only ever closes. BUG fixed: closing cleared state but the trailing pause event re-saved it and the player reappeared on the next page)
+  - [x] moving to other folder should automatically trigger minimize. (a restored player always comes back minimized, on the page you walked to)
+  - [x] clicking outside non minimized player should minimize it, not close it. 
+  - [x] If playlist is open and i click Play All or Shuffle Play in a folder it should replace the playlist. (the folder's ?play=1 request overrides any running playlist and opens maximized - BUG fixed: it used to restore the old playlist instead)
+  - [x] keep playlist snapshot and status in local storage, on next launch pick up from where it was left, minimized
+  - [x] keep playing audio playlist, even on minimize browser on android/ios (the <audio> element is never routed through Web Audio and navigator.mediaSession is advertised - metadata, play/pause state and next/prev handlers - which is what stops Android/iOS from suspending the sound when the tab is backgrounded or the screen locks; it also drives the lock-screen controls - verify on device)
+  - [x] keep shuffle seed & current song index on url param, so that on refresh or share same playlist is played and starts where it was left (shuffles run off a mulberry32 seed; the seed, the position (i=) and play/shuffle are written back into the folder URL with replaceState, so ?play=1&shuffle=1&seed=N&i=M reproduces the same queue at the same track on any device)
   - [x] BUG: having to click play button twice to make it play
+  - [x] limit 1000 songs in a playlist, starting shuffle play from root folder takes forever (MUSIC_TRACK_LIMIT=1000; durations probed off-page via ?durations=1 so opening stays instant)
 
 - folder view & common
   - [x] load downscaled images for thumbnails and details panel preview
@@ -21,6 +25,8 @@
   - [ ] select multiple items with Ctrl or Shift. allow download only selected files
   - [x] on Image folders show a Play Slideshow button in header, on left side of search input.
   - [x] BUG: indent the hamburger menu items visually, icon/text spacing is not uniform
+  - [x] only for image folder, show video thumbnail. add some icon overlay on the video thumbnail to distinguish. (server grabs a frame at ?raw=1&frame=1; a play badge sits over the frame)
 
 - test & refactor
-  - [x] harden tests for whole repo (81 server + HTTP tests, 7 client tests; every prior bug from this session had a regression test added)
+  - [ ] harden tests for whole repo
+  - [ ] convert the whole webapp to single page architecture, so that the audio player features can be implemented correctly. (url params should be retained correctly on every state & actions history should be preserved for back/forward)

@@ -28,8 +28,27 @@
             line-height:1;cursor:pointer;padding:2px 8px;border-radius:6px;
             flex:0 0 auto}
   .mp-close:hover{background:#252b37;color:var(--fg)}
-  .mp-now{padding:12px 12px 10px;flex:0 0 auto;border-bottom:1px solid #1b202a;
-          min-height:0;display:flex;gap:12px;align-items:flex-start}
+  /* minimize: the song list folds away, the player keeps playing */
+  .mp-min{background:none;border:none;color:var(--muted);font-size:20px;
+          line-height:1;cursor:pointer;padding:2px 8px;border-radius:6px;
+          flex:0 0 auto}
+  .mp-min:hover{background:#252b37;color:var(--fg)}
+  .music-pop.minimized .music-queue{display:none}
+  /* the backdrop must not swallow clicks meant for the page behind */
+  .mp-overlay{pointer-events:none}
+  /* minimize is a desktop affordance: the window docks to the bottom-left
+     corner as a compact now-playing bar. On a phone it is never used (see
+     music-player.js), so the button is hidden there */
+  @media (max-width:860px){
+   .mp-min{display:none}
+  }
+  @media (min-width:861px){
+   .music-pop.minimized{left:22px;top:auto;right:auto;bottom:22px;margin:0;
+                        transform:none;width:min(400px,calc(100vw - 44px));
+                        max-height:calc(100% - 44px)}
+  }
+   .mp-now{padding:12px 12px 10px;flex:0 0 auto;border-bottom:1px solid #1b202a;
+           min-height:0;display:flex;gap:12px;align-items:flex-start}
   /* album art: the real cover when the folder has one, a note tile with a big
      play button when it has not - the small control bar button is hard to hit */
   .mp-artbox{position:relative;flex:0 0 auto;width:116px;height:116px;
