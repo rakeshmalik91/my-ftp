@@ -54,7 +54,18 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
 | `scripts/` | `serve.py`, `icon.py` and the rolling logs |
 | `static/` | bundled PDF.js, `pdf-viewer.js`, `video-player.js`, `image-viewer.js`, `share.js` |
 | `docs/` | detailed documentation |
+| `test/` | the test suite (`run_tests.py`, `test_serve.py`, `test_http.py`, `client/`) |
 | `run.bat`, `stop.bat`, `tray.bat`, `tray.pyw` | launchers and the tray app |
+
+## Running the tests
+
+```
+run_all_tests.bat            (or)   python test\run_tests.py
+```
+
+Runs the Python tests for `serve.py` plus a live server on fixture files, and
+the client tests for the static JavaScript (needs `node`; skipped without it).
+No third-party packages are installed, and `pytest` is not required.
 
 ## Documentation
 

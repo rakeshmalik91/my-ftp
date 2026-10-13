@@ -277,6 +277,8 @@ def _is_text_bytes(chunk):
 
 def looks_like_text(path, size=512):
     """Sniff a file's first bytes, so any text file can be previewed."""
+    if not path:
+        return False                           # nothing to sniff yet
     try:
         st = os.stat(path)
         key = (st.st_mtime_ns, st.st_size)
@@ -735,6 +737,7 @@ def mp4_moov_at_front(path, scan_limit=64 * 1024 * 1024):
                 offset += size
     except OSError:
         return True                              # cannot tell, assume fine
+    return True                                  # no moov/mdat within the scan
 
 
 def needs_transcode(path):
@@ -1422,6 +1425,10 @@ def scaled_image(path, scale=1.0, native_size=None):
                 shrunk = _ffmpeg_reduce(source, width, target)
         else:
             shrunk = _copy_file(source, target) if decodable else False
+        if not shrunk and decodable:
+            # nothing could decode it into a smaller copy: for a raw file the
+            # preview itself is still the best version there is
+            shrunk = _copy_file(source, target)
         if shrunk:
             if os.path.isfile(target + ".part"):
                 os.replace(target + ".part", target)
