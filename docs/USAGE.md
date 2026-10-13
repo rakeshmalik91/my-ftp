@@ -80,8 +80,8 @@ in the header (the choice is remembered in `assets\view-config.json`).
 
 Each entry is a small row of icon + name + size (dimmed), laid out in a
 multi-column grid, with the full name, size and modification date as a
-hover/focus tooltip. Tap or click to open; folders show their size as empty and
-always keep the trailing `/`.
+hover/focus tooltip. Double click or double tap to open; folders show their
+size as empty and always keep the trailing `/`.
 
 Dot files and Windows clutter (`desktop.ini`, `Thumbs.db`, ...) are not listed,
 though they remain reachable by direct URL.
@@ -110,11 +110,15 @@ file as it grows, and offers Raw and Download views.
 
 ### Details pane
 
-The **Details** button in the header (clipboard icon) opens a pane next to the
-listing. While it is open, one click selects an entry instead of opening it -
-a double click (or Enter) still opens - and the pane shows the selected file's
-name, type, size, created/modified dates, path and a preview.
+Entries and folders open on a **double click or double tap**, whether the
+details pane is open or not: one click/tap selects (handy with the pane open,
+harmless without it), and a modifier click (ctrl/cmd/shift) still opens in a
+new tab. While the pane is open you can also move the selection with the arrow
+keys and press Enter, or use the pane's **Open** button.
 
+The **Details** button in the header (clipboard icon) opens a pane next to the
+listing that shows the selected file's name, type, size, created/modified
+dates, path and a preview.
 The preview draws images, video with controls, audio, and the **first page of a
 PDF** (rendered with the bundled PDF.js, with the page count listed alongside
 the metadata). One small `?meta=1` JSON request per file adds the media

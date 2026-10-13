@@ -255,30 +255,37 @@
   }
 
   function openSelected() {
-    if (!selected) return;
-    window.location.href = selected.dataset.href;
+    if (selected) window.location.href = selected.dataset.href;
   }
 
-  /* tile interactions: one click selects, a double click opens (desktop) */
+  function openTile(tile) {
+    if (tile) window.location.href = tile.dataset.href;
+  }
+
+  /* Items open on a double click or tap, whether or not the pane is open,
+     so a single click only ever selects. */
   document.addEventListener("click", function (e) {
     var tile = e.target.closest ? e.target.closest(".tile") : null;
     if (!tile) return;
-    if (!isOpen()) return;
+    // let new tab / new window shortcuts through untouched
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
-    select(tile);
+    if (isOpen()) select(tile);
   });
 
-  /* Desktop: double click opens the selected item. */
+  /* Desktop: double click opens the tile. */
   document.addEventListener("dblclick", function (e) {
     var tile = e.target.closest ? e.target.closest(".tile") : null;
-    if (!tile || !isOpen()) return;
+    if (!tile) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
-    select(tile);
-    openSelected();
+    if (isOpen()) select(tile);
+    openTile(tile);
   });
 
   /* Touch: mobile browsers do not always emit dblclick, so detect a quick
-     double tap on the same tile by hand. */
+     double tap on the same tile by hand. A single tap selects, never
+     navigates, so preventDefault on every tap that lands on a tile. */
   var lastTap = { time: 0, index: -1 };
   var tileList = function () {
     return Array.prototype.slice.call(
@@ -288,19 +295,20 @@
     if (e.changedTouches.length !== 1) return;
     var target = e.target;
     var tile = target && target.closest ? target.closest(".tile") : null;
-    if (!tile || !isOpen()) return;
+    if (!tile) return;
+    e.preventDefault();
     var index = tileList().indexOf(tile);
     var now = Date.now();
     if (lastTap.index === index && now - lastTap.time < 400) {
-      e.preventDefault();
       lastTap.time = 0;
       lastTap.index = -1;
-      select(tile);
-      openSelected();
+      if (isOpen()) select(tile);
+      openTile(tile);
       return;
     }
     lastTap.time = now;
     lastTap.index = index;
+    if (isOpen()) select(tile);
   }, { passive: false });
 
   if (openBtn) openBtn.addEventListener("click", openSelected);
