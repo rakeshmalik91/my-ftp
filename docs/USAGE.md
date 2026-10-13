@@ -153,8 +153,10 @@ keys and press Enter, or use the pane's **Open** button.
 
 The **Details** button in the header (clipboard icon) opens a pane next to the
 listing that shows the selected file's name, type, size, created/modified
-dates, path and a preview. Under it sit the **Open**, **Download** and - for
-camera raw, HEIC and TIFF files only - **Save as JPG** buttons.
+dates, path and a preview. Under it sit the **Open** and **Download** buttons,
+plus **Save as JPG** for camera raw, HEIC and TIFF files only - the button is
+not there at all for anything else (including folders and images the browser
+already shows).
 The preview draws images, video with controls, audio, and the **first page of a
 PDF** (rendered with the bundled PDF.js, with the page count listed alongside
 the metadata). One small `?meta=1` JSON request per file adds the media
@@ -206,6 +208,50 @@ falls back to the type icon, but the sensor size and EXIF rows still appear.
 Raw, HEIC and TIFF files can also be **saved as JPEG** - the header's
 `Save as JPG` button (or the same button in the details pane) hands out the
 full-size preview JPEG as `NAME.jpg`.
+
+### Music folders
+
+When more than 95% of the **bytes** below a folder (searched recursively) are
+audio, the folder is treated as a music folder and its header gains two
+buttons next to Download:
+
+| Button | What it does |
+| --- | --- |
+| Play All | opens the playlist of every audio file in the folder, in path order |
+| Shuffle and Play | the same playlist, in shuffled order |
+
+The answer needs a walk of the whole subtree, so the listing never waits for
+it: the browser asks `?infer=1` once and keeps the result in `localStorage`
+with a one-hour expiry, which also means the buttons appear immediately on the
+next visit and the walk is repeated at most once an hour per folder. A folder
+of scans next to a few MP3s is not music by that measure; a folder of
+lossless tracks with two cover images is.
+
+Both open the playlist as a **popup on top of the folder listing**, dimmed by a
+backdrop that also closes it - the listing stays where it is, so you keep
+browsing while the music plays. The popup is centred on screen and can be
+dragged around by its title bar. It has the folder name and a close button (or
+`Esc`, which also pauses), the **album art** of the folder you opened, one
+player with the current track name, its path and the position (`7 / 129`),
+previous/next buttons, a **loop** button that cycles *off -> all -> one*, a
+shuffle toggle that switches between shuffled and folder order without
+restarting playback, and the queue below it with the playing track highlighted
+- click any row to jump to it. The player stays put while the queue scrolls,
+tracks advance by themselves when one ends (stopping at the last one unless
+looping), and `Left`/`Right` plus `Space` work like the buttons. On a phone the
+popup becomes a nearly full-screen sheet; a single song opened from the file
+page plays in the very same popup.
+
+**Cover art** - when the folder an album lives in has a picture in it, that
+picture is used as the art: the player shows it next to the current track (it
+follows the track, so a compilation shows each disc's own cover), and the
+details pane shows it for a selected song or a selected folder. `Folder.jpg`,
+`Cover.jpg`, `Front.png` and `AlbumArtSmall.jpg` style names are preferred,
+otherwise the first picture in the folder is used; formats the browser cannot
+paint (camera raw) are skipped so the art never waits on a decode.
+
+The queue is built once per folder (cached per folder version) and covers up to
+2000 tracks; closing the popup pauses playback.
 
 ### Text files
 

@@ -1,0 +1,34 @@
+
+<div class="mp-overlay" id="mp-overlay" hidden></div>
+<div class="music-pop" id="music-pop" role="dialog" aria-modal="false"
+     aria-label="Music player">
+ <div class="mp-head">
+  <span class="mp-icon" aria-hidden="true">&#9835;</span>
+  <span class="mp-title">%%NAME%%</span>
+  %%CLOSE%%
+ </div>
+ <div class="mp-now">
+  <img class="mp-art" id="mp-art" alt="" hidden>
+  <div class="mp-info">
+   <div class="mp-track" id="music-title">-</div>
+   <div class="mp-path" id="music-path"></div>
+   <audio class="music-audio" id="music-audio" controls preload="metadata"></audio>
+   <div class="mp-controls">
+    <button class="mbtn" id="music-prev" type="button"
+            title="Previous track">&#9198;</button>
+    <button class="mbtn" id="music-next" type="button"
+            title="Next track">&#9197;</button>
+    <button class="mbtn" id="music-loop" type="button"
+            title="Loop: off">&#8635;</button>
+    <button class="mbtn" id="music-shuffle" type="button"
+            title="Shuffle the queue">&#128256;</button>
+    <span class="music-count" id="music-count">0 / 0</span>
+   </div>
+   <p class="music-hint" id="music-hint" hidden>Press play to start - the
+   browser blocks sound until you interact with the page.</p>
+  </div>
+ </div>
+ <ol class="music-queue" id="music-queue"></ol>
+</div>
+<script>window.MUSIC_NAV = %%NAV%%;</script>
+<script src="/__static__/music-player.js"></script>

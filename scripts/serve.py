@@ -55,6 +55,16 @@ LOG_BACKUPS = 3  # days of logs kept
 APP_VERSION = "1.0"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
 SHARE_DIR_NAME = "SHARED"  # uploads land in <viewed folder>/SHARED/
+# A folder whose files are almost all audio by size is a music folder: it gets
+# Play All and Shuffle and Play in the header. By size, because a folder of
+# lossless tracks is music even when it holds a few big scans.
+MUSIC_RATIO = 0.95
+MUSIC_SCAN_LIMIT = 5000    # files walked before judging is given up
+MUSIC_TRACK_LIMIT = 2000   # tracks built into a playlist at most
+MUSIC_CACHE = {}
+# Cover art names people actually use, looked for in this order.
+ART_NAMES = ("cover", "folder", "front", "album", "artwork", "coverart")
+ART_CACHE = {}
 
 # Served folders: a unique name for each one. URLs look like
 # /<name>/<path inside that folder>, so every folder can be reached without
@@ -331,6 +341,117 @@ def date_group(mtime):
     return "older"
 
 
+def album_art(folder):
+    """The cover art of a music folder: cover.jpg, folder.png, front.webp...
+
+    Anything the browser paints is fair game; formats that need decoding are
+    skipped so the art never waits on a resize.
+    """
+    if not folder or not os.path.isdir(folder):
+        return None
+    key = _stat_key(folder)
+    if key is None:
+        return None
+    cached = ART_CACHE.get(folder)
+    if cached and cached[0] == key:
+        return cached[1]
+    found = None
+    try:
+        names = sorted(os.listdir(folder))
+        picks = [n for n in names
+                 if os.path.isfile(os.path.join(folder, n))
+                 and os.path.splitext(n)[1].lower() in NATIVE_IMAGE_EXTS
+                 and not is_hidden_name(n)]
+        stemmed = {os.path.splitext(n)[0].lower(): n for n in picks}
+        for want in ART_NAMES:
+            for ext in ("", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"):
+                name = stemmed.get(want + ext)
+                if name:
+                    found = name
+                    break
+            if found:
+                break
+        if not found:
+            # no named cover: fall back to the first picture in the folder
+            for name in sorted(picks):
+                if os.path.splitext(name)[0].lower().startswith(ART_NAMES):
+                    found = name
+                    break
+            found = found or (picks[0] if picks else None)
+    except OSError:
+        found = None
+    if len(ART_CACHE) > 512:
+        ART_CACHE.clear()
+    ART_CACHE[folder] = (key, found)
+    return found
+
+
+def music_tracks(path):
+    """Every audio file below path, in path order (capped).
+
+    Walks the tree once with nothing but names, so a library-sized folder
+    still takes milliseconds, and stops early on huge trees.
+    """
+    tracks = []
+    try:
+        for base, dirs, files in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if not is_hidden_name(d))
+            for name in sorted(files):
+                if is_hidden_name(name):
+                    continue
+                if os.path.splitext(name)[1].lower() not in AUDIO_EXTS:
+                    continue
+                tracks.append(os.path.join(base, name))
+                if len(tracks) >= MUSIC_TRACK_LIMIT:
+                    return tracks
+    except OSError:
+        return tracks
+    return tracks
+
+
+def folder_is_music(path):
+    """True when more than MUSIC_RATIO of the bytes below path are audio.
+
+    Only names and sizes are read, so a library-sized tree still takes
+    milliseconds; the walk stops at MUSIC_SCAN_LIMIT files. The answer is
+    cached per folder version, and the browser keeps it too (see
+    static/music-inference.js), so the listing itself never waits on it.
+    """
+    key = _stat_key(path)
+    if key is None:
+        return False
+    cached = MUSIC_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    audio_bytes = total_bytes = 0
+    walked = 0
+    try:
+        for base, dirs, files in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if not is_hidden_name(d))
+            for name in files:
+                if is_hidden_name(name):
+                    continue
+                try:
+                    size = os.path.getsize(os.path.join(base, name))
+                except OSError:
+                    continue
+                total_bytes += size
+                if os.path.splitext(name)[1].lower() in AUDIO_EXTS:
+                    audio_bytes += size
+                walked += 1
+                if walked >= MUSIC_SCAN_LIMIT:
+                    break
+            if walked >= MUSIC_SCAN_LIMIT:
+                break
+    except OSError:
+        total_bytes = 0
+    music = bool(total_bytes) and audio_bytes / total_bytes > MUSIC_RATIO
+    if len(MUSIC_CACHE) > 256:
+        MUSIC_CACHE.clear()
+    MUSIC_CACHE[path] = (key, music)
+    return music
+
+
 def breadcrumbs(rel):
     """Back button + Home / folder / folder path buttons for the header."""
     parts = []
@@ -465,7 +586,12 @@ def ffprobe_summary(data):
     """Flatten ffprobe JSON into the fields the rest of the app needs."""
     fmt = data.get("format") or {}
     streams = data.get("streams") or []
-    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    # a cover picture embedded in an mp3/flac shows up as a video stream, and
+    # reporting its "dimensions" for a song is never useful
+    video = next((s for s in streams
+                  if s.get("codec_type") == "video"
+                  and not (s.get("disposition") or {}).get("attached_pic")),
+                 None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if not fmt and not video and not audio:
         return None
@@ -1676,13 +1802,15 @@ class Handler(BaseHTTPRequestHandler):
             save_view_config({"sort": sort_key, "order": order})
         return sort_key, order
 
-    def send_listing(self, dir_path, rel, unavailable=False):
+    def send_listing(self, dir_path, rel, unavailable=False, music_popup=False,
+                      shuffle=False):
         """Render a folder listing.
 
         dir_path is None for the home page, which lists the served folders
         themselves (the folder names are the entries, shown as folders). A
         folder that is not mounted right now (an unplugged drive) gets a
-        short page saying so instead of an error.
+        short page saying so instead of an error. music_popup opens the
+        playlist of a music folder as a popup on top of this same listing.
         """
         home = dir_path is None
         sort_key, order = self.sort_state()
@@ -1801,14 +1929,18 @@ class Handler(BaseHTTPRequestHandler):
         groups_html = "\n".join(blocks) if blocks else \
             '<p class="empty">This folder is empty.</p>'
         return self._send_folder_page(rel, sort_key, order, groups_html,
-                                      plain=home)
+                                      plain=home,
+                                      music_popup=self.music_popup_html(
+                                          dir_path, shuffle) if music_popup
+                                      else "")
 
     def _send_folder_page(self, rel, sort_key, order, groups_html,
-                          plain=False):
+                          plain=False, music_popup=""):
         """Fill the folder template around an already built grid.
 
         plain=True drops the folder-only actions (zip download, upload): the
-        home page and a folder that is not available have neither.
+         home page and a folder that is not available have neither, and
+         music_popup carries the playlist popup over the listing.
         """
         display = "/" if not rel else "/" + rel
         crumbs = breadcrumbs(rel)
@@ -1834,6 +1966,7 @@ class Handler(BaseHTTPRequestHandler):
         page = page.replace("%%TITLE%%", "myFTP - " + html.escape(display))
         page = page.replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
         page = page.replace("%%FOLDERDL%%", zip_btn)
+        page = page.replace("%%MUSICPOP%%", music_popup)
         page = page.replace("%%SORTBOX%%", sort_box)
         # uploads go to the SHARED folder of the folder being viewed
         page = page.replace("%%UPLOAD%%", "" if plain else "/" + rel)
@@ -1936,7 +2069,20 @@ class Handler(BaseHTTPRequestHandler):
             meta = media_meta(full)
         elif kind == "image":
             meta = image_meta(full)
-        self.send_json(200, {"kind": kind, "meta": meta or {"rows": []}})
+        art = None
+        # cover art: a song has it next to itself, a folder inside itself
+        if os.path.isdir(full):
+            art_folder = full
+        elif kind == "audio":
+            art_folder = os.path.dirname(full)
+        else:
+            art_folder = None
+        art_name = album_art(art_folder)
+        if art_name:
+            art = link_for(self.rel_of(os.path.join(art_folder, art_name))) \
+                + "?raw=1&scale=0.05"
+        self.send_json(200, {"kind": kind, "meta": meta or {"rows": []},
+                             "art": art})
 
     # ---- download a raw image as JPEG -----------------------------------
     def send_jpeg(self, full):
@@ -1992,6 +2138,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = q + "?raw=1"
         kind = file_kind(rel_path, full)
         media = ""
+        popup = ""
         if kind == "image":
             # raw formats hand out their own preview JPEG scaled down;
             # the arrows walk through every image in this folder
@@ -2018,8 +2165,9 @@ class Handler(BaseHTTPRequestHandler):
             media = media.replace("%%CONVERTED%%",
                                   "true" if convert else "false")
         elif kind == "audio":
-            media = (f'<audio controls preload="metadata">'
-                     f'<source src="{q}?raw=1"></audio>')
+            # one song plays in the same popup player as a whole folder
+            media = ""
+            popup = self.music_popup_html(os.path.dirname(full), only=full)
         elif kind == "pdf":
             # Rendered in-page with PDF.js (static/pdf-viewer.js). Phones and
             # tablets only paint page 1 of an <iframe>, and the native viewer
@@ -2053,14 +2201,15 @@ class Handler(BaseHTTPRequestHandler):
             f'<span class="cicon">{icon}</span>')
         page = (VIEWER_TEMPLATE
                 .replace("%%MEDIA%%", media)
-                 .replace("%%NAME%%", html.escape(rel_path))
-                 .replace("%%HREF%%", q)
-                 .replace("%%OPEN%%", open_btn + jpg_btn)
+                .replace("%%NAME%%", html.escape(rel_path))
+                .replace("%%HREF%%", q)
+                .replace("%%OPEN%%", open_btn + jpg_btn)
                 .replace("%%CRUMBS%%", crumbs)
                 .replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
                 # uploads land in the SHARED folder of the file's folder
                 .replace("%%UPLOAD%%", "/" + os.path.dirname(rel_path)
                          .replace("\\", "/") if os.path.dirname(rel_path) else "")
+                .replace("%%MUSICPOP%%", popup)
                 .replace("%%VCLASS%%",
                          " pdfview" if kind == "pdf"
                          else (" videoview" if kind == "video"
@@ -2078,6 +2227,47 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    # ---- music player popup ----------------------------------------------
+    def music_popup_html(self, dir_path, shuffle=False, only=None):
+        """The playlist popup markup, shown on top of the current page.
+
+        A whole folder is the queue; `only` plays a single audio file instead
+        (the file page uses it, so opening a song uses the same player).
+        """
+        tracks = [only] if only else music_tracks(dir_path)
+        if shuffle and not only:
+            import random
+            random.shuffle(tracks)
+        nav = []
+        for path in tracks:
+            href = link_for(self.rel_of(path))
+            art_name = album_art(os.path.dirname(path))
+            nav.append({
+                "name": os.path.basename(path),
+                "rel": self.rel_of(path),
+                "href": href,
+                "src": href + "?raw=1",
+                "art": (link_for(self.rel_of(
+                    os.path.join(os.path.dirname(path), art_name)))
+                    + "?raw=1&scale=0.05") if art_name else None,
+            })
+        folder_art = album_art(dir_path)
+        name = (os.path.basename((only or dir_path).rstrip("\\/")) or "music")
+        # a single song has nothing else on the page to go back to, so it gets
+        # no close button
+        close = ("" if only else
+                 '<button class="mp-close" id="music-close" type="button" '
+                 'title="Close the player">&times;</button>')
+        return (MUSIC_TEMPLATE
+                .replace("%%NAME%%", html.escape(name))
+                .replace("%%CLOSE%%", close)
+                .replace("%%NAV%%", json.dumps(
+                    {"tracks": nav, "shuffle": bool(shuffle),
+                     "folderArt": (link_for(self.rel_of(
+                         os.path.join(dir_path, folder_art)))
+                         + "?raw=1&scale=0.05") if folder_art else None})
+                    .replace("<", "\\u003c")))
 
     # ---- image viewer navigation ----------------------------------------
     def sibling_images(self, full_path, rel_path):
@@ -2390,16 +2580,38 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_listing(None, "")
         if os.path.isdir(full):
             url_path = urllib.parse.urlsplit(self.path).path
-            if (urllib.parse.parse_qs(
-                    urllib.parse.urlsplit(self.path).query,
-                    keep_blank_values=True).get("zip")):
+            folder_query = urllib.parse.parse_qs(
+                urllib.parse.urlsplit(self.path).query,
+                keep_blank_values=True)
+            if folder_query.get("zip"):
                 # download the whole folder as a zip archive
                 return self.send_folder_zip(full, rel)
+            if folder_query.get("meta"):
+                # the details pane asks about folders too, for their cover art
+                return self.send_file_meta(full)
+            if folder_query.get("infer"):
+                # "is this a music folder, and does it have cover art" is a
+                # walk the browser caches for itself (see music-inference.js)
+                art_name = album_art(full)
+                return self.send_json(200, {
+                    "rel": rel,
+                    "music": folder_is_music(full),
+                    "art": (link_for(self.rel_of(os.path.join(
+                        full, art_name))) + "?raw=1&scale=0.05")
+                    if art_name else None,
+                })
             if url_path and not url_path.endswith("/"):
                 self.send_response(302)
                 self.send_header("Location", link_for(rel, trailing_slash=True))
                 self.end_headers()
                 return
+            if folder_query.get("play"):
+                # a music folder: the playlist opens as a popup on this
+                # same listing, rather than navigating to another page
+                return self.send_listing(full, rel, music_popup=True,
+                                          shuffle=bool(
+                                              (folder_query.get("shuffle")
+                                               or [""])[0]))
             return self.send_listing(full, rel)
         if not os.path.isfile(full):
             # a folder that is simply not mounted reads as "not available"
@@ -2425,6 +2637,18 @@ class Handler(BaseHTTPRequestHandler):
         # ?jpg=1 downloads a raw/HEIC/TIFF file as a JPEG.
         if (query.get("jpg") or [""])[0] == "1":
             return self.send_jpeg(full)
+
+        # ?play=1 belongs to the folder listing: pointing it at a track (a
+        # stale address bar, or a link to a song) gives the playlist of the
+        # folder it lives in instead of the single-file viewer.
+        if query.get("play"):
+            folder = link_for(os.path.dirname(rel).replace(os.sep, "/"),
+                              trailing_slash=True)
+            self.send_response(302)
+            self.send_header("Location", folder + "?play=1"
+                             + ("&shuffle=1" if query.get("shuffle") else ""))
+            self.end_headers()
+            return
 
         # PDFs render in-page with PDF.js on every device, so no client gets
         # redirected away to the native viewer.
@@ -2552,7 +2776,8 @@ def load_template(name, full_page=True):
     """Read a template, injecting the shared CSS and modal fragments."""
     html = _read_template(name)
     if full_page:
-        shared = _read_template("_share.css") + _read_template("_dialog.css")
+        shared = (_read_template("_share.css") + _read_template("_dialog.css")
+                  + _read_template("_music.css"))
         if "</style>" in html:
             html = html.replace("</style>", shared + "</style>", 1)
         if "</body>" in html:
@@ -2567,6 +2792,7 @@ VIEWER_TEMPLATE = load_template("file.html")
 ABOUT_TEMPLATE = load_template("about.html")
 LOGS_TEMPLATE = load_template("logs.html")
 IMAGE_TEMPLATE = _read_template("image.html")
+MUSIC_TEMPLATE = _read_template("music.html")
 VIDEO_TEMPLATE = _read_template("video.html")
 PDF_TEMPLATE = _read_template("pdf.html")
 TEXT_TEMPLATE = _read_template("text.html")

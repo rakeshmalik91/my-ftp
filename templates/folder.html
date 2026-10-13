@@ -83,6 +83,10 @@ body{margin:0;background:var(--bg);color:var(--fg);
                   border-radius:12px 12px 0 0}
   }
   .dp-actions .btn:disabled{opacity:.45;cursor:default}
+  /* cover art shown at the top of the details pane */
+  .dp-preview .dp-art{display:block;max-width:100%;max-height:200px;
+                      object-fit:contain;border-radius:8px;margin:0 auto 8px;
+                      background:#0b0d11}
   .tile.selected{background:#2563eb;color:#fff}
 
   /* a served folder whose drive is not connected */
@@ -114,20 +118,21 @@ body{margin:0;background:var(--bg);color:var(--fg);
   .tile.hometile .tname{flex:0 1 auto;font-size:14.5px;font-weight:600}
   .tile.hometile .tsize{flex:0 1 auto;max-width:100%;overflow:hidden;
                         text-overflow:ellipsis;white-space:nowrap}
-  .tile.hometile.selected{background:#2563eb;border-color:#2563eb}
-  .tile.hometile.unavailable{opacity:.6}
- /* compact sort control */
- .sortbox{display:inline-flex;align-items:center;gap:0;border:1px solid #2b3240;
-          border-radius:6px;overflow:hidden;background:#1d222c}
- .sortsel{appearance:none;-webkit-appearance:none;background:#1d222c;color:var(--fg);
-          border:none;padding:5px 8px;font-size:13px;font-family:inherit;
-          cursor:pointer;outline:none}
- .sortsel:hover{background:#252b37}
- .sortdir{color:var(--link);text-decoration:none;padding:5px 9px;font-size:12px;
-          background:#12151b;border-left:1px solid #2b3240}
- .sortdir:hover{background:#252b37}
+   .tile.hometile.selected{background:#2563eb;border-color:#2563eb}
+   .tile.hometile.unavailable{opacity:.6}
+  /* compact sort control */
+  .sortbox{display:inline-flex;align-items:center;gap:0;border:1px solid #2b3240;
+           border-radius:6px;overflow:hidden;background:#1d222c}
+  .sortsel{appearance:none;-webkit-appearance:none;background:#1d222c;color:var(--fg);
+           border:none;padding:5px 8px;font-size:13px;font-family:inherit;
+           cursor:pointer;outline:none}
+  .sortsel:hover{background:#252b37}
+  .sortsel option{background:#1d222c;color:var(--fg)}
+  .sortdir{color:var(--link);text-decoration:none;padding:5px 9px;font-size:12px;
+           background:#12151b;border-left:1px solid #2b3240}
+  .sortdir:hover{background:#252b37}
  </style>
- </head>
+  </head>
  <body>
   <header class="topbar">
   %%CRUMBS%%
@@ -225,7 +230,8 @@ body{margin:0;background:var(--bg);color:var(--fg);
         try { localStorage.setItem(GK, JSON.stringify(now)); } catch (e) {}
       });
     });
-  })();
- </script>
- </body>
+   })();
+  </script>
+  %%MUSICPOP%%
+  </body>
 </html>

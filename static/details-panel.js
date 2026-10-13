@@ -68,7 +68,7 @@
     if (preview) preview.innerHTML = "";
     if (openBtn) openBtn.disabled = true;
     if (downloadBtn) downloadBtn.disabled = true;
-    if (jpgBtn) jpgBtn.disabled = true;
+    if (jpgBtn) { jpgBtn.disabled = true; jpgBtn.hidden = true; }
     var rows = panel.querySelectorAll(".dp-body .dp-value");
     for (var i = 0; i < rows.length; i++) rows[i].textContent = "-";
     clearMetaRows();
@@ -120,11 +120,34 @@
     for (var i = 0; i < rows.length; i++) {
       if (rows[i] && rows[i].length === 2) addMetaRow(rows[i][0], rows[i][1]);
     }
+    showArt(meta.art);
+  }
+
+  /* cover art from the song's (or the open folder's) own cover image */
+  function showArt(url) {
+    if (!preview) return;
+    var art = preview.querySelector(".dp-art");
+    if (!url) {
+      if (art && art.parentNode) art.parentNode.removeChild(art);
+      return;
+    }
+    if (!art) {
+      art = document.createElement("img");
+      art.className = "dp-art";
+      art.alt = "";
+      art.onerror = function () {
+        if (art.parentNode) art.parentNode.removeChild(art);
+      };
+      preview.insertBefore(art, preview.firstChild);
+    }
+    if (art.getAttribute("src") !== url) art.src = url;
   }
 
   function loadMeta(tile, token) {
     var kind = tile.dataset.kind;
-    if (kind !== "image" && kind !== "video" && kind !== "audio") return;
+    /* folders are only asked about for their cover art */
+    if (kind !== "image" && kind !== "video" && kind !== "audio"
+        && kind !== "folder") return;
     var url = metaUrl(tile.dataset.href || "");
     var cached = metaCache[url];
     if (cached) { applyMeta(cached, token); return; }
@@ -132,8 +155,11 @@
       return res.ok ? res.json() : null;
     }).then(function (data) {
       if (!data) return;
-      metaCache[url] = data.meta || {};
-      applyMeta(data.meta, token);
+      /* the cover art sits next to the rows in the answer */
+      var meta = data.meta || {};
+      meta.art = data.art || null;
+      metaCache[url] = meta;
+      applyMeta(meta, token);
     }).catch(function () {});
   }
 
@@ -253,11 +279,14 @@
       openBtn.textContent = isDir ? "Open folder" : "Open";
     }
     if (downloadBtn) downloadBtn.disabled = false;
-    /* the JPG save only makes sense for the formats no computer shows:
-       camera raw, HEIC, TIFF, PSD... */
+    /* the JPG save only exists for image files the browser cannot show:
+       camera raw, HEIC, TIFF, PSD... anything else never sees the button */
     if (jpgBtn) {
       var pic = ((tile.dataset.name || "").split(".").pop() || "").toLowerCase();
-      jpgBtn.disabled = isDir || !!NATIVE_IMAGE_EXTS[pic];
+      var show = !isDir && tile.dataset.kind === "image"
+        && !NATIVE_IMAGE_EXTS[pic];
+      jpgBtn.hidden = !show;
+      jpgBtn.disabled = !show;
     }
   }
 
@@ -347,6 +376,12 @@
     if (!isOpen()) return;
     var tag = e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    /* the music popup owns the keys while it is open */
+    var pop = document.getElementById("music-pop");
+    if (pop && !pop.hidden
+        && (e.key === "ArrowDown" || e.key === "ArrowRight"
+            || e.key === "ArrowUp" || e.key === "ArrowLeft"
+            || e.key === " " || e.key === "Enter")) return;
     var tiles = Array.prototype.slice.call(
       document.querySelectorAll(".grid .tile"));
     var at = tiles.indexOf(selected);

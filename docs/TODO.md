@@ -1,1 +1,2 @@
+- [ ] select multiple with Ctrl or Shift
 - [ ] 
