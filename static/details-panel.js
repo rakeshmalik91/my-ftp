@@ -193,9 +193,22 @@
       var kind = tile.dataset.kind;
       var icon = tile.querySelector(".ticon");
       if (kind === "image") {
+        /* Raw and HEIC files are only viewable after the server decodes
+           them; scale=0.05 keeps even a 50 MB raw file light here. The
+           server shrugs at native formats, which the browser scales free. */
         var img = document.createElement("img");
-        img.src = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1");
         img.alt = "";
+        img.src = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1")
+          + "&scale=0.05";
+        img.onerror = function () {
+          if (img.parentNode) img.parentNode.removeChild(img);
+          if (icon && preview) {
+            var big = document.createElement("span");
+            big.className = "dp-icon";
+            big.textContent = icon.textContent;
+            preview.insertBefore(big, preview.firstChild);
+          }
+        };
         preview.appendChild(img);
       } else if (kind === "video") {
         var vid = document.createElement("video");

@@ -146,17 +146,27 @@ PREVIEWABLE = {
     ".pdf",
 }
 
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".ico", ".avif"}
+# Images every browser paints itself; animated GIF keeps its animation only
+# when it is served as-is, so it is never re-encoded.
+NATIVE_IMAGE_EXTS = {".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".apng", ".gif",
+                     ".webp", ".avif", ".bmp", ".dib", ".ico", ".svg"}
+# TIFF-based camera raw formats (Sony ARW, Adobe DNG, Canon CR2, Nikon NEF...).
+# Browsers show none of them, but their TIFF IFDs carry a preview JPEG next to
+# the real sensor size and the EXIF block, which the viewer and the details
+# pane use.
+RAW_IMAGE_EXTS = {".arw", ".dng", ".cr2", ".nef", ".nrw", ".orf", ".pef",
+                  ".rw2", ".srw", ".sr2", ".3fr", ".erf", ".mef"}
+# Images no browser understands: decoded on the server (Pillow, else ffmpeg)
+# before they reach the page.
+CONVERT_IMAGE_EXTS = {".heic", ".heif", ".hif", ".tif", ".tiff", ".psd",
+                      ".xcf", ".j2k", ".jp2"}
+# HEIF flavours need the optional pillow-heif plugin to decode.
+HEIF_EXTS = {".heic", ".heif", ".hif"}
+IMAGE_EXTS = NATIVE_IMAGE_EXTS | RAW_IMAGE_EXTS | CONVERT_IMAGE_EXTS
 VIDEO_EXTS = {".mp4", ".webm", ".ogv", ".mov", ".m4v", ".mkv", ".avi", ".flv",
               ".3gp", ".ts", ".m2ts", ".wmv", ".asf", ".rm", ".rmvb", ".vob"}
 AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac", ".opus", ".wma",
               ".aiff", ".aif", ".alac", ".amr", ".mid", ".midi", ".ac3", ".dts"}
-
-# Camera raw formats built on TIFF (Sony ARW, Adobe DNG, Canon CR2, Nikon
-# NEF, ...). No browser can show them, but their TIFF IFDs still hold the real
-# dimensions and the EXIF block, which the details panel reads.
-RAW_IMAGE_EXTS = {".arw", ".dng", ".cr2", ".nef", ".nrw", ".orf", ".pef",
-                  ".rw2", ".srw", ".sr2", ".3fr", ".erf", ".mef"}
 
 # Extensions that are text even though the content sniffing below might miss
 # them (or that would be slow to sniff on huge files).
@@ -647,11 +657,14 @@ TIFF_LINKS = (330, 34665, 34853, 40965)
 TIFF_WIDTH, TIFF_HEIGHT = 256, 257
 TIFF_ORIENTATION = 274
 TIFF_EXIF_WIDTH, TIFF_EXIF_HEIGHT = 40962, 40963
+TIFF_COMPRESSION, TIFF_STRIP_OFFSETS, TIFF_STRIP_COUNTS = 259, 273, 279
+TIFF_JPEG_OFFSET, TIFF_JPEG_LENGTH = 513, 514
 EXIF_MAKE, EXIF_MODEL, EXIF_SOFTWARE = 271, 272, 305
 EXIF_EXPOSURE, EXIF_APERTURE, EXIF_ISO = 33434, 33437, 34855
 EXIF_TAKEN = 36867
 EXIF_FOCAL, EXIF_LENS = 37386, 42036
 IMAGE_CACHE = {}
+IMAGE_SIZE_CACHE = {}
 
 
 def tiff_value(reader, endian, raw, tcode, count):
@@ -668,11 +681,15 @@ def tiff_value(reader, endian, raw, tcode, count):
             return None
     if tcode == 2:                      # ASCII: one NUL terminated string
         return raw[:total].split(b"\x00")[0].decode("latin-1", "replace").strip()
-    if tcode in (5, 10):                # RATIONAL / SRATIONAL
-        pairs = struct.unpack("%s%d%s" % (endian, count, fmt), raw[:total])
-        return tuple(a / b if b else None for a, b in zip(pairs[0::2], pairs[1::2]))
-    if fmt:
-        return struct.unpack("%s%d%s" % (endian, count, fmt), raw[:total])
+    try:
+        if tcode in (5, 10):            # RATIONAL / SRATIONAL
+            pairs = struct.unpack("%s%dI" % (endian, count * 2), raw[:total])
+            return tuple(a / b if b else None
+                         for a, b in zip(pairs[0::2], pairs[1::2]))
+        if fmt:
+            return struct.unpack("%s%d%s" % (endian, count, fmt), raw[:total])
+    except struct.error:
+        return None                      # a broken tag must not stop the walk
     return raw[:min(total, 4)]          # unknown type: keep the raw bytes
 
 
@@ -742,6 +759,14 @@ def tiff_tag(ifds, tag):
             continue
         return value
     return None
+
+
+def tiff_scalar(entries, tag):
+    """First value of one IFD entry (tags always unpack to a tuple)."""
+    value = entries.get(tag)
+    if isinstance(value, tuple):
+        value = value[0] if value else None
+    return value
 
 
 def tiff_number(ifds, tag):
@@ -904,6 +929,9 @@ def _image_meta(path):
             if parsed:
                 ifds, size = parsed[0], tiff_size(parsed[0])
         if not size:
+            # HEIC and friends: Pillow can read the size from the header
+            size = image_size(path)
+        if not size:
             return None
         size = exif_size_oriented(ifds, size)
         rows = [["Dimensions", "%d × %d" % size]]
@@ -930,6 +958,314 @@ def image_meta(path):
         IMAGE_CACHE.clear()
     IMAGE_CACHE[path] = (key, meta)
     return meta
+
+
+# ---- images the browser cannot paint --------------------------------------
+# Raw files hold a preview JPEG that any viewer can show, but fetching and
+# decoding the full preview for a whole folder listing would be wasteful, so
+# the viewer asks for a scaled copy: 25% of the sensor size on the viewer page
+# and 5% in the details pane. The scaled copy is cached next to the video
+# transcodes, so each file is only reduced once.
+
+IMAGE_SCALE_VIEW = 0.25
+IMAGE_CACHE_DIR = os.path.join(tempfile.gettempdir(), "myftp-images")
+IMAGE_CACHE_LIMIT = 4 * 1024 * 1024 * 1024
+IMAGE_LOCKS = {}
+IMAGE_LOCKS_GUARD = threading.Lock()
+PREVIEW_CACHE = {}
+_PIL_IMAGE = None
+
+
+def pil_image():
+    """Pillow when it is installed (optional; ffmpeg is the fallback)."""
+    global _PIL_IMAGE
+    if _PIL_IMAGE is None:
+        try:
+            from PIL import Image
+            _PIL_IMAGE = Image
+        except Exception:                          # ImportError and friends
+            _PIL_IMAGE = False
+    return _PIL_IMAGE or None
+
+
+def pil_open(path):
+    """Open an image with Pillow, or None when it cannot be read.
+
+    HEIF files need the pillow-heif plugin; its opener is registered with
+    Pillow first. Without the plugin the file stays unreadable and the ffmpeg
+    fallback (or the type icon) takes over.
+    """
+    image = pil_image()
+    if image is None:
+        return None
+    if os.path.splitext(path)[1].lower() in HEIF_EXTS:
+        try:
+            import pillow_heif
+        except ImportError:
+            return None
+        for method in ("register_heif_opener", "register_pillow_heif_opener"):
+            register = getattr(pillow_heif, method, None)
+            if register is not None:
+                register()
+                break
+    try:
+        return image.open(path)
+    except Exception:
+        return None
+
+
+def _image_lock(target):
+    """One build per cache file, even when tabs/viewers ask at once."""
+    with IMAGE_LOCKS_GUARD:
+        lock = IMAGE_LOCKS.get(target)
+        if lock is None:
+            lock = threading.Lock()
+            if len(IMAGE_LOCKS) > 128:
+                IMAGE_LOCKS.clear()
+            IMAGE_LOCKS[target] = lock
+    return lock
+
+
+def _image_cache_key(path, key, width):
+    """Stable file name for a scaled copy of path at this width."""
+    stamp = "%s|%d|%d|%s" % (os.path.abspath(path), key[0], key[1], width)
+    return hashlib.sha256(stamp.encode("utf-8", "replace")).hexdigest()[:20]
+
+
+def prune_image_cache():
+    """Drop the oldest scaled images once the cache grows past the limit."""
+    try:
+        entries = [(os.path.getmtime(os.path.join(IMAGE_CACHE_DIR, name)),
+                    os.path.getsize(os.path.join(IMAGE_CACHE_DIR, name)),
+                    name)
+                   for name in os.listdir(IMAGE_CACHE_DIR)]
+    except OSError:
+        return
+    total = sum(size for _, size, _ in entries)
+    if total <= IMAGE_CACHE_LIMIT:
+        return
+    entries.sort()
+    for _, size, name in entries:
+        if total <= IMAGE_CACHE_LIMIT:
+            break
+        try:
+            os.remove(os.path.join(IMAGE_CACHE_DIR, name))
+            total -= size
+        except OSError:
+            continue
+
+
+def _write_atomic(target, data):
+    tmp = target + ".part"
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def _copy_file(src, target):
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if os.path.isfile(target):
+            return True
+        tmp = target + ".part"
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        return False
+
+
+def preview_jpeg(path):
+    """The preview JPEG a raw file embeds, or None when it has none."""
+    key = _stat_key(path)
+    if key is None:
+        return None
+    cached = PREVIEW_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    data = None
+    try:
+        with open(path, "rb") as f:
+            def reader(offset, length):
+                f.seek(offset)
+                return f.read(length)
+            parsed = tiff_ifds(reader)
+            if parsed:
+                spans = []
+                for entries in parsed[0]:
+                    offset = tiff_scalar(entries, TIFF_JPEG_OFFSET)
+                    length = tiff_scalar(entries, TIFF_JPEG_LENGTH)
+                    if offset and length:
+                        spans.append((offset, length))
+                        continue
+                    # older files only say "this strip is JPEG data"
+                    if tiff_scalar(entries, TIFF_COMPRESSION) in (6, 7):
+                        strip = tiff_scalar(entries, TIFF_STRIP_OFFSETS)
+                        if strip:
+                            spans.append((strip, tiff_scalar(
+                                entries, TIFF_STRIP_COUNTS) or 0))
+                if spans:
+                    offset, length = max(spans, key=lambda span: span[1])
+                    f.seek(offset)
+                    data = f.read(min(length, 64 * 1024 * 1024))
+                    end = data.find(b"\xff\xd9")           # trim to the EOI
+                    if data[:2] != b"\xff\xd8" or end < 0:
+                        data = None
+                    else:
+                        data = data[:end + 2]
+    except (OSError, struct.error, ValueError):
+        data = None
+    if len(PREVIEW_CACHE) > 64:
+        PREVIEW_CACHE.clear()
+    PREVIEW_CACHE[path] = (key, data)
+    return data
+
+
+def _pil_reduce(source, width, target):
+    """Resize source to width px wide with Pillow.
+
+    True when `target`.part now holds the shrunk image, None when the image is
+    already that small, False when Pillow cannot help at all.
+    """
+    img = pil_open(source)
+    if img is None:
+        return False
+    tmp = target + ".part"
+    try:
+        with img:
+            if img.width <= width:
+                return None                 # nothing to shrink
+            img = img.convert("RGB") if img.mode not in ("RGB", "L") else img
+            height = max(1, round(img.height * width / img.width))
+            img = img.resize((width, height), pil_image().LANCZOS)
+            img.save(tmp, "JPEG", quality=85, optimize=True, progressive=True)
+        return os.path.isfile(tmp) and os.path.getsize(tmp) > 0
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def _ffmpeg_reduce(src, width, target):
+    """Resize with ffmpeg into `target`; True on success."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    tmp = target + ".part"
+    try:
+        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                        "-i", src, "-vf", "scale=%d:-1" % max(1, width),
+                        "-frames:v", "1", tmp],
+                       capture_output=True, timeout=180, check=True,
+                       creationflags=NO_WINDOW)
+        ok = os.path.isfile(tmp) and os.path.getsize(tmp) > 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return ok
+
+
+def scaled_image(path, scale=1.0, native_size=None):
+    """A browser-paintable version of an image at `scale` of its own size.
+
+    Native formats come back untouched (the browser scales them for free);
+    raw files hand out their embedded preview JPEG shrunk towards the scaled
+    sensor size; anything else is decoded with Pillow, else ffmpeg. The result
+    is cached, so each file version is only decoded once. None means the
+    server cannot show this file at all.
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext in NATIVE_IMAGE_EXTS:
+        return path
+    key = _stat_key(path)
+    if key is None:
+        return None
+    if native_size is None:
+        native_size = image_size(path)
+    width = int(scale * native_size[0]) if native_size else 0
+    target = os.path.join(IMAGE_CACHE_DIR,
+                          _image_cache_key(path, key, width) + ".jpg")
+    if os.path.isfile(target):
+        return target
+    with _image_lock(target):
+        if os.path.isfile(target):
+            return target
+        if ext in RAW_IMAGE_EXTS:
+            # the preview JPEG is the source of truth for raw files
+            source = os.path.join(
+                IMAGE_CACHE_DIR, _image_cache_key(path, key, 0) + ".jpg")
+            if not os.path.isfile(source):
+                data = preview_jpeg(path)
+                if not data:
+                    return None            # no preview: nothing to show
+                if not _write_atomic(source, data):
+                    return None
+            decodable = True
+        else:
+            source, decodable = path, False
+        if width:
+            shrunk = _pil_reduce(source, width, target)
+            if shrunk is None:
+                shrunk = _copy_file(source, target) if decodable else False
+            elif not shrunk:
+                shrunk = _ffmpeg_reduce(source, width, target)
+        else:
+            shrunk = _copy_file(source, target) if decodable else False
+        if shrunk:
+            if os.path.isfile(target + ".part"):
+                os.replace(target + ".part", target)
+            prune_image_cache()
+            return target
+        return None
+
+
+def image_size(path):
+    """(width, height) of an image, decoding as little as possible."""
+    ext = os.path.splitext(path)[1].lower()
+    key = _stat_key(path)
+    if key is None:
+        return None
+    cached = IMAGE_SIZE_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    size = None
+    if ext in RAW_IMAGE_EXTS:
+        try:
+            with open(path, "rb") as f:
+                def reader(offset, length):
+                    f.seek(offset)
+                    return f.read(length)
+                parsed = tiff_ifds(reader)
+                size = tiff_size(parsed[0]) if parsed else None
+        except (OSError, struct.error, ValueError):
+            size = None
+    if not size:
+        img = pil_open(path)
+        if img is not None:
+            try:
+                with img:
+                    size = (img.width, img.height)
+            except Exception:
+                size = None
+    if len(IMAGE_SIZE_CACHE) > 256:
+        IMAGE_SIZE_CACHE.clear()
+    IMAGE_SIZE_CACHE[path] = (key, size)
+    return size
 
 
 SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".sub")
@@ -1016,8 +1352,6 @@ def file_kind(name, path=None):
     ext = os.path.splitext(name)[1].lower()
     if ext in IMAGE_EXTS:
         return "image"
-    if ext in RAW_IMAGE_EXTS:
-        return "raw"
     if ext in VIDEO_EXTS:
         return "video"
     if ext in AUDIO_EXTS:
@@ -1356,11 +1690,10 @@ class Handler(BaseHTTPRequestHandler):
                              trailing_slash=is_dir)
                 size = "" if is_dir else human_size(stats[name][0])
                 icon = ("\U0001F4C1" if is_dir else
-                        {"image": "\U0001F5BC", "raw": "\U0001F5BC",
-                         "video": "\U0001F3AC", "audio": "\U0001F3B5",
-                         "pdf": "\U0001F4D8", "text": "\U0001F4C4",
-                         "file": "\U0001F4C4", "download": "\U0001F4E6"}
-                        [file_kind(name, full)])
+                        {"image": "\U0001F5BC", "video": "\U0001F3AC",
+                         "audio": "\U0001F3B5", "pdf": "\U0001F4D8",
+                         "text": "\U0001F4C4", "file": "\U0001F4C4",
+                         "download": "\U0001F4E6"}[file_kind(name, full)])
                 try:
                     when = datetime.fromtimestamp(stats[name][1]).strftime(
                         "%Y-%m-%d %H:%M")
@@ -1502,9 +1835,32 @@ class Handler(BaseHTTPRequestHandler):
         meta = None
         if kind in ("video", "audio"):
             meta = media_meta(full)
-        elif kind in ("image", "raw"):
+        elif kind == "image":
             meta = image_meta(full)
         self.send_json(200, {"kind": kind, "meta": meta or {"rows": []}})
+
+    # ---- scaled images (raw, HEIC, TIFF, ...) ---------------------------
+    def send_scaled_image(self, full, scale):
+        """?raw=1&scale=0.25 - an image version the browser can paint.
+
+        Formats the browser shows itself are served untouched; everything
+        else (camera raw, HEIC, TIFF, PSD...) is reduced to a share of its
+        own size, which is what keeps a folder of raw files light.
+        """
+        try:
+            scale = float(scale)
+        except (TypeError, ValueError):
+            return self.send_error(400, "bad scale")
+        if not 0.01 <= scale <= 1.0:
+            return self.send_error(400, "scale must be between 0.01 and 1")
+        if file_kind(os.path.basename(full), full) != "image":
+            return self.send_json(400, {"error": "not an image file"})
+        path = scaled_image(full, scale)
+        if path is None:
+            return self.send_json(501, {
+                "error": "this image cannot be decoded on the server; "
+                         "install Pillow or ffmpeg"})
+        return self.send_file(path, inline=True, cache="no-cache")
 
     # ---- viewer page ---------------------------------------------------
     def send_viewer(self, rel_path):
@@ -1514,7 +1870,14 @@ class Handler(BaseHTTPRequestHandler):
         kind = file_kind(rel_path, full)
         media = ""
         if kind == "image":
-            media = f'<img src="{q}?raw=1" alt="">'
+            # raw formats hand out their own preview JPEG scaled down;
+            # the arrows walk through every image in this folder
+            media = IMAGE_TEMPLATE
+            media = media.replace("%%SRC%%", html.escape(
+                f"{q}?raw=1&scale={IMAGE_SCALE_VIEW}"))
+            media = media.replace("%%ALT%%", html.escape(rel_path))
+            media = media.replace("%%NAV%%", json.dumps(
+                self.sibling_images(full)).replace("<", "\\u003c"))
         elif kind == "video":
             subtitle = find_subtitle(full)
             sub_url = (link_for(os.path.relpath(
@@ -1551,7 +1914,7 @@ class Handler(BaseHTTPRequestHandler):
                     f'Open</a>' if kind == "pdf" else "")
         # same breadcrumbs as the folder view: Home / ... / this file
         crumbs = breadcrumbs(rel_path)
-        icon = {"image": "\U0001F5BC", "raw": "\U0001F5BC", "video": "\U0001F3AC",
+        icon = {"image": "\U0001F5BC", "video": "\U0001F3AC",
                 "audio": "\U0001F3B5", "pdf": "\U0001F4D8", "text": "\U0001F4C4",
                 "file": "\U0001F4C4", "download": "\U0001F4E6"}[kind]
         crumbs = crumbs.replace(
@@ -1569,11 +1932,13 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%VCLASS%%",
                          " pdfview" if kind == "pdf"
                          else (" videoview" if kind == "video"
-                               else (" editview" if kind == "text" else "")))
+                               else (" imgview" if kind == "image"
+                                     else (" editview" if kind == "text" else ""))))
                 .replace("%%BODYCLASS%%",
-                         "pdf" if kind == "pdf"
-                         else ("video" if kind == "video"
-                               else ("text" if kind == "text" else ""))))
+                          "pdf" if kind == "pdf"
+                          else ("video" if kind == "video"
+                                else ("image" if kind == "image"
+                                      else ("text" if kind == "text" else "")))))
         body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1581,6 +1946,54 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    # ---- image viewer navigation ----------------------------------------
+    def sibling_images(self, full_path):
+        """Every image next to this one, in listing order, for the arrows.
+
+        Each entry carries the page URL and the viewer URL (already scaled),
+        so moving to the next image is a src swap, not a page load. Folders
+        and hidden files never appear.
+        """
+        name = os.path.basename(full_path)
+        dir_path = os.path.dirname(full_path)
+        try:
+            files = [f for f in os.listdir(dir_path)
+                     if not is_hidden_name(f)
+                     and os.path.isfile(os.path.join(dir_path, f))]
+        except OSError:
+            files = [name]
+        sort_key, order = self.sort_state()
+        stats = {}
+        for f in files:
+            try:
+                stats[f] = (os.path.getsize(os.path.join(dir_path, f)),
+                            os.path.getmtime(os.path.join(dir_path, f)))
+            except OSError:
+                stats[f] = (0, 0)
+
+        def sort_key_fn(f):
+            if sort_key == "size":
+                return (stats[f][0], f.lower())
+            if sort_key == "mtime":
+                return (stats[f][1], f.lower())
+            return (f.lower(),)
+
+        files.sort(key=sort_key_fn, reverse=(order == "desc"))
+        images = [f for f in files if file_kind(f) == "image"]
+        if name not in images:
+            images.insert(0, name)       # keep the current file reachable
+        at = images.index(name)
+        nav = []
+        for f in images:
+            href = link_for(os.path.relpath(os.path.join(dir_path, f),
+                                            self.root))
+            nav.append({
+                "name": f,
+                "href": href,
+                "src": f"{href}?raw=1&scale={IMAGE_SCALE_VIEW}",
+            })
+        return {"images": nav, "index": at}
 
     # ---- static assets (PDF.js viewer) ---------------------------------
     def send_static(self, rel_path):
@@ -1824,6 +2237,9 @@ class Handler(BaseHTTPRequestHandler):
         if query.get("raw"):
             if query.get("transcode"):
                 return self.send_transcode(full, query)
+            # ?raw=1&scale=0.25 hands out an image sized for the page
+            if (query.get("scale") or [""])[0]:
+                return self.send_scaled_image(full, query["scale"][0])
             return self.send_file(full)
 
         # ?meta=1 answers the details panel instead of showing the viewer.
@@ -1967,6 +2383,7 @@ PAGE_TEMPLATE = load_template("folder.html")
 VIEWER_TEMPLATE = load_template("file.html")
 ABOUT_TEMPLATE = load_template("about.html")
 LOGS_TEMPLATE = load_template("logs.html")
+IMAGE_TEMPLATE = _read_template("image.html")
 VIDEO_TEMPLATE = _read_template("video.html")
 PDF_TEMPLATE = _read_template("pdf.html")
 TEXT_TEMPLATE = _read_template("text.html")

@@ -24,9 +24,16 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
 
 - **Folder listing** - sizes, dates, sortable Name/Size/Modified columns
   (remembered), no dot-files or `desktop.ini` clutter.
-- **Preview in the browser** - images, video, audio, text and code (detected by
-  content, so `Makefile`, `.env`, `Dockerfile`, ... all open), and PDFs in a
-  bundled PDF.js viewer with page/zoom controls.
+- **Details pane** - preview plus metadata for the selected file: runtime,
+  dimensions, bitrate and codecs for media, dimensions and EXIF (camera,
+  lens, ISO, exposure, ...) for images and camera raw files, and PDF page one.
+- **Preview in the browser** - images (JPEG, PNG, animated GIF, WebP, AVIF,
+  camera raw like ARW/DNG/CR2, plus HEIC/TIFF/PSD via Pillow or ffmpeg),
+  video, audio, text and code (detected by content, so `Makefile`, `.env`,
+  `Dockerfile`, ... all open), and PDFs in a bundled PDF.js viewer with
+  page/zoom controls.
+- **Image viewer** - arrows, keyboard and swipe step through every image in
+  the folder.
 - **Video** - custom player with seek bar, volume, speed, subtitles, PiP and
   fullscreen. A sibling `Movie.srt` is loaded automatically. Formats browsers
   cannot play (HEVC/mkv/avi/wmv/flv, or MP4s without a leading `moov`) are
@@ -41,7 +48,7 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
 | --- | --- |
 | `assets/` | `my-ftp.ico`, `icon.png`, generated config (`view-config.json`, `tray-config.json`) |
 | `scripts/` | `serve.py`, `icon.py` and the rolling logs |
-| `static/` | bundled PDF.js, `pdf-viewer.js`, `video-player.js`, `share.js` |
+| `static/` | bundled PDF.js, `pdf-viewer.js`, `video-player.js`, `image-viewer.js`, `share.js` |
 | `docs/` | detailed documentation |
 | `run.bat`, `stop.bat`, `tray.bat`, `tray.pyw` | launchers and the tray app |
 

@@ -92,8 +92,30 @@ body{margin:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:c
  body.pdf{height:100vh;overflow:hidden}
  /* video pages do the same: the player always fits under the header */
  body.video,body.text{height:100vh;overflow:hidden}
- .viewer.videoview{display:flex;padding:0;min-height:0;flex:1 1 auto}
- .viewer.videoview .vplayer{width:100%;height:100%;max-height:100%}
+  .viewer.videoview{display:flex;padding:0;min-height:0;flex:1 1 auto}
+  .viewer.videoview .vplayer{width:100%;height:100%;max-height:100%}
+  /* image viewer: one large image with prev/next arrows on top */
+  body.image{height:100vh;overflow:hidden}
+  .viewer.imgview{position:relative;padding:0;min-height:0;overflow:hidden}
+  .img-stage{position:relative;display:flex;align-items:center;
+             justify-content:center;width:100%;height:100%;min-height:0}
+  .img-main{max-width:100%;max-height:100%;object-fit:contain;
+            background:#0b0d11;touch-action:pan-y}
+  .img-nav{position:absolute;top:50%;transform:translateY(-50%);
+           width:44px;height:64px;display:flex;align-items:center;
+           justify-content:center;background:rgba(23,26,33,.75);
+           border:1px solid #2b3240;border-radius:10px;color:var(--fg);
+           font-size:22px;cursor:pointer;line-height:1;padding:0}
+  .img-nav:hover{background:rgba(37,43,55,.92)}
+  .img-nav[hidden]{display:none}
+  .img-prev{left:12px}
+  .img-next{right:12px}
+  .img-count{position:absolute;right:12px;bottom:12px;padding:3px 10px;
+             border-radius:99px;background:rgba(23,26,33,.75);
+             border:1px solid #2b3240;color:var(--muted);font-size:12.5px}
+  .img-count[hidden]{display:none}
+  .img-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+            color:var(--muted);font-size:14px;margin:0;text-align:center}
  </style>
   </head>
   <body class="%%BODYCLASS%%">

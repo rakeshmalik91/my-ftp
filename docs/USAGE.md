@@ -131,7 +131,31 @@ Everything comes from `ffprobe` (video/audio) and from the file headers
 visit. Missing values simply leave their row out.
 
 Camera raw files (ARW, DNG, CR2, NEF, ...) report the sensor size and the EXIF
-camera settings read from their TIFF IFDs.
+camera settings read from their TIFF IFDs, and their preview comes from the
+small JPEG every raw file embeds.
+
+### Images
+
+Images open in a full-bleed viewer that steps through **every image in the
+folder**: the arrows on the sides, the `Left`/`Right` keys (desktop) and a
+horizontal swipe (touch) all move to the next or previous image without
+reloading the page, with a `3 / 57` counter in the corner. The order matches
+the listing's sort (Name, Size or Date), folders are never mixed in, and the
+address bar and page title follow the image you are on.
+
+What the viewer can show:
+
+| Format | How |
+| --- | --- |
+| JPEG, PNG, GIF (animated), WebP, AVIF, BMP, ICO, SVG | served as they are, so animation and transparency survive |
+| ARW, DNG, CR2, NEF, ORF, PEF, RW2, SRW, 3FR, ... (camera raw) | the preview JPEG embedded in the TIFF IFDs, reduced to **25%** of the sensor size for the viewer and **5%** for the details pane |
+| HEIC/HEIF, TIFF, PSD, JPEG 2000 | decoded on the server - Pillow when it is installed (with pillow-heif for HEIF), else ffmpeg - then served as JPEG |
+
+Every scaled copy is cached under `%TEMP%\myftp-images`, so each file is only
+decoded once. The viewer page itself sends one small request per image, which
+is what keeps a folder of 50 MB raw files light. Without Pillow or ffmpeg a
+raw file shows the viewer's "cannot be displayed" note and the details pane
+falls back to the type icon, but the sensor size and EXIF rows still appear.
 
 ### Text files
 
