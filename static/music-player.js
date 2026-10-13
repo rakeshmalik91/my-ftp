@@ -138,26 +138,42 @@
   });
   }
 
+  /* iOS never allows playback that was not asked for, so the element is
+     paused without a promise and this stays silent unless a gesture comes
+     first: arm the same unlock when play() reports nothing. */
   function play() {
     var started = audio.play();
     if (started && started.catch) {
-      /* the browser blocks sound until the page is interacted with: say so,
-         and start on the next click or key press instead of stopping there */
-      started.catch(function () {
-        if (hint) hint.hidden = false;
-        if (unlock) return;
-        unlock = function () {
-          document.removeEventListener("pointerdown", unlock, true);
-          document.removeEventListener("keydown", unlock, true);
-          unlock = null;
-          if (!audio.paused) return;
-          var retry = audio.play();
-          if (retry && retry.catch) retry.catch(function () {});
-        };
-        document.addEventListener("pointerdown", unlock, true);
-        document.addEventListener("keydown", unlock, true);
-      });
+      started.catch(rejectAutoplay);
+    } else if (audio.paused) {
+      setTimeout(rejectAutoplay, 0);
     }
+  }
+
+  function rejectAutoplay() {
+    /* the browser blocks sound until the page is interacted with: say so, and
+       start on the next tap, click or key press instead of stopping there */
+    if (hint) hint.hidden = false;
+    if (unlock) return;
+    unlock = function () {
+      disarmAutoplay();
+      if (!audio.paused) return;
+      var retry = audio.play();
+      if (retry && retry.catch) retry.catch(function () {});
+    };
+    document.addEventListener("pointerdown", unlock, true);
+    document.addEventListener("keydown", unlock, true);
+    document.addEventListener("touchend", unlock, true);
+    document.addEventListener("click", unlock, true);
+  }
+
+  function disarmAutoplay() {
+    if (!unlock) return;
+    document.removeEventListener("pointerdown", unlock, true);
+    document.removeEventListener("keydown", unlock, true);
+    document.removeEventListener("touchend", unlock, true);
+    document.removeEventListener("click", unlock, true);
+    unlock = null;                 // the first tap has started the track
   }
 
   function shuffleOrder() {
@@ -251,6 +267,7 @@
   audio.addEventListener("play", function () {
     playing = true;
     if (hint) hint.hidden = true;      // sound started: no need to nudge
+    disarmAutoplay();                  // nothing left to unlock
   });
   audio.addEventListener("pause", function () { playing = false; });
 
@@ -259,9 +276,9 @@
      once a click has let the AudioContext start: wiring it while the context
      is suspended would silence the element. So the graph is built lazily on
      the first successful play. */
-  var canvas = document.getElementById("mp-vis");
+   var canvas = document.getElementById("mp-vis");
   var AudioCtx = window.AudioContext || window.webkitAudioContext;
-  var audioCtx = null, analyser = null, freq = null, frame = null;
+  var audioCtx = null, analyser = null, freq = null, frame = null, wired = false;
   /* a level meter: green at the bottom, yellow in the middle, red on top */
   var METER = ["#22c55e", "#eab308", "#ef4444"];
 
@@ -308,41 +325,43 @@
     }
   }
 
+  /* The element is only connected once the context is really running: while a
+     context is suspended the element's sound flows nowhere, which is exactly
+     what a browser that has not seen a gesture yet has (iOS most of all). So
+     the graph is wired on the first play where that is allowed, and otherwise
+     from the tap that starts the track - iOS never lets a context start
+     without one. */
+  function wireAnalyser() {
+    if (wired || !audioCtx || audioCtx.state !== "running") return false;
+    try {
+      var node = audioCtx.createMediaElementSource(audio);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.75;
+      freq = new Uint8Array(analyser.frequencyBinCount);
+      node.connect(analyser);
+      analyser.connect(audioCtx.destination);
+    } catch (err) {
+      analyser = null;                  // no graph, no bars, sound stays put
+      return false;
+    }
+    wired = true;
+    sizeCanvas();
+    if (!frame) drawBars();
+    return true;
+  }
+
   function startVisualizer() {
     if (!canvas || !AudioCtx) return;
     canvas.hidden = false;
-    if (!analyser) {
-      audioCtx = new AudioCtx();
-      var wire = function () {
-        try {
-          var node = audioCtx.createMediaElementSource(audio);
-          analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.75;
-          freq = new Uint8Array(analyser.frequencyBinCount);
-          node.connect(analyser);
-          analyser.connect(audioCtx.destination);
-        } catch (err) {
-          analyser = null;                 // no graph, no bars, sound stays put
-          return;
-        }
-        sizeCanvas();
-        if (!frame) drawBars();
-      };
-      if (audioCtx.state === "suspended") {
-        audioCtx.resume().then(wire).catch(function () {});
-      } else {
-        wire();
-      }
-      return;
-    }
+    if (!audioCtx) audioCtx = new AudioCtx();
     if (audioCtx.state === "suspended") {
-      audioCtx.resume().then(function () {
-        if (!frame) drawBars();
-      }).catch(function () {});
+      /* wait for the gesture: the tap that starts playback resumes it */
+      audioCtx.resume().then(function () { wireAnalyser(); },
+                             function () {});
       return;
     }
-    if (!frame) drawBars();
+    wireAnalyser();
   }
 
   function stopVisualizer() {
@@ -356,9 +375,24 @@
   audio.addEventListener("pause", stopVisualizer);
   audio.addEventListener("ended", stopVisualizer);
   window.addEventListener("resize", function () {
-    if (analyser) sizeCanvas();
+    if (wired) sizeCanvas();
   });
   sizeCanvas();
+
+  /* a tap on iOS is the only thing that lets the context start, so the graph
+     is wired straight from that gesture whenever the play event left it
+     suspended */
+  var visualizerGesture = function () {
+    startVisualizer();
+    document.removeEventListener("pointerdown", visualizerGesture, true);
+    document.removeEventListener("keydown", visualizerGesture, true);
+    document.removeEventListener("touchend", visualizerGesture, true);
+    document.removeEventListener("click", visualizerGesture, true);
+  };
+  document.addEventListener("pointerdown", visualizerGesture, true);
+  document.addEventListener("keydown", visualizerGesture, true);
+  document.addEventListener("touchend", visualizerGesture, true);
+  document.addEventListener("click", visualizerGesture, true);
 
   shuffleBtn && shuffleBtn.addEventListener("click", function () {
     if (shuffleBtn.classList.contains("on")) {

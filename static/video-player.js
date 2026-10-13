@@ -74,7 +74,8 @@
     if (!unlock) return;
     document.removeEventListener("pointerdown", unlock, true);
     document.removeEventListener("keydown", unlock, true);
-    document.removeEventListener("touchstart", unlock, true);
+    document.removeEventListener("touchend", unlock, true);
+    document.removeEventListener("click", unlock, true);
     unlock = null;
   }
 
@@ -87,7 +88,8 @@
     };
     document.addEventListener("pointerdown", unlock, true);
     document.addEventListener("keydown", unlock, true);
-    document.addEventListener("touchstart", unlock, true);
+    document.addEventListener("touchend", unlock, true);
+    document.addEventListener("click", unlock, true);
   }
 
   function setPlaying(playing) {
@@ -292,6 +294,10 @@
     var attempt = video.play();
     if (attempt && attempt.catch) {
       attempt.catch(function () { armAutoplay(); });
+    } else if (video.paused) {
+      /* iOS refuses without a gesture and reports nothing: arm from the fact
+         that the element stayed paused */
+      setTimeout(armAutoplay, 0);
     }
     if (ui.convert) ui.convert.hidden = isTranscode || !transcodeUrl;
   }
