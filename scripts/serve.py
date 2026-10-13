@@ -618,12 +618,16 @@ def ffprobe_info(path):
     info = None
     if ffprobe:
         try:
+            # Binary is deliberate: ffprobe writes the tags it found (which
+            # for a non-ASCII title can be UTF-8) and decoding with the
+            # console's cp1252 would raise instead of just skipping.
             out = subprocess.run(
                 [ffprobe, "-v", "error", "-print_format", "json",
                  "-show_format", "-show_streams", path],
-                capture_output=True, text=True, timeout=60, check=False,
+                capture_output=True, timeout=60, check=False,
                 creationflags=NO_WINDOW).stdout
-            info = ffprobe_summary(json.loads(out) if out.strip() else {})
+            text = out.decode("utf-8", "replace")
+            info = ffprobe_summary(json.loads(text) if text.strip() else {})
         except (OSError, subprocess.SubprocessError, ValueError):
             info = None
     if len(INFO_CACHE) > 256:
@@ -1529,25 +1533,33 @@ def find_subtitle(video_path):
 
 
 def section_buttons(active="", lan_base=""):
-    """About / Logs / Upload / Share buttons shown at the top right of every page.
+    """About / Logs / Upload / Share buttons shown in the header menu.
 
     About and Logs open in an in-page dialog; the full pages are still
     reachable at ?about and ?logs. Upload opens the upload dialog and Share
     copies a link that uses the LAN address, so it works on other devices.
+
+    The order matches the folder template's menu: Download, Upload, Share,
+    Details, Logs, About.
     """
     parts = []
-    for key, label in (("about", "\u2139\uFE0F About"),
-                      ("logs", "\U0001F4DC Logs")):
-        cls = "btn active" if key == active else "btn"
-        parts.append(f'<button class="{cls}" id="{key}-btn" type="button" '
-                     f'aria-current="{"page" if key == active else "false"}">'
-                     f'{label}</button>')
     parts.append('<button class="btn" id="upload-btn" type="button" '
                  'title="Upload files or a folder into the SHARED '
-                 'directory">\U0001F4E4 Upload</button>')
+                 'directory"><span class="mi">\U0001F4E4</span>'
+                 '<span class="btn-text">Upload</span></button>')
     parts.append(f'<button class="btn" id="share-url-btn" type="button" '
                  f'title="Copy a link other devices can open" '
-                 f'data-base="{html.escape(lan_base)}">\U0001F517 Share</button>')
+                 f'data-base="{html.escape(lan_base)}">'
+                 f'<span class="mi">\U0001F517</span>'
+                 f'<span class="btn-text">Share</span></button>')
+    for key, label in (("logs", "\U0001F4DC Logs"),
+                       ("about", "\u2139\uFE0F About")):
+        cls = "btn active" if key == active else "btn"
+        icon, _, text = label.partition(" ")
+        parts.append(f'<button class="{cls}" id="{key}-btn" type="button" '
+                     f'aria-current="{"page" if key == active else "false"}">'
+                     f'<span class="mi">{icon}</span>'
+                     f'<span class="btn-text">{text.strip()}</span></button>')
     return "\n  ".join(parts)
 
 
@@ -2019,27 +2031,39 @@ class Handler(BaseHTTPRequestHandler):
 
         groups_html = "\n".join(blocks) if blocks else \
             '<p class="empty">This folder is empty.</p>'
+        # an image folder gets a slideshow button in front of the search box;
+        # it opens the image viewer over the folder's images
+        slideshow = ("" if home or not os.path.isdir(dir_path)
+                     or not folder_is_image(dir_path) else
+                     '<a class="btn" href="?slideshow=1" title="Play every '
+                     'image in this folder as a slideshow">'
+                     '<span class="mi">\U0001F5BC</span>'
+                     '<span class="btn-text">Slideshow</span></a>')
         return self._send_folder_page(rel, sort_key, order, groups_html,
                                       plain=home,
                                       music_popup=self.music_popup_html(
                                           dir_path, shuffle) if music_popup
-                                      else "", query=query)
+                                      else "", query=query,
+                                      slideshow=slideshow)
 
     def _send_folder_page(self, rel, sort_key, order, groups_html,
-                          plain=False, music_popup="", query=""):
+                          plain=False, music_popup="", query="", slideshow=""):
         """Fill the folder template around an already built grid.
 
         plain=True drops the folder-only actions (zip download, upload): the
          home page and a folder that is not available have neither, and
          music_popup carries the playlist popup over the listing. query is the
          live search term, which only lives in the URL - the listing itself is
-         always complete, so a browser reload keeps the filter.
+         always complete, so a browser reload keeps the filter. slideshow is
+         the image folder's slideshow button.
         """
         display = "/" if not rel else "/" + rel
         crumbs = breadcrumbs(rel)
         zip_btn = ("" if plain else
                    '<a class="btn" href="?zip=1" title="Download this '
-                   'folder as a zip archive">\U0001F4E5 Download</a>')
+                   'folder as a zip archive"><span class="mi">'
+                   '\U0001F4E5</span><span class="btn-text">Download</span>'
+                   '</a>')
         search_box = ("" if plain else
                       '<input class="fsearch" id="folder-search" type="search" '
                       f'value="{html.escape(query, quote=True)}" '
@@ -2070,6 +2094,7 @@ class Handler(BaseHTTPRequestHandler):
         page = page.replace("%%MUSICPOP%%", music_popup)
         page = page.replace("%%SORTBOX%%", sort_box)
         page = page.replace("%%SEARCH%%", search_box)
+        page = page.replace("%%SLIDESHOW%%", slideshow)
         # uploads go to the SHARED folder of the folder being viewed
         page = page.replace("%%UPLOAD%%", "" if plain else "/" + rel)
         body = page.encode("utf-8")
@@ -2292,7 +2317,8 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(rel_path)[1].lower()
         jpg_btn = (f'<a class="btn" href="{q}?jpg=1" download '
                    f'title="Save {html.escape(os.path.basename(rel_path))} '
-                   f'as a JPEG">\U0001F5BC\uFE0F Save as JPG</a>'
+                   f'as a JPEG"><span class="mi">\U0001F5BC\uFE0F</span>'
+                   f'<span class="btn-text">Save as JPG</span></a>'
                    if kind == "image" and ext not in NATIVE_IMAGE_EXTS else "")
         # same breadcrumbs as the folder view: Home / ... / this file
         crumbs = breadcrumbs(rel_path)
@@ -2347,6 +2373,7 @@ class Handler(BaseHTTPRequestHandler):
         for path in tracks:
             href = link_for(self.rel_of(path))
             art_name = album_art(os.path.dirname(path))
+            info = ffprobe_info(path) or {}
             nav.append({
                 "name": os.path.basename(path),
                 "rel": self.rel_of(path),
@@ -2355,6 +2382,7 @@ class Handler(BaseHTTPRequestHandler):
                 "art": (link_for(self.rel_of(
                     os.path.join(os.path.dirname(path), art_name)))
                     + "?raw=1&scale=0.05") if art_name else None,
+                "dur": info.get("duration"),
             })
         folder_art = album_art(dir_path)
         name = (os.path.basename((only or dir_path).rstrip("\\/")) or "music")
@@ -2537,6 +2565,7 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%BODY%%", items)
                 .replace("%%ACTIONS%%", section_buttons("about", lan_base=self.lan_base()))
                 .replace("%%UPLOAD%%", "")
+                .replace("%%MUSICPOP%%", "")
                 .replace("%%NAME%%", "About"))
         return self.send_html(page, "myFTP - About")
 
@@ -2575,6 +2604,7 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%NAME%%", html.escape(urllib.parse.quote(selected)))
                 .replace("%%SELECTED%%", html.escape(selected or "no log file"))
                 .replace("%%ACTIONS%%", section_buttons("logs", lan_base=self.lan_base()))
+                .replace("%%MUSICPOP%%", "")
                 .replace("%%UPLOAD%%", ""))
         return self.send_html(page, "myFTP - Debug logs")
 
@@ -2725,6 +2755,19 @@ class Handler(BaseHTTPRequestHandler):
                                           shuffle=bool(
                                               (folder_query.get("shuffle")
                                                or [""])[0]), query=search)
+            if folder_query.get("slideshow"):
+                # an image folder: its first image opens the viewer, whose
+                # arrows already walk the whole folder
+                first = next((os.path.join(full, f)
+                              for f in sorted(os.listdir(full))
+                              if file_kind(f) == "image"
+                              and os.path.isfile(os.path.join(full, f))),
+                             None)
+                if first:
+                    self.send_response(302)
+                    self.send_header("Location", link_for(self.rel_of(first)))
+                    self.end_headers()
+                    return
             return self.send_listing(full, rel, query=search)
         if not os.path.isfile(full):
             # a folder that is simply not mounted reads as "not available"

@@ -60,6 +60,8 @@
   .mbtn:hover{background:#252b37}
   .mbtn.on{background:#2563eb;border-color:#2563eb;color:#fff}
   .music-count{color:var(--muted);font-size:12.5px;margin-left:auto}
+  .music-total{margin:6px 0 0;color:var(--muted);font-size:12.5px}
+  .music-total[hidden]{display:none}
   .music-hint{color:var(--muted);font-size:12px;margin:8px 0 0}
   .music-hint[hidden]{display:none}
   /* visualizer: a level meter drawn from the Web Audio analyser */

@@ -331,8 +331,13 @@ height**, centred, with the controls underneath, so it never gets cut off.
 `Movie.mkv` picks up `Movie.srt`, then `Movie.en.vtt`, `.ass`, and so on
 (case-insensitive). If there is none beside it, a sibling `subs\`, `sub\` or
 `subtitles\` folder is searched for the same basename, and a folder holding a
-single subtitle file is used as-is. The `CC` button toggles them; SRT and VTT
-are parsed in the browser and drawn over the video.
+single subtitle file is used as-is. The `CC` button toggles them.
+
+Subtitles are the player's own, not the browser's: the file is fetched as text
+and SRT and VTT are parsed in JavaScript, then drawn over the video as cues.
+That keeps the look consistent on every device and works even where a browser
+has no `track` support for the container; the trade-off is that chapters and
+_VTT styling are not carried over.
 
 **Containers the browser cannot play** - each video is probed with `ffprobe`.
 Unless the container and codecs are universally supported (`mp4`/`m4v`/`webm`

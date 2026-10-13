@@ -128,13 +128,21 @@
 
   /* The stage captures the pointer while it is down (so panning keeps
      working when the cursor wanders), which also re-targets click events to
-     the stage - so the double click listens here, not on the image. */
+     the stage - so the double click listens here, not on the image.
+
+     A band down each side is kept free of the zoom gesture, so double
+     tapping to step through images near the arrows does not also zoom. */
+  var NAV_EDGE = 72;                     // px of each side kept for the arrows
   stage.addEventListener("dblclick", function (e) {
     var rect = stage.getBoundingClientRect();
+    var x = e.clientX - rect.left;
+    if (x < NAV_EDGE || x > rect.width - NAV_EDGE) {
+      return;                            // over a nav button: not a zoom
+    }
     if (zoom.z > 1) {
       fitZoom();
     } else {
-      setZoom(2.5, e.clientX - rect.left, e.clientY - rect.top);
+      setZoom(2.5, x, e.clientY - rect.top);
     }
   });
 
@@ -308,8 +316,14 @@
 
   /* touch: a double tap zooms at the tap (dblclick is unreliable on touch),
      a horizontal swipe moves between images - but not while zoomed, where a
-     drag pans the picture instead */
+     drag pans the picture instead. Taps on the arrow buttons, or in the band
+     beside them, navigate only: zooming there would fight the buttons. */
   var startX = null, startY = null, lastTap = 0, tapX = 0, tapY = 0;
+  function onNavButton(target) {
+    return target && target.closest
+      && target.closest(".img-nav") !== null;
+  }
+
   document.addEventListener("touchstart", function (e) {
     if (e.touches.length !== 1) {
       startX = startY = null;      // a pinch: not a tap or a swipe
@@ -329,14 +343,22 @@
     startX = startY = null;
     var moved = Math.abs(dx) + Math.abs(dy);
     var now = Date.now();
+    if (onNavButton(e.target)) {
+      lastTap = 0;                   // a tap on an arrow is navigation only
+      return;
+    }
+    var rect = stage.getBoundingClientRect();
+    var x = t.clientX - rect.left;
     if (moved < 12 && now - lastTap < 320
         && Math.hypot(t.clientX - tapX, t.clientY - tapY) < 40) {
       lastTap = 0;                       // a double tap, not two of them
-      var rect = stage.getBoundingClientRect();
+      if (x < NAV_EDGE || x > rect.width - NAV_EDGE) {
+        return;                          // beside an arrow: navigate, don't zoom
+      }
       if (zoom.z > 1) {
         fitZoom();
       } else {
-        setZoom(2.5, t.clientX - rect.left, t.clientY - rect.top);
+        setZoom(2.5, x, t.clientY - rect.top);
       }
       return;
     }

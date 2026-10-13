@@ -6,6 +6,7 @@ running instance or the configured shares.
 """
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -127,6 +128,29 @@ class ListingTests(HttpCase):
             status, headers, body = self.get(url)
             self.assertEqual(status, 200, url)
             self.assertTrue(body)
+
+    def test_image_folder_offers_a_slideshow(self):
+        status, _, body = self.get("/Downloads/photos/?sort=name&order=asc")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("?slideshow=1", html)
+        self.assertIn("Slideshow", html)
+        # the button sits in front of the search box
+        self.assertLess(html.index("Slideshow"), html.index("folder-search"))
+        self.assertIn('class="mi"', html)
+
+    def test_slideshow_opens_the_first_image(self):
+        status, where = self.redirect("/Downloads/photos/?slideshow=1")
+        self.assertEqual(status, 302)
+        self.assertIn("IMG_0001.ARW", where or "")
+
+    def test_home_page_has_no_slideshow(self):
+        _, _, body = self.get("/")
+        self.assertNotIn("slideshow=1", body.decode("utf-8"))
+
+    def test_music_folder_has_no_slideshow(self):
+        _, _, body = self.get("/Downloads/music/?sort=name&order=asc")
+        self.assertNotIn("slideshow=1", body.decode("utf-8"))
 
     def test_unknown_share_is_forbidden(self):
         status, _, _ = self.get("/nope/")
@@ -270,6 +294,73 @@ class VideoTests(HttpCase):
         status, headers, body = self.get("/Downloads/")
         self.assertIn("text/html", headers.get("Content-Type", ""))
         self.assertIn("</html>", body.decode("utf-8"))
+
+
+class AudioPlayerTests(HttpCase):
+    """The track page, the popup payload and the save-as-JPG edge."""
+
+    def test_track_page_opens_the_player_popup(self):
+        status, _, body = self.get("/Downloads/music/01%20one.mp3")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("music-pop", html)
+        self.assertIn('id="mp-bigplay"', html)      # the big play button
+        self.assertIn('id="mp-art"', html)          # the album art slot
+
+    def test_playlist_payload_carries_durations(self):
+        status, _, body = self.get("/Downloads/music/?play=1")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        payload = re.search(r"window\.MUSIC_NAV = (\{.*?\});", html).group(1)
+        nav = json.loads(payload)
+        self.assertGreater(len(nav["tracks"]), 2)
+        for track in nav["tracks"]:
+            self.assertIn("name", track)
+            self.assertIn("src", track)
+            self.assertIn("dur", track)
+        self.assertEqual(nav["shuffle"], False)
+
+    def test_shuffle_flag_reaches_the_payload(self):
+        _, _, body = self.get("/Downloads/music/?play=1&shuffle=1")
+        html = body.decode("utf-8")
+        nav = json.loads(
+            re.search(r"window\.MUSIC_NAV = (\{.*?\});", html).group(1))
+        self.assertEqual(nav["shuffle"], True)
+
+    def test_a_song_in_a_folder_redirects_to_the_playlist(self):
+        status, where = self.redirect(
+            "/Downloads/music/01%20one.mp3?play=1&shuffle=1")
+        self.assertEqual(status, 302)
+        self.assertTrue(where.endswith("music/?play=1&shuffle=1"), where)
+
+    def test_single_track_popup_has_no_back_button(self):
+        # one song has nothing behind it to return to, so no close button
+        _, _, body = self.get("/Downloads/music/01%20one.mp3")
+        self.assertNotIn('id="mp-close"', body.decode("utf-8"))
+        self.assertNotIn('id="music-close"', body.decode("utf-8"))
+
+
+class RawImageTests(HttpCase):
+    """Raw files: the panel rows, the JPEG export and the scaling."""
+
+    def test_panel_reports_sensor_size_and_exif(self):
+        status, _, body = self.get(
+            "/Downloads/photos/IMG_0001.ARW?meta=1")
+        data = json.loads(body)
+        rows = {label: value for label, value in data["meta"]["rows"]}
+        self.assertEqual(rows["Dimensions"], "9504 × 6336")
+        self.assertEqual(rows["Taken"], "2026-02-26 15:06:21")
+
+    def test_video_page_has_no_convert_button(self):
+        _, _, body = self.get("/Downloads/mixed/b.mp4")
+        html = body.decode("utf-8")
+        self.assertNotIn("vp-convert", html)
+        self.assertIn("vp-next", html)
+
+    def test_zip_is_served_for_an_image_folder(self):
+        status, headers, body = self.get("/Downloads/photos/?zip=1")
+        self.assertEqual(status, 200)
+        self.assertIn("zip", headers.get("Content-Type", ""))
 
 
 if __name__ == "__main__":

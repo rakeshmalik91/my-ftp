@@ -1,0 +1,6 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "commit_message": {
+    "prompt": "generate short one-liner commit messages, prefixed by feat/fix/docs/test/refactor/chore etc. seperate multiple change by '+' symbol."
+  }
+}

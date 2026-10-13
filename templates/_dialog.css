@@ -46,15 +46,20 @@
                   border:1px solid #2b3240;border-radius:10px;
                   box-shadow:0 14px 34px rgba(0,0,0,.5)}
   .header-actions.open{display:flex}
-  /* every entry flush left, icon and text in a straight column */
-  .header-actions .btn,.header-actions .crumb,.header-actions .sortbox,
-  .header-actions .fsearch{
-                  display:inline-flex;align-items:center;gap:8px;
-                  justify-content:flex-start;text-align:left;width:100%}
-  .header-actions .btn-text{display:inline}
-  /* the sort row gets its "Order by" label and the arrow ships it */
-  .header-actions .sortlabel{display:inline;color:var(--muted);
-                             font-size:13px;white-space:nowrap}
+   /* every entry flush left, icon and text in a straight column. The emoji at
+      the start of each label is measured and given the same fixed box, so the
+      labels line up in one column whatever glyph the font draws. */
+   .header-actions .btn,.header-actions .crumb,.header-actions .sortbox,
+   .header-actions .fsearch{
+                   display:inline-flex;align-items:center;gap:8px;
+                   justify-content:flex-start;text-align:left;width:100%;
+                   padding-left:10px;padding-right:10px}
+   .header-actions .btn-text{display:inline}
+   .header-actions .sortlabel{display:inline;color:var(--muted);
+                              font-size:13px;white-space:nowrap}
+   /* an emoji wrapped in .mi takes the same slot in every row */
+   .mi{display:inline-block;width:1.5em;text-align:center;flex:0 0 1.5em}
+   .header-actions .btn .mi + .btn-text{margin-left:0}
    /* a narrow header drops the sticky positioning so the menu has room, and
       the breadcrumbs take the first line on their own */
    @media (max-width:860px){

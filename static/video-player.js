@@ -32,7 +32,6 @@
     cc: document.getElementById("vp-cc"),
     pip: document.getElementById("vp-pip"),
     full: document.getElementById("vp-full"),
-    convert: document.getElementById("vp-convert"),
     status: document.getElementById("vp-status"),
     spinner: document.getElementById("vp-spinner"),
     overlay: document.getElementById("vp-subs-overlay"),
@@ -299,7 +298,6 @@
          that the element stayed paused */
       setTimeout(armAutoplay, 0);
     }
-    if (ui.convert) ui.convert.hidden = isTranscode || !transcodeUrl;
   }
 
   /* Converted videos are prepared server-side: iOS/WKWebView cannot read a
@@ -335,19 +333,11 @@
       wrap.classList.remove("transcoding");
       loadSource(ok, false);
       show("Playing (converted copy)");
-      if (ui.convert) ui.convert.hidden = true;
       return;
     }
     // fall back to the original so devices that can play it still do
     loadSource(window.VP_NATIVE_SRC || src, false);
   }
-
-  ui.convert && ui.convert.addEventListener("click", function () {
-    if (!transcodeUrl) return;
-    wrap.classList.add("waiting");
-    show("Preparing a playable copy...");
-    startConvertedPlayback();
-  });
 
   video.addEventListener("error", function () {
     wrap.classList.remove("waiting");
@@ -360,12 +350,7 @@
       show("Converted playback failed, trying the original file...");
       return;
     }
-    if (transcodeUrl && !transcoding) {
-      if (ui.convert) ui.convert.hidden = false;
-      show("This browser cannot play the file. Try \u201CConvert with ffmpeg\u201D.");
-    } else {
-      show("This browser cannot play the file.");
-    }
+    show("This browser cannot play the file.");
   });
 
   video.addEventListener("loadstart", function () { wrap.classList.add("waiting"); });
