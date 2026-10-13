@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Serve any local folder over HTTP with in-browser previews.
 
 Usage:
@@ -1839,6 +1839,31 @@ class Handler(BaseHTTPRequestHandler):
             meta = image_meta(full)
         self.send_json(200, {"kind": kind, "meta": meta or {"rows": []}})
 
+    # ---- download a raw image as JPEG -----------------------------------
+    def send_jpeg(self, full):
+        """?jpg=1 saves a camera raw / HEIC / TIFF file as a JPEG.
+
+        A raw file is never decoded to the sensor image here: its embedded
+        preview is the best quality the server can give without a raw
+        engine, and it is the same JPEG the viewer and the pane already
+        use - only at full size.
+        """
+        name = os.path.basename(full)
+        ext = os.path.splitext(name)[1].lower()
+        if ext in NATIVE_IMAGE_EXTS:
+            return self.send_json(400, {
+                "error": "this file is already an image the browser shows"})
+        if file_kind(name, full) != "image":
+            return self.send_json(400, {"error": "not an image file"})
+        path = scaled_image(full, 1.0)
+        if path is None:
+            return self.send_json(501, {
+                "error": "this image cannot be decoded on the server; "
+                         "install Pillow or ffmpeg"})
+        jpg_name = os.path.splitext(name)[0] + ".jpg"
+        return self.send_file(path, inline=False, cache="no-cache",
+                              download_name=jpg_name)
+
     # ---- scaled images (raw, HEIC, TIFF, ...) ---------------------------
     def send_scaled_image(self, full, scale):
         """?raw=1&scale=0.25 - an image version the browser can paint.
@@ -1912,6 +1937,13 @@ class Handler(BaseHTTPRequestHandler):
 
         open_btn = (f'<a class="btn" href="{raw}" target="_blank" rel="noopener">'
                     f'Open</a>' if kind == "pdf" else "")
+        # raw, HEIC and TIFF images get a JPEG save next to the plain
+        # download, since they are the formats no computer shows by default
+        ext = os.path.splitext(rel_path)[1].lower()
+        jpg_btn = (f'<a class="btn" href="{q}?jpg=1" download '
+                   f'title="Save {html.escape(os.path.basename(rel_path))} '
+                   f'as a JPEG">\U0001F4F7 Save as JPG</a>'
+                   if kind == "image" and ext not in NATIVE_IMAGE_EXTS else "")
         # same breadcrumbs as the folder view: Home / ... / this file
         crumbs = breadcrumbs(rel_path)
         icon = {"image": "\U0001F5BC", "video": "\U0001F3AC",
@@ -1925,7 +1957,7 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%MEDIA%%", media)
                 .replace("%%NAME%%", html.escape(rel_path))
                 .replace("%%HREF%%", q)
-                .replace("%%OPEN%%", open_btn)
+                .replace("%%OPEN%%", open_btn + jpg_btn)
                 .replace("%%CRUMBS%%", crumbs)
                 .replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
                 .replace("%%UPLOAD%%", UPLOAD_BASE)
@@ -2245,6 +2277,10 @@ class Handler(BaseHTTPRequestHandler):
         # ?meta=1 answers the details panel instead of showing the viewer.
         if (query.get("meta") or [""])[0] == "1":
             return self.send_file_meta(full)
+        # ?jpg=1 downloads a raw/HEIC/TIFF file as a JPEG.
+        if (query.get("jpg") or [""])[0] == "1":
+            return self.send_jpeg(full)
+
 
         # PDFs render in-page with PDF.js on every device, so no client gets
         # redirected away to the native viewer.

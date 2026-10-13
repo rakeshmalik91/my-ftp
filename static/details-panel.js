@@ -17,6 +17,7 @@
   var pathEl = document.getElementById("dp-path");
   var openBtn = document.getElementById("dp-open");
   var downloadBtn = document.getElementById("dp-download");
+  var jpgBtn = document.getElementById("dp-jpg");
   var toggleBtn = document.getElementById("dp-toggle");
   var closeBtn = document.getElementById("dp-close");
   var emptyEl = document.getElementById("dp-empty");
@@ -27,6 +28,13 @@
   var selected = null;
   var selectToken = 0;          // drops metadata for a stale selection
   var metaCache = {};           // ?meta=1 answers, per file URL
+
+  /* The formats a browser paints itself: everything else in the image family
+     (raw, HEIC, TIFF, PSD...) is what "Save as JPG" is offered for. */
+  var NATIVE_IMAGE_EXTS = {
+    jpg: 1, jpeg: 1, jpe: 1, jfif: 1, png: 1, apng: 1, gif: 1, webp: 1,
+    avif: 1, bmp: 1, dib: 1, ico: 1, svg: 1
+  };
 
   function isOpen() { return !panel.hidden; }
 
@@ -60,6 +68,7 @@
     if (preview) preview.innerHTML = "";
     if (openBtn) openBtn.disabled = true;
     if (downloadBtn) downloadBtn.disabled = true;
+    if (jpgBtn) jpgBtn.disabled = true;
     var rows = panel.querySelectorAll(".dp-body .dp-value");
     for (var i = 0; i < rows.length; i++) rows[i].textContent = "-";
     clearMetaRows();
@@ -244,6 +253,12 @@
       openBtn.textContent = isDir ? "Open folder" : "Open";
     }
     if (downloadBtn) downloadBtn.disabled = false;
+    /* the JPG save only makes sense for the formats no computer shows:
+       camera raw, HEIC, TIFF, PSD... */
+    if (jpgBtn) {
+      var pic = ((tile.dataset.name || "").split(".").pop() || "").toLowerCase();
+      jpgBtn.disabled = isDir || !!NATIVE_IMAGE_EXTS[pic];
+    }
   }
 
   function selectFirst() {
@@ -312,8 +327,17 @@
   }, { passive: false });
 
   if (openBtn) openBtn.addEventListener("click", openSelected);
+  /* tile hrefs already carry the sort query, so parameters are appended
+     with & when one is there */
+  function fileUrl(param) {
+    var href = (selected && selected.dataset.href) || "";
+    return href + (href.indexOf("?") === -1 ? "?" : "&") + param;
+  }
   if (downloadBtn) downloadBtn.addEventListener("click", function () {
-    if (selected) window.location.href = selected.dataset.href + "?raw=1";
+    if (selected) window.location.href = fileUrl("raw=1");
+  });
+  if (jpgBtn) jpgBtn.addEventListener("click", function () {
+    if (selected) window.location.href = fileUrl("jpg=1");
   });
   if (closeBtn) closeBtn.addEventListener("click", function () { setOpen(false); });
   if (toggleBtn) toggleBtn.addEventListener("click", function () { setOpen(!isOpen()); });
