@@ -18,6 +18,8 @@
   var pop = document.getElementById("music-pop");
   var overlay = document.getElementById("mp-overlay");
   var art = document.getElementById("mp-art");
+  var artIcon = document.getElementById("mp-articon");
+  var bigPlay = document.getElementById("mp-bigplay");
   var prevBtn = document.getElementById("music-prev");
   var nextBtn = document.getElementById("music-next");
   var loopBtn = document.getElementById("music-loop");
@@ -50,17 +52,36 @@
     showLoop();
   });
 
-  /* cover art: the picture next to this song, or the album's own cover */
+  /* cover art: the picture next to this song, or the album's own cover. Without
+     one a note tile stands in, and the big button on it plays or pauses. */
   function showArt(url) {
-    if (!art) return;
-    if (!url) {
-      art.hidden = true;
-      art.removeAttribute("src");
-      return;
+    if (art) {
+      if (!url) {
+        art.hidden = true;
+        art.removeAttribute("src");
+      } else {
+        art.hidden = false;
+        if (art.getAttribute("src") !== url) art.src = url;
+      }
     }
-    art.hidden = false;
-    if (art.getAttribute("src") !== url) art.src = url;
+    if (artIcon) artIcon.hidden = !!url;
   }
+
+  function setBigPlay(playing) {
+    if (!bigPlay) return;
+    bigPlay.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
+    bigPlay.title = playing ? "Pause" : "Play";
+    bigPlay.setAttribute("aria-label", bigPlay.title);
+  }
+
+  bigPlay && bigPlay.addEventListener("click", function () {
+    if (audio.paused) {
+      var attempt = audio.play();
+      if (attempt && attempt.catch) attempt.catch(function () {});
+    } else {
+      audio.pause();
+    }
+  });
 
   function close() {
     audio.pause();
@@ -268,8 +289,12 @@
     playing = true;
     if (hint) hint.hidden = true;      // sound started: no need to nudge
     disarmAutoplay();                  // nothing left to unlock
+    setBigPlay(true);
   });
-  audio.addEventListener("pause", function () { playing = false; });
+  audio.addEventListener("pause", function () {
+    playing = false;
+    setBigPlay(false);
+  });
 
   /* ---- visualizer ------------------------------------------------------
      The audio element is routed through an analyser, which can only be set up
@@ -441,6 +466,7 @@
   /* the backdrop is only there where closing is possible: a single song has
      nothing behind it to dim */
   if (overlay && closeBtn) overlay.hidden = false;
+  setBigPlay(false);
   load(0, true);
 
   /* The header buttons reload the folder page to open the popup - but a click
