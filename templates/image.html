@@ -1,10 +1,19 @@
 
 <div class="img-stage" id="img-stage">
- <img class="img-main" id="img-main" src="%%SRC%%" alt="%%ALT%%">
+ <img class="img-main" id="img-main" src="%%SRC%%" alt="%%ALT%%" draggable="false">
  <button class="img-nav img-prev" id="img-prev" type="button"
          title="Previous image (left arrow)" hidden>&#10094;</button>
  <button class="img-nav img-next" id="img-next" type="button"
          title="Next image (right arrow)" hidden>&#10095;</button>
+ <div class="img-zoombar" id="img-zoombar" hidden>
+  <button class="img-zbtn" id="img-zoom-out" type="button"
+          title="Zoom out (-)">&#10134;</button>
+  <span class="img-zlevel" id="img-zoom-level" title="Zoom level">100%</span>
+  <button class="img-zbtn" id="img-zoom-in" type="button"
+          title="Zoom in (+)">&#10133;</button>
+  <button class="img-zbtn img-zfit" id="img-zoom-fit" type="button"
+          title="Fit the window (0)">Fit</button>
+ </div>
  <div class="img-count" id="img-count" hidden></div>
 </div>
 <script>window.IMG_NAV = %%NAV%%;</script>

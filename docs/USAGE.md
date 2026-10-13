@@ -149,7 +149,13 @@ What the viewer can show:
 | --- | --- |
 | JPEG, PNG, GIF (animated), WebP, AVIF, BMP, ICO, SVG | served as they are, so animation and transparency survive |
 | ARW, DNG, CR2, NEF, ORF, PEF, RW2, SRW, 3FR, ... (camera raw) | the preview JPEG embedded in the TIFF IFDs, reduced to **25%** of the sensor size for the viewer and **5%** for the details pane |
-| HEIC/HEIF, TIFF, PSD, JPEG 2000 | decoded on the server - Pillow when it is installed (with pillow-heif for HEIF), else ffmpeg - then served as JPEG |
+| HEIC/HEIF, TIFF, PSD, JPEG 2000 | decoded on the server - Pillow when it is installed (with pillow-heif for HEIC), else ffmpeg - then served as JPEG |
+
+**Zoom** - the mouse wheel (or a trackpad pinch) zooms around the pointer, a
+two-finger pinch does the same on touch, and a double click/tap jumps to 250%
+and back to fit. Drag (or one finger) pans while zoomed in, and a small bar in
+the corner shows the level with -, + and **Fit** buttons; `+`/`-`/`0` do the
+same on the keyboard. Zoom resets to fit when you move to the next image.
 
 Every scaled copy is cached under `%TEMP%\myftp-images`, so each file is only
 decoded once. The viewer page itself sends one small request per image, which
