@@ -16,10 +16,16 @@
 
   if (!modal || !openBtn) return;
 
-  var base = modal.getAttribute("data-base") || "/";
-  if (targetLabel) targetLabel.textContent = base + "SHARED/";
+  /* Uploads land in the SHARED folder of the folder being viewed; the home
+     page, About and Logs have none, so the button stays out of the way. */
+  var base = modal.getAttribute("data-base") || "";
+  if (!base) {
+    openBtn.hidden = true;
+    return;
+  }
+  if (targetLabel) targetLabel.textContent = base.replace(/\/+$/, "") + "/SHARED/";
   if (openShared) {
-    openShared.setAttribute("href", base + "SHARED/");
+    openShared.setAttribute("href", base.replace(/\/+$/, "") + "/SHARED/");
     openShared.classList.add("hidden");
   }
 

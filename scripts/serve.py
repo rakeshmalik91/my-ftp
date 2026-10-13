@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Serve any local folder over HTTP with in-browser previews.
 
 Usage:
@@ -54,8 +54,16 @@ APP_ICON = os.path.join(ASSETS_DIR, "my-ftp.ico")
 LOG_BACKUPS = 3  # days of logs kept
 APP_VERSION = "1.0"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
-SHARE_DIR_NAME = "SHARED"  # uploads land in <shared root>/SHARED/
-UPLOAD_BASE = "/"         # every upload goes to <shared root>/SHARED/
+SHARE_DIR_NAME = "SHARED"  # uploads land in <viewed folder>/SHARED/
+
+# Served folders: a unique name for each one. URLs look like
+# /<name>/<path inside that folder>, so every folder can be reached without
+# moving the files themselves. Filled in main() from --share name=path.
+SHARES = {}                # display name -> absolute folder
+SHARE_LOOKUP = {}          # lower-case name -> display name
+# served folders are not ordinary subfolders, so they get their own mark in
+# the listings and the breadcrumbs
+SHARE_ICON = "\U0001F5A5"
 
 SORT_COLUMNS = ("name", "size", "mtime")
 SORT_ORDERS = ("asc", "desc")
@@ -326,9 +334,11 @@ def date_group(mtime):
 def breadcrumbs(rel):
     """Back button + Home / folder / folder path buttons for the header."""
     parts = []
-    pieces = [p for p in rel.split(os.sep) if p] if rel not in (".", "") else []
+    # virtual paths always use "/" and folders may have been built with os.sep
+    pieces = [p for p in rel.replace(os.sep, "/").split("/") if p] \
+        if rel not in (".", "") else []
     if pieces:
-        parent = os.sep.join(pieces[:-1]) if len(pieces) > 1 else "."
+        parent = "/".join(pieces[:-1]) if len(pieces) > 1 else "."
         back_href = link_for(parent, trailing_slash=True)
         parts.append(
             '<a class="crumb back" id="back-btn" href="%s" title="Back">'
@@ -339,13 +349,17 @@ def breadcrumbs(rel):
     if pieces:
         sep = '<span class="csep">/</span>'
         for i, piece in enumerate(pieces):
-            href = link_for(os.sep.join(pieces[:i + 1]), trailing_slash=True)
+            href = link_for("/".join(pieces[:i + 1]), trailing_slash=True)
+            # the first level is a served folder, not an ordinary subfolder
+            mark = (f'<span class="cicon">{SHARE_ICON}</span>'
+                    if i == 0 and piece in SHARES else "")
             parts.append(sep)
             if i == len(pieces) - 1:
                 parts.append('<span class="crumb current" '
-                             f'aria-current="page">{html.escape(piece)}</span>')
+                             f'aria-current="page">{mark}'
+                             f'{html.escape(piece)}</span>')
             else:
-                parts.append(f'<a class="crumb" href="{href}">'
+                parts.append(f'<a class="crumb" href="{href}">{mark}'
                              f'{html.escape(piece)}</a>')
     return "".join(parts)
 
@@ -1374,7 +1388,8 @@ def link_for(rel_path, trailing_slash=False):
     """Build a URL path from a decoded relative path, escaping each segment once."""
     if rel_path in (".", ""):
         return "/"
-    parts = [urllib.parse.quote(p) for p in rel_path.split(os.sep) if p]
+    parts = [urllib.parse.quote(p)
+             for p in rel_path.replace(os.sep, "/").split("/") if p]
     url = "/" + "/".join(parts)
     return url + "/" if trailing_slash else url
 
@@ -1540,17 +1555,46 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "FolderServer/1.0"
 
     # ---- helpers -------------------------------------------------------
-    def resolve(self, url_path):
-        """Map a URL path to a filesystem path inside self.root, or None."""
+    def split_url(self, url_path):
+        """Map a URL path to (virtual path, filesystem path).
+
+        The first segment is always a served folder name, so the browser sees
+        /Pictures/2024 while the file stays where it is on disk. The home page
+        (an empty path) has no filesystem path: it lists the served folders.
+        Either is None when the path is outside every served folder.
+        """
         path = urllib.parse.unquote(urllib.parse.urlsplit(url_path).path)
         path = path.lstrip("/")
         if not path:
-            path = "."
-        full = os.path.normpath(os.path.join(self.root, path))
-        # Prevent directory traversal outside the shared root.
-        if full != self.root and not full.startswith(self.root + os.sep):
-            return None
-        return full
+            return "", None
+        name, _, rest = path.partition("/")
+        real = SHARE_LOOKUP.get(name.lower())
+        if real is None:
+            return None, None
+        base = SHARES[real]
+        rest = rest.rstrip("/")
+        if not rest:
+            return real, base
+        full = os.path.normpath(os.path.join(base, rest))
+        # Prevent directory traversal outside the served folder.
+        if full != base and not full.startswith(base + os.sep):
+            return None, None
+        return "%s/%s" % (real, rest.replace(os.sep, "/")), full
+
+    def resolve(self, url_path):
+        """Filesystem path for a URL, or None (outside every share, or the
+        home page, which itself is not a folder)."""
+        return self.split_url(url_path)[1]
+
+    def rel_of(self, full):
+        """Virtual path of a filesystem path: Share/sub/path."""
+        for name, base in SHARES.items():
+            if full == base:
+                return name
+            if full.startswith(base + os.sep):
+                return "%s/%s" % (name, os.path.relpath(full, base)
+                                  .replace(os.sep, "/"))
+        return ""
 
     def send_error(self, code, message=None, explain=None):
         body = f"{code} - {html.escape(message or self.responses[code][0])}".encode()
@@ -1632,15 +1676,38 @@ class Handler(BaseHTTPRequestHandler):
             save_view_config({"sort": sort_key, "order": order})
         return sort_key, order
 
-    def send_listing(self, dir_path, url_path):
-        rel = os.path.relpath(dir_path, self.root)
+    def send_listing(self, dir_path, rel, unavailable=False):
+        """Render a folder listing.
+
+        dir_path is None for the home page, which lists the served folders
+        themselves (the folder names are the entries, shown as folders). A
+        folder that is not mounted right now (an unplugged drive) gets a
+        short page saying so instead of an error.
+        """
+        home = dir_path is None
+        sort_key, order = self.sort_state()
+        if unavailable or (not home and not os.path.isdir(dir_path)):
+            # nothing to zip or upload into while the folder is gone
+            return self._send_folder_page(
+                rel, sort_key, order,
+                '<p class="empty">This folder is not available right now - the '
+                'drive it lives on is probably not connected. It shows up again '
+                'as soon as the drive is back.</p>',
+                plain=True)
+
         try:
-            items = os.listdir(dir_path)
+            items = (list(SHARES) if home else os.listdir(dir_path))
         except OSError:
             return self.send_error(403, "Permission denied")
 
-        dirs = [i for i in items if os.path.isdir(os.path.join(dir_path, i))]
-        files = [i for i in items if not os.path.isdir(os.path.join(dir_path, i))]
+        if home:
+            # the home page lists the served folders themselves
+            dirs, files = list(items), []
+        else:
+            dirs = [i for i in items
+                    if os.path.isdir(os.path.join(dir_path, i))]
+            files = [i for i in items
+                     if not os.path.isdir(os.path.join(dir_path, i))]
 
         # Windows folder metadata and dot files are never interesting here.
         dirs = [i for i in dirs if not is_hidden_name(i)]
@@ -1649,6 +1716,12 @@ class Handler(BaseHTTPRequestHandler):
         sort_key, order = self.sort_state()
         stats = {}
         for name in dirs + files:
+            if home:
+                try:
+                    stats[name] = (0, os.path.getmtime(SHARES[name]))
+                except OSError:
+                    stats[name] = (0, 0)
+                continue
             try:
                 stats[name] = (os.path.getsize(os.path.join(dir_path, name)),
                                os.path.getmtime(os.path.join(dir_path, name)))
@@ -1668,6 +1741,18 @@ class Handler(BaseHTTPRequestHandler):
         ordered = dirs + files
         qs = "?sort=%s&order=%s" % (sort_key, order)
 
+        if home:
+            # the root page is one grid of cards, not dated groups
+            tiles = [self._home_tile(name, link_for(name, trailing_slash=True)
+                                     + qs, SHARES[name],
+                                     not os.path.isdir(SHARES[name]),
+                                     stats[name]) for name in ordered]
+            groups_html = ('<div class="grid homegrid">' + "\n".join(tiles) +
+                           "</div>" if tiles else
+                           '<p class="empty">No folders are being served.</p>')
+            return self._send_folder_page(rel, sort_key, order, groups_html,
+                                          plain=True)
+
         # group by modification date, newest group first
         groups = {}
         for name in ordered:
@@ -1684,16 +1769,17 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             tiles = []
             for name in names:
-                full = os.path.join(dir_path, name)
-                is_dir = os.path.isdir(full)
-                q = link_for(os.path.relpath(full, self.root),
+                full = os.path.join(dir_path, name) if not home else None
+                is_dir = True if home else os.path.isdir(full)
+                q = link_for("%s/%s" % (rel, name) if rel else name,
                              trailing_slash=is_dir)
                 size = "" if is_dir else human_size(stats[name][0])
-                icon = ("\U0001F4C1" if is_dir else
+                icon = (SHARE_ICON if home else
+                        ("\U0001F4C1" if is_dir else
                         {"image": "\U0001F5BC", "video": "\U0001F3AC",
                          "audio": "\U0001F3B5", "pdf": "\U0001F4D8",
                          "text": "\U0001F4C4", "file": "\U0001F4C4",
-                         "download": "\U0001F4E6"}[file_kind(name, full)])
+                         "download": "\U0001F4E6"}[file_kind(name, full)]))
                 try:
                     when = datetime.fromtimestamp(stats[name][1]).strftime(
                         "%Y-%m-%d %H:%M")
@@ -1702,7 +1788,8 @@ class Handler(BaseHTTPRequestHandler):
                 tiles.append(self._tile(
                     name=name, href=f"{q}{qs}", icon=icon, size=size, when=when,
                     kind="folder" if is_dir else file_kind(name, full),
-                    full=full, is_dir=is_dir, stats=stats[name]))
+                    full=full, is_dir=is_dir, stats=stats[name],
+                    unavailable=(home and not os.path.isdir(SHARES[name]))))
             blocks.append(
                 '<details class="group" open>\n'
                 f' <summary><span class="chev"></span>'
@@ -1713,10 +1800,20 @@ class Handler(BaseHTTPRequestHandler):
 
         groups_html = "\n".join(blocks) if blocks else \
             '<p class="empty">This folder is empty.</p>'
+        return self._send_folder_page(rel, sort_key, order, groups_html,
+                                      plain=home)
 
-        display = "/" if rel == "." else "/" + rel.replace(os.sep, "/")
+    def _send_folder_page(self, rel, sort_key, order, groups_html,
+                          plain=False):
+        """Fill the folder template around an already built grid.
+
+        plain=True drops the folder-only actions (zip download, upload): the
+        home page and a folder that is not available have neither.
+        """
+        display = "/" if not rel else "/" + rel
         crumbs = breadcrumbs(rel)
-        zip_btn = ('<a class="btn" href="?zip=1" title="Download this '
+        zip_btn = ("" if plain else
+                   '<a class="btn" href="?zip=1" title="Download this '
                    'folder as a zip archive">\U0001F4E5 Download</a>')
         opts = "".join(
             f'<option value="{k}"{" selected" if k == sort_key else ""}>{lab}</option>'
@@ -1738,7 +1835,8 @@ class Handler(BaseHTTPRequestHandler):
         page = page.replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
         page = page.replace("%%FOLDERDL%%", zip_btn)
         page = page.replace("%%SORTBOX%%", sort_box)
-        page = page.replace("%%UPLOAD%%", UPLOAD_BASE)
+        # uploads go to the SHARED folder of the folder being viewed
+        page = page.replace("%%UPLOAD%%", "" if plain else "/" + rel)
         body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1774,9 +1872,10 @@ class Handler(BaseHTTPRequestHandler):
         def tell(self):
             return self.count
 
-    def send_folder_zip(self, dir_path):
+    def send_folder_zip(self, dir_path, rel):
         import zipfile
         base = os.path.basename(os.path.normpath(dir_path)) or "root"
+        base = os.path.basename(rel) or base
         try:
             self.wfile.write(
                 b"HTTP/1.1 200 OK\r\n"
@@ -1888,10 +1987,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_file(path, inline=True, cache="no-cache")
 
     # ---- viewer page ---------------------------------------------------
-    def send_viewer(self, rel_path):
+    def send_viewer(self, rel_path, full):
         q = link_for(rel_path)
         raw = q + "?raw=1"
-        full = os.path.join(self.root, rel_path)
         kind = file_kind(rel_path, full)
         media = ""
         if kind == "image":
@@ -1902,11 +2000,11 @@ class Handler(BaseHTTPRequestHandler):
                 f"{q}?raw=1&scale={IMAGE_SCALE_VIEW}"))
             media = media.replace("%%ALT%%", html.escape(rel_path))
             media = media.replace("%%NAV%%", json.dumps(
-                self.sibling_images(full)).replace("<", "\\u003c"))
+                self.sibling_images(full, rel_path)).replace("<", "\\u003c"))
         elif kind == "video":
             subtitle = find_subtitle(full)
-            sub_url = (link_for(os.path.relpath(
-                os.path.join(os.path.dirname(full), subtitle), self.root))
+            sub_url = (link_for(os.path.join(
+                os.path.dirname(rel), subtitle).replace(os.sep, "/"))
                 + "?raw=1") if subtitle else ""
             # HEVC, mkv, avi, wmv... are played through ffmpeg instead of
             # relying on the browser (which usually cannot decode them).
@@ -1955,12 +2053,14 @@ class Handler(BaseHTTPRequestHandler):
             f'<span class="cicon">{icon}</span>')
         page = (VIEWER_TEMPLATE
                 .replace("%%MEDIA%%", media)
-                .replace("%%NAME%%", html.escape(rel_path))
-                .replace("%%HREF%%", q)
-                .replace("%%OPEN%%", open_btn + jpg_btn)
+                 .replace("%%NAME%%", html.escape(rel_path))
+                 .replace("%%HREF%%", q)
+                 .replace("%%OPEN%%", open_btn + jpg_btn)
                 .replace("%%CRUMBS%%", crumbs)
                 .replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
-                .replace("%%UPLOAD%%", UPLOAD_BASE)
+                # uploads land in the SHARED folder of the file's folder
+                .replace("%%UPLOAD%%", "/" + os.path.dirname(rel_path)
+                         .replace("\\", "/") if os.path.dirname(rel_path) else "")
                 .replace("%%VCLASS%%",
                          " pdfview" if kind == "pdf"
                          else (" videoview" if kind == "video"
@@ -1980,7 +2080,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     # ---- image viewer navigation ----------------------------------------
-    def sibling_images(self, full_path):
+    def sibling_images(self, full_path, rel_path):
         """Every image next to this one, in listing order, for the arrows.
 
         Each entry carries the page URL and the viewer URL (already scaled),
@@ -1989,6 +2089,7 @@ class Handler(BaseHTTPRequestHandler):
         """
         name = os.path.basename(full_path)
         dir_path = os.path.dirname(full_path)
+        rel_dir = (os.path.dirname(rel_path) + "/").replace("//", "")
         try:
             files = [f for f in os.listdir(dir_path)
                      if not is_hidden_name(f)
@@ -2018,8 +2119,7 @@ class Handler(BaseHTTPRequestHandler):
         at = images.index(name)
         nav = []
         for f in images:
-            href = link_for(os.path.relpath(os.path.join(dir_path, f),
-                                            self.root))
+            href = link_for(rel_dir + f)
             nav.append({
                 "name": f,
                 "href": href,
@@ -2057,38 +2157,73 @@ class Handler(BaseHTTPRequestHandler):
         return entries
 
     @staticmethod
-    def _tile(name, href, icon, size, when, kind, full, is_dir, stats):
+    def _home_tile(name, href, path, unavailable, stats):
+        """The home page card for one served folder: icon, name, its path.
+
+        It keeps the `tile` class and the same data-* attributes as a listing
+        row, so the details pane works the same way here.
+        """
+        size_bytes, mtime = stats
+        try:
+            when = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+        except (OverflowError, OSError, ValueError):
+            when = "?"
+        state = "not available" if unavailable else path
+        cls = "tile hometile unavailable" if unavailable else "tile hometile"
+        attrs = " ".join([
+            f'class="{cls}" href="{href}" data-name="{html.escape(name)}"',
+            f'data-kind="folder" data-type="folder"',
+            f'data-size="{size_bytes}" data-created="?"',
+            f'data-modified="{html.escape(when)}" data-dir="1"',
+            f'data-href="{href}"'])
+        return (f'<a {attrs} title="{html.escape(name)} - '
+                f'{html.escape(state)}">'
+                f'<span class="ticon">{SHARE_ICON}</span>'
+                f'<span class="tname">{html.escape(name)}</span>'
+                f'<span class="tsize">{html.escape(state)}</span></a>')
+
+    @staticmethod
+    def _tile(name, href, icon, size, when, kind, full, is_dir, stats,
+              unavailable=False):
         """One entry in the grouped icon grid, carrying its details as data-*."""
         size_bytes, mtime = stats
         try:
             created = datetime.fromtimestamp(os.path.getctime(full)).strftime(
-                "%Y-%m-%d %H:%M")
-        except (OSError, OverflowError, ValueError):
+                "%Y-%m-%d %H:%M") if full else "?"
+        except (OSError, OverflowError, ValueError, TypeError):
             created = "?"
         try:
             modified = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
-        except (OSError, OverflowError, ValueError):
+        except (OverflowError, OSError, ValueError):
             modified = "?"
+        if unavailable:
+            modified = "not available"
         try:
-            ctype = mime_of(full) or ("folder" if is_dir else "unknown")
+            ctype = (mime_of(full) if full else
+                     ("folder" if is_dir else "unknown"))
         except OSError:
             ctype = "unknown"
+        cls = "tile unavailable" if unavailable else "tile"
+        note = " - not available" if unavailable else ""
         attrs = " ".join([
-            f'class="tile" href="{href}" data-name="{html.escape(name)}"',
+            f'class="{cls}" href="{href}" data-name="{html.escape(name)}"',
             f'data-kind="{kind}" data-type="{html.escape(ctype)}"',
             f'data-size="{size_bytes}" data-created="{created}"',
             f'data-modified="{modified}" data-dir="{1 if is_dir else 0}"',
             f'data-href="{href}"'])
-        return (f'<a {attrs} title="{html.escape(name)} - {size} - {modified}">'
+        return (f'<a {attrs} title="{html.escape(name)}{note} - {size} - '
+                f'{modified}">'
                 f'<span class="ticon">{icon}</span>'
-                f'<span class="tname">{html.escape(name)}</span>'
+                f'<span class="tname">{html.escape(name)}{note}</span>'
                 f'<span class="tsize">{size}</span></a>')
 
     def send_about(self, as_json=False):
+        serving = "  ".join("%s=%s" % (name, path)
+                            for name, path in SHARES.items()) or "(none)"
         info = {
             "app": "myFTP",
             "version": APP_VERSION,
-            "serving": self.root,
+            "serving": serving,
             "address": "http://%s:%d/" % (self.request_host(),
                                           self.server_port()),
             "python": sys.version.split()[0],
@@ -2108,7 +2243,7 @@ class Handler(BaseHTTPRequestHandler):
         page = (ABOUT_TEMPLATE
                 .replace("%%BODY%%", items)
                 .replace("%%ACTIONS%%", section_buttons("about", lan_base=self.lan_base()))
-                .replace("%%UPLOAD%%", "/")
+                .replace("%%UPLOAD%%", "")
                 .replace("%%NAME%%", "About"))
         return self.send_html(page, "myFTP - About")
 
@@ -2147,7 +2282,7 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%NAME%%", html.escape(urllib.parse.quote(selected)))
                 .replace("%%SELECTED%%", html.escape(selected or "no log file"))
                 .replace("%%ACTIONS%%", section_buttons("logs", lan_base=self.lan_base()))
-                .replace("%%UPLOAD%%", "/"))
+                .replace("%%UPLOAD%%", ""))
         return self.send_html(page, "myFTP - Debug logs")
 
     def resolve_log_file(self, name):
@@ -2239,29 +2374,38 @@ class Handler(BaseHTTPRequestHandler):
                 download=bool((flags.get("download") or [""])[0]),
                 files=bool((flags.get("files") or [""])[0]))
 
-        full = self.resolve(self.path)
-        if full is None:
-            return self.send_error(403, "Forbidden")
+        # Browsers ask for a favicon, and every page uses it as its logo; it
+        # is an app asset, so it is served before any folder lookup.
         if self.path.rstrip("/").endswith("/favicon.ico") or \
                 os.path.basename(url_path).lower() == "my-ftp.ico":
-            # Browsers ask for a favicon, and the pages use it as their logo.
             if os.path.isfile(APP_ICON):
                 return self.send_file(APP_ICON)
+            return self.send_error(404, "Not found")
+
+        rel, full = self.split_url(self.path)
+        if rel is None:
+            return self.send_error(403, "Forbidden")
+        if full is None:
+            # the home page: the list of served folders
+            return self.send_listing(None, "")
         if os.path.isdir(full):
             url_path = urllib.parse.urlsplit(self.path).path
             if (urllib.parse.parse_qs(
                     urllib.parse.urlsplit(self.path).query,
                     keep_blank_values=True).get("zip")):
                 # download the whole folder as a zip archive
-                return self.send_folder_zip(full)
-            if not url_path.endswith("/"):
+                return self.send_folder_zip(full, rel)
+            if url_path and not url_path.endswith("/"):
                 self.send_response(302)
-                self.send_header("Location", link_for(
-                    os.path.relpath(full, self.root), trailing_slash=True))
+                self.send_header("Location", link_for(rel, trailing_slash=True))
                 self.end_headers()
                 return
-            return self.send_listing(full, url_path)
+            return self.send_listing(full, rel)
         if not os.path.isfile(full):
+            # a folder that is simply not mounted reads as "not available"
+            name = rel.split("/", 1)[0]
+            if name in SHARES and rel == name:
+                return self.send_listing(full, rel, unavailable=True)
             return self.send_error(404, "Not found")
 
         # ?raw=1 serves the file itself (used inside the viewer page).
@@ -2277,15 +2421,14 @@ class Handler(BaseHTTPRequestHandler):
         # ?meta=1 answers the details panel instead of showing the viewer.
         if (query.get("meta") or [""])[0] == "1":
             return self.send_file_meta(full)
+
         # ?jpg=1 downloads a raw/HEIC/TIFF file as a JPEG.
         if (query.get("jpg") or [""])[0] == "1":
             return self.send_jpeg(full)
 
-
         # PDFs render in-page with PDF.js on every device, so no client gets
         # redirected away to the native viewer.
-        rel = os.path.relpath(full, self.root)
-        return self.send_viewer(rel)
+        return self.send_viewer(rel, full)
 
     # ---- debug logging -------------------------------------------------
     def log_request(self, code="-", size="-"):
@@ -2337,18 +2480,22 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _do_post(self):
-        """Upload a file to <shared root>/SHARED/<relative path>.
+        """Upload a file to <viewed folder>/SHARED/<relative path>.
 
-        The destination is always the SHARED folder of the folder being
-        served, no matter which folder the upload was started from.
+        The destination is the SHARED folder of the folder the upload was
+        started from - which, with several served folders, is the SHARED
+        folder of that folder.
         """
         split = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(split.query)
         if not (query.get("share") or [""])[0]:
             return self.send_json(400, {"error": "missing ?share=<path>"})
 
-        share_dir = os.path.normpath(os.path.join(self.root, SHARE_DIR_NAME))
-        if not share_dir.startswith(self.root + os.sep):
+        _, base = self.split_url(self.path)
+        if base is None:
+            return self.send_json(400, {"error": "open a folder first"})
+        share_dir = os.path.normpath(os.path.join(base, SHARE_DIR_NAME))
+        if share_dir != base and not share_dir.startswith(base + os.sep):
             return self.send_json(403, {"error": "forbidden"})
 
         dest = safe_upload_path(share_dir, (query.get("share") or [""])[0])
@@ -2385,7 +2532,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return self.send_json(400, {"error": "incomplete upload"})
 
-        rel = os.path.relpath(dest, self.root).replace(os.sep, "/")
+        rel = self.rel_of(dest)
         self.send_json(200, {"ok": True, "path": rel, "size": written})
 
 
@@ -2466,9 +2613,16 @@ class Server(ThreadingHTTPServer):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Serve a local folder with in-browser media previews.")
-    parser.add_argument("folder", nargs="?", default=".",
-                        help="Folder to share (default: current directory)")
+        description="Serve local folders with in-browser media previews.")
+    parser.add_argument("folder", nargs="?", default=None,
+                        help="Folder to share, named after it (default: the "
+                             "current directory; ignored when --share is used)")
+    parser.add_argument("--share", action="append", default=[],
+                        metavar="NAME=PATH",
+                        help="Serve PATH under the name NAME; repeat for more "
+                             "folders")
+    parser.add_argument("--shares", metavar="FILE", default=None,
+                        help="JSON file of {name: path} pairs to serve")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8999, help="Port (default: 8999)")
@@ -2479,9 +2633,42 @@ def main():
                              "next to serve.py, or 'none' to disable)")
     args = parser.parse_args()
 
-    root = os.path.abspath(os.path.expanduser(args.folder))
-    if not os.path.isdir(root):
-        sys.exit(f"error: '{args.folder}' is not a directory")
+    shares = {}
+    if args.shares:
+        try:
+            with open(args.shares, "r", encoding="utf-8") as f:
+                shares = json.load(f)
+        except (OSError, ValueError) as exc:
+            sys.exit(f"error: could not read {args.shares}: {exc}")
+        if not isinstance(shares, dict):
+            sys.exit(f"error: {args.shares} must map names to folder paths")
+    for entry in args.share:
+        name, sep, path = entry.partition("=")
+        if not sep or not name or not path:
+            sys.exit(f"error: --share expects NAME=PATH, got '{entry}'")
+        shares[name] = path
+    if not shares:
+        folder = os.path.abspath(os.path.expanduser(
+            args.folder or "."))
+        shares[os.path.basename(folder) or "folder"] = folder
+
+    for name, path in list(shares.items()):
+        real = os.path.abspath(os.path.expanduser(path))
+        # names are unique per folder, each one its own top level URL
+        shares[name] = real
+    if len(set(n.lower() for n in shares)) != len(shares):
+        sys.exit("error: served folder names must be unique")
+    SHARES.update(shares)
+    SHARE_LOOKUP.update({name.lower(): name for name in shares})
+
+    # A folder that is not there right now (an unplugged drive) still gets
+    # served: it shows on the home page marked "not available" and opens as
+    # an "not available" page, so nothing has to be reconfigured when the
+    # drive comes back.
+    for name, path in SHARES.items():
+        if not os.path.isdir(path):
+            print("warning: /%s -> %s is not available (missing folder)"
+                  % (name, path))
 
     log_path = None
     if args.log.strip().lower() != "none":
@@ -2496,7 +2683,6 @@ def main():
                  f"       Close it (or run stop.bat, or pick --port N), then run again.\n"
                  f"       Use --force only if you know it is not a serve.py instance.")
 
-    Handler.root = root
     try:
         server = Server((args.host, args.port), Handler)
     except OSError as exc:
@@ -2504,7 +2690,12 @@ def main():
 
     addresses = [f"http://127.0.0.1:{args.port}/"] + [
         f"http://{ip}:{args.port}/" for ip in lan_addresses(args.port)]
-    print(f"Serving  {root}")
+    if len(SHARES) == 1:
+        print(f"Serving  {list(SHARES.values())[0]}")
+    else:
+        print("Serving")
+        for name, path in SHARES.items():
+            print(f"  /{name}  ->  {path}")
     for url in addresses:
         print(f"  {url}")
     if len(addresses) == 1:
@@ -2514,8 +2705,9 @@ def main():
         print(f"Debug log: {log_path}\n")
 
     if LOG.handlers:
-        LOG.info("Started serving %s on %s (pid %d)", root, ", ".join(addresses),
-                 os.getpid())
+        LOG.info("Started serving %s on %s (pid %d)",
+                 ", ".join("/%s->%s" % kv for kv in SHARES.items()),
+                 ", ".join(addresses), os.getpid())
 
     try:
         server.serve_forever()

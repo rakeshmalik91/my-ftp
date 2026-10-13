@@ -46,6 +46,38 @@ networks.
 
 ## The web interface
 
+### Served folders
+
+Any number of folders can be served at once. Each one gets a **unique name**
+and shows up as its own top level in the browser:
+
+```
+Home / Photos / 2026-03-14 Baratang / DSC02670.ARW
+```
+
+`Home` is the folder list itself - one big card per served folder, named after
+the name you gave it, showing its path and with its own icon (a desktop
+computer) so it reads as a served folder rather than an ordinary subfolder.
+The same mark shows next to its name in the breadcrumbs. The cards are not
+grouped by date, and an unavailable folder is dimmed with `not available`
+instead of its path. Configure the list in the tray app's **Preferences** window
+(a row per folder: name + path, with Add/Remove) or on the command line:
+
+```
+python scripts\serve.py --share Photos="D:\Pictures" --share Docs="D:\Docs"
+python scripts\serve.py --shares shares.json          # {"Photos": "D:\\Pictures"}
+python scripts\serve.py "D:\Downloads"                 # one folder, named Downloads
+```
+
+Names only matter as URLs: the files stay exactly where they are. Uploads land
+in the `SHARED` folder of the folder you are viewing, and an old single-folder
+`tray-config.json` is picked up as one folder named after it.
+
+A folder whose drive is not connected right now is **kept and shown as
+unavailable**: it stays in the list greyed out with a `not available` note, and
+opening it shows a short message instead of an error. Nothing has to be
+reconfigured - it comes back on its own when the drive is mounted again.
+
 ### Header
 
 Every page has one header row. On a folder or file page it holds a **back**
@@ -55,15 +87,18 @@ the right, a compact sort control, the folder download and the dialog buttons:
 
 | Button | What it does |
 | --- | --- |
-| Breadcrumbs | `Home / MANGA / One Piece` - click any part to jump there |
+| Breadcrumbs | `Home / Photos / 2026 / IMG_1234.ARW` - click any part to jump there |
 | Sort | `Name / Size / Date` picker plus an arrow to reverse the order |
-| Download | downloads the whole folder as a `.zip` |
+| Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder) |
 | About | opens a popup with version, served folder, address, Python and licence |
 | Logs | opens a popup with the rolling log files (see below) |
-| Share | opens a dialog to upload files or a folder to `<root>\SHARED\` |
+| Share | opens a dialog to upload files or a folder to `<viewed folder>\SHARED\` |
 
 File pages use the same breadcrumbs, with the file itself as the last crumb
-(prefixed by its type icon), plus Open (PDFs) and Download at the right.
+(prefixed by its type icon), plus Open (PDFs) and Download at the right. A
+camera raw, HEIC or TIFF image also gets **Save as JPG**, which downloads the
+same JPEG the viewer shows (the preview embedded in the raw file, at full
+size) - the quality a raw file can give without a raw engine.
 
 The header is **always visible**: on folder, About and Logs pages it stays fixed
 while the content scrolls underneath it, and on media pages (video, PDF) the
@@ -118,7 +153,8 @@ keys and press Enter, or use the pane's **Open** button.
 
 The **Details** button in the header (clipboard icon) opens a pane next to the
 listing that shows the selected file's name, type, size, created/modified
-dates, path and a preview.
+dates, path and a preview. Under it sit the **Open**, **Download** and - for
+camera raw, HEIC and TIFF files only - **Save as JPG** buttons.
 The preview draws images, video with controls, audio, and the **first page of a
 PDF** (rendered with the bundled PDF.js, with the page count listed alongside
 the metadata). One small `?meta=1` JSON request per file adds the media
@@ -166,6 +202,10 @@ decoded once. The viewer page itself sends one small request per image, which
 is what keeps a folder of 50 MB raw files light. Without Pillow or ffmpeg a
 raw file shows the viewer's "cannot be displayed" note and the details pane
 falls back to the type icon, but the sensor size and EXIF rows still appear.
+
+Raw, HEIC and TIFF files can also be **saved as JPEG** - the header's
+`Save as JPG` button (or the same button in the details pane) hands out the
+full-size preview JPEG as `NAME.jpg`.
 
 ### Text files
 
@@ -283,7 +323,7 @@ Both are created on first use and git-ignored.
 
 | File | Used by | Contents |
 | --- | --- | --- |
-| `assets\tray-config.json` | `tray.pyw` | folder, host, port, autostart, open-on-start |
+| `assets\tray-config.json` | `tray.pyw` | served folders (`shares`: name + path pairs), host, port, autostart, open-on-start |
 | `assets\view-config.json` | `serve.py` | remembered listing sort |
 
 `serve.py` can be started twice - a second instance refuses to start when the
@@ -291,8 +331,8 @@ port is busy instead of silently stealing it (`--force` to override).
 
 ## Notes
 
-- Directory traversal is blocked: nothing outside the shared folder is
-  reachable.
+- Directory traversal is blocked: nothing outside every served folder is
+  reachable, and each served folder only ever sees its own files.
 - HTTP range requests are supported, so video seeking and PDF scrolling work.
 - HTML pages are served with `Cache-Control: no-store`, so edits show up on the
   next reload.

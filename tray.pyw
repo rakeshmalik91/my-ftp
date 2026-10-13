@@ -41,8 +41,11 @@ ICON_FILE = os.path.join(ASSETS_DIR, "my-ftp.ico")
 TRAY_LOG = os.path.join(LOG_DIR, "tray-debug.log")
 LOG_BACKUPS = 3  # days of logs kept
 
+DEFAULT_FOLDER = "D:\\Downloads"
+
 DEFAULT_CONFIG = {
-    "folder": "D:\\Downloads",
+    "shares": [],             # [{"name": ..., "path": ...}, ...]
+    "folder": None,           # older single-folder config, merged into shares
     "host": "0.0.0.0",
     "port": 8999,
     "autostart": False,
@@ -95,15 +98,46 @@ QMenu = QtWidgets.QMenu
 QMessageBox = QtWidgets.QMessageBox
 QPixmap = QtGui.QPixmap
 QPushButton = QtWidgets.QPushButton
+QScrollArea = QtWidgets.QScrollArea
 QSpinBox = QtWidgets.QSpinBox
 QSystemTrayIcon = QtWidgets.QSystemTrayIcon
 QVBoxLayout = QtWidgets.QVBoxLayout
+QWidget = QtWidgets.QWidget
 Qt = QtCore.Qt
 
 
 # --------------------------------------------------------------------------
 # configuration and logging
 # --------------------------------------------------------------------------
+
+def normalize_shares(shares, fallback_path=None):
+    """Clean a [{name, path}] list: names unique, paths never empty."""
+    out, seen = [], set()
+    for item in (shares or []):
+        if isinstance(item, str):
+            name, sep, path = item.partition("=")
+            if not sep:
+                path, name = item, ""
+        else:
+            name = str((item or {}).get("name") or "")
+            path = str((item or {}).get("path") or "")
+        name, path = name.strip(), path.strip().strip('"')
+        if not path:
+            continue
+        if not name:
+            name = os.path.basename(path.rstrip("\\/")) or "folder"
+        base = name
+        count = 2
+        while name.lower() in seen:
+            name = "%s%d" % (base, count)
+            count += 1
+        seen.add(name.lower())
+        out.append({"name": name, "path": path})
+    if not out and fallback_path:
+        name = os.path.basename(fallback_path.rstrip("\\/")) or "folder"
+        out.append({"name": name, "path": fallback_path})
+    return out
+
 
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
@@ -115,6 +149,8 @@ def load_config():
                 cfg[key] = stored[key]
     except (OSError, ValueError):
         pass
+    cfg["shares"] = normalize_shares(cfg.get("shares"),
+                                     cfg.get("folder") or DEFAULT_FOLDER)
     try:
         cfg["port"] = int(cfg["port"])
     except (TypeError, ValueError):
@@ -224,7 +260,7 @@ def startup_lnk():
     return os.path.join(base, "my-ftp-tray.lnk")
 
 
-def set_autostart(enabled, folder, parent=None):
+def set_autostart(enabled, config, parent=None):
     lnk = startup_lnk()
     if not enabled:
         try:
@@ -242,18 +278,21 @@ def set_autostart(enabled, folder, parent=None):
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     if not os.path.isfile(pythonw):
         pythonw = sys.executable
+    args = ' '.join('--share "%s=%s"' % (share["name"], share["path"])
+                    for share in config.get("shares") or [])
+    args += ' --host %s --port %s' % (config["host"], config["port"])
     script = (
         "$ErrorActionPreference = 'Stop'; "
         "$sh = New-Object -COMObject WScript.Shell; "
         "$sc = $sh.CreateShortcut('%s'); "
         "$sc.TargetPath = '%s'; "
-        "$sc.Arguments = '\"%s\" \"%s\"'; "
+        "$sc.Arguments = '\"%s\" %s'; "
         "$sc.WorkingDirectory = '%s'; "
         "$sc.Description = 'my-ftp tray server'; "
         "$sc.Save();" % (lnk.replace("'", "''"),
                          pythonw.replace("'", "''"),
                          os.path.abspath(__file__).replace("'", "''"),
-                         folder.replace("'", "''"),
+                         args,
                          SCRIPT_DIR.replace("'", "''")))
     try:
         run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy",
@@ -283,22 +322,48 @@ def warn(parent, text, title="my-ftp"):
 # --------------------------------------------------------------------------
 
 class PreferencesDialog(QDialog):
+    """Folder list (name -> folder), port and startup settings.
+
+    Each row is one served folder: the name becomes its top level in the web
+    UI, so every row needs both a name and a folder.
+    """
+
     def __init__(self, config, autostart_on, parent=None):
         super().__init__(parent)
         self.setWindowTitle("my-ftp preferences")
         self.setWindowIcon(tray_icon())
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(620)
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        layout.setSpacing(8)
 
-        self.folder_edit = QLineEdit(config["folder"])
-        browse = QPushButton("Browse...")
-        browse.clicked.connect(self.browse)
-        folder_row = QHBoxLayout()
-        folder_row.addWidget(self.folder_edit, 1)
-        folder_row.addWidget(browse)
-        form.addRow("Served folder:", folder_row)
+        self.rows = []
+        picker = QVBoxLayout()
+        # fixed spacing: rows are packed at the top instead of being stretched
+        # apart by whatever height the scroll area happens to have
+        picker.setSpacing(6)
+        picker.setContentsMargins(0, 0, 0, 0)
+        self.picker = picker
+        for share in config["shares"]:
+            picker.addLayout(self._share_row(share["name"], share["path"]))
+        picker.addStretch(1)
+
+        add_row = QPushButton("Add folder")
+        add_row.clicked.connect(self.add_share)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setMinimumHeight(120)
+        scroll.setMaximumHeight(220)
+        holder = QWidget()
+        holder.setLayout(picker)
+        scroll.setWidget(holder)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(8)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.addRow("Served folders:", scroll)
+        form.addRow("", add_row)
 
         self.port_spin = QSpinBox()
         self.port_spin.setRange(1, 65535)
@@ -316,15 +381,99 @@ class PreferencesDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def browse(self):
+    ROW_HEIGHT = 26                 # one even height for every row
+
+    @staticmethod
+    def folder_name(path):
+        """The name a folder gets by default: its own folder name."""
+        path = path.strip().strip('"').rstrip("\\/")
+        return os.path.basename(path) or path
+
+    def _share_row(self, name="", path=""):
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.setContentsMargins(0, 0, 0, 0)
+        name_edit = QLineEdit(name)
+        name_edit.setPlaceholderText("Name (shown in the breadcrumb)")
+        name_edit.setMaximumWidth(180)
+        name_edit.setFixedHeight(self.ROW_HEIGHT)
+        path_edit = QLineEdit(path)
+        path_edit.setPlaceholderText("Folder path")
+        path_edit.setFixedHeight(self.ROW_HEIGHT)
+        state = QLabel()
+        state.setFixedWidth(74)
+        state.setFixedHeight(self.ROW_HEIGHT)
+        browse = QPushButton("Browse...")
+        browse.setFixedHeight(self.ROW_HEIGHT)
+        browse.clicked.connect(
+            lambda: self.browse(path_edit, name_edit))
+        remove = QPushButton("Remove")
+        remove.setFixedHeight(self.ROW_HEIGHT)
+        remove.clicked.connect(lambda: self.remove_row(row, name_edit, path_edit))
+        row.addWidget(name_edit)
+        row.addWidget(path_edit, 1)
+        row.addWidget(state)
+        row.addWidget(browse)
+        row.addWidget(remove)
+        self.rows.append((row, name_edit, path_edit, state))
+        # a drive that is not connected is kept, only flagged
+        path_edit.textChanged.connect(
+            lambda: self._row_state(path_edit, state, name_edit))
+        self._row_state(path_edit, state, name_edit)
+        return row
+
+    def _row_state(self, path_edit, state, name_edit=None):
+        """Show whether a folder path is reachable right now, and fill in an
+        empty name with the folder's own name."""
+        path = path_edit.text().strip()
+        if not path:
+            state.setText("")
+            state.setStyleSheet("")
+            return
+        if name_edit is not None and not name_edit.text().strip():
+            name_edit.setText(self.folder_name(path))
+        if os.path.isdir(path):
+            state.setText("available")
+            state.setStyleSheet("color:#4ade80;")
+        else:
+            state.setText("unavailable")
+            state.setStyleSheet("color:#e05252;")
+
+    def add_share(self):
+        row = self._share_row()
+        # new rows go above the trailing stretch, so spacing stays fixed
+        self.picker.insertLayout(max(0, len(self.rows) - 1), row)
+        row.itemAt(1).widget().setFocus()
+
+    def remove_row(self, row, name_edit, path_edit):
+        keep = [item for item in self.rows
+                if name_edit not in item and path_edit not in item]
+        self.rows = keep
+        while row.count():
+            item = row.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.setParent(None)
+        self.picker.removeItem(row)     # the row itself goes too, gap and all
+
+    def browse(self, path_edit, name_edit=None):
         folder = QFileDialog.getExistingDirectory(
-            self, "Select the folder to serve", self.folder_edit.text())
-        if folder:
-            self.folder_edit.setText(folder)
+            self, "Select the folder to serve", path_edit.text())
+        if not folder:
+            return
+        path_edit.setText(folder)
+        if name_edit is not None:
+            # picking a folder names the row after it
+            name_edit.setText(self.folder_name(folder))
 
     def values(self):
         return {
-            "folder": self.folder_edit.text().strip(),
+            "shares": [
+                {"name": name_edit.text().strip(),
+                 "path": path_edit.text().strip()}
+                for _, name_edit, path_edit, _state in self.rows
+                if name_edit.text().strip() and path_edit.text().strip()
+            ],
             "port": int(self.port_spin.value()),
             "autostart": self.autostart_box.isChecked(),
         }
@@ -395,8 +544,9 @@ class TrayApp(QSystemTrayIcon):
     # ---- helpers -------------------------------------------------------
     def _tip(self):
         state = "running" if self.running else "stopped"
-        return "my-ftp %s - %s:%s" % (state, self.config["folder"],
-                                      self.config["port"])
+        names = ", ".join(share["name"] for share in self.config["shares"]) \
+            or "(no folders)"
+        return "my-ftp %s - %s (port %s)" % (state, names, self.config["port"])
 
     @property
     def running(self):
@@ -445,12 +595,18 @@ class TrayApp(QSystemTrayIcon):
         if not os.path.isfile(SERVE_PY):
             self.notify("serve.py was not found next to tray.pyw", True)
             return False
+        if not self.config["shares"]:
+            self.notify("Add a folder in Preferences first", True)
+            return False
         if self.port_busy():
             self.notify("Port %d is already in use by another server."
                         % self.config["port"], True)
             return False
-        cmd = [sys.executable, SERVE_PY, self.config["folder"],
-               "--host", self.config["host"], "--port", str(self.config["port"])]
+        cmd = [sys.executable, SERVE_PY]
+        for share in self.config["shares"]:
+            cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
+        cmd += ["--host", self.config["host"],
+                "--port", str(self.config["port"])]
         try:
             self.proc = subprocess.Popen(
                 cmd, cwd=SCRIPT_DIR,
@@ -461,8 +617,10 @@ class TrayApp(QSystemTrayIcon):
             self.proc = None
             return False
         if announce:
+            names = ", ".join("/" + share["name"]
+                              for share in self.config["shares"])
             self.notify("Serving %s on port %d"
-                        % (self.config["folder"], self.config["port"]))
+                        % (names, self.config["port"]))
         if self.config.get("openOnStart"):
             self.open_browser()
         self._after_state_change()
@@ -488,8 +646,10 @@ class TrayApp(QSystemTrayIcon):
     def restart_app(self):
         """Restart the whole tray app: stop this instance, launch a fresh one."""
         save_config(self.config)
-        cmd = [sys.executable, os.path.abspath(__file__), self.config["folder"],
-               "--host", self.config["host"], "--port", str(self.config["port"])]
+        cmd = [sys.executable, os.path.abspath(__file__)]
+        for share in self.config["shares"]:
+            cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
+        cmd += ["--host", self.config["host"], "--port", str(self.config["port"])]
         try:
             subprocess.Popen(cmd, cwd=SCRIPT_DIR,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -516,21 +676,42 @@ class TrayApp(QSystemTrayIcon):
         if dialog.exec() != QDialog.Accepted:
             return
         new = dialog.values()
-        folder = new["folder"]
-        if not os.path.isdir(folder):
-            warn(None, "Folder does not exist: %s" % folder)
+        shares = normalize_shares(new["shares"])
+        if not shares:
+            warn(None, "Add at least one folder to serve.")
             return
-        changed = any(new[k] != self.config.get(k) for k in new)
-        self.config.update(new)
+        names = [s["name"].lower() for s in shares]
+        if len(set(names)) != len(names):
+            warn(None, "Each served folder needs a unique name.")
+            return
+        bad = [s["name"] for s in shares
+               if "/" in s["name"] or "\\" in s["name"]]
+        if bad:
+            warn(None, "Folder names cannot contain slashes: %s"
+                 % ", ".join(bad))
+            return
+        # A folder that is not there right now (an unplugged drive) is kept
+        # and shown as unavailable; it starts working when the drive is back.
+        missing = [s["path"] for s in shares if not os.path.isdir(s["path"])]
+        old = {s["name"] + "=" + s["path"] for s in self.config["shares"]}
+        new_keys = {s["name"] + "=" + s["path"] for s in shares}
+        changed = old != new_keys or any(
+            new[k] != self.config.get(k) for k in ("port",))
+        self.config["shares"] = shares
+        self.config.update({k: new[k] for k in ("port", "autostart")})
         if not save_config(self.config):
             self.notify("Could not save tray-config.json", True)
         if new["autostart"] != os.path.exists(startup_lnk()):
-            set_autostart(new["autostart"], self.config["folder"])
+            set_autostart(new["autostart"], self.config)
         if changed and self.running:
             self.restart_app()
         else:
             self._after_state_change()
-        self.notify("Preferences saved")
+        if missing:
+            self.notify("Preferences saved - %d folder(s) unavailable right "
+                        "now: %s" % (len(missing), ", ".join(missing)), True)
+        else:
+            self.notify("Preferences saved")
 
     # ---- about ---------------------------------------------------------
     def show_about(self):
@@ -567,7 +748,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Run serve.py from the Windows system tray.")
     parser.add_argument("folder", nargs="?", default=None,
-                        help="Folder to serve (default: tray-config.json)")
+                        help="Folder to serve, named after it "
+                             "(default: tray-config.json)")
+    parser.add_argument("--share", action="append", default=[],
+                        metavar="NAME=PATH",
+                        help="Serve PATH under NAME; repeat for more folders")
     parser.add_argument("--port", type=int, default=None, help="Port (default 8999)")
     parser.add_argument("--host", default=None, help="Bind address (default 0.0.0.0)")
     args = parser.parse_args(argv)
@@ -579,14 +764,25 @@ def main(argv=None):
         app.setWindowIcon(tray_icon())
 
         config = load_config()
+        # command-line folders override the stored list, otherwise every
+        # restart would append a second copy of each share to the config
+        cli_shares = []
+        for entry in args.share:
+            name, sep, path = entry.partition("=")
+            if sep and name and path:
+                cli_shares.append({"name": name, "path": path})
         if args.folder:
-            config["folder"] = args.folder
+            cli_shares.append({
+                "name": os.path.basename(args.folder.rstrip("\\/"))
+                or "folder",
+                "path": args.folder})
+        if cli_shares:
+            config["shares"] = cli_shares
+        config["shares"] = normalize_shares(config["shares"])
         if args.port:
             config["port"] = args.port
         if args.host:
             config["host"] = args.host
-        if not os.path.isdir(config["folder"]):
-            config["folder"] = DEFAULT_CONFIG["folder"]
         save_config(config)
 
         if not QSystemTrayIcon.isSystemTrayAvailable():

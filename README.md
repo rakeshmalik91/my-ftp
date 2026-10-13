@@ -28,19 +28,23 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
   dimensions, bitrate and codecs for media, dimensions and EXIF (camera,
   lens, ISO, exposure, ...) for images and camera raw files, and PDF page one.
 - **Preview in the browser** - images (JPEG, PNG, animated GIF, WebP, AVIF,
-  camera raw like ARW/DNG/CR2, plus HEIC/TIFF/PSD via Pillow or ffmpeg),
-  video, audio, text and code (detected by content, so `Makefile`, `.env`,
-  `Dockerfile`, ... all open), and PDFs in a bundled PDF.js viewer with
-  page/zoom controls.
+  camera raw like ARW/DNG/CR2, plus HEIC/TIFF/PSD via Pillow or ffmpeg), with
+  a **Save as JPG** button for the raw/HEIC formats, video, audio, text and
+  code (detected by content, so `Makefile`, `.env`, `Dockerfile`, ... all
+  open), and PDFs in a bundled PDF.js viewer with page/zoom controls.
 - **Image viewer** - arrows, keyboard and swipe step through every image in
-  the folder.
+  the folder; wheel, pinch and double click/tap zoom, drag pans.
 - **Video** - custom player with seek bar, volume, speed, subtitles, PiP and
   fullscreen. A sibling `Movie.srt` is loaded automatically. Formats browsers
   cannot play (HEVC/mkv/avi/wmv/flv, or MP4s without a leading `moov`) are
   converted with ffmpeg on the fly.
-- **Share** - upload files or whole folders to `<root>\SHARED\`.
+- **Several folders at once** - each one served under its own name, so the
+  breadcrumbs read `Home / Photos / 2026 / IMG_1234.ARW`
+  (`--share Photos=D:\Pictures --share Docs=D:\Docs`, or a list in the tray
+  app's Preferences).
+- **Share** - upload files or whole folders to `<viewed folder>\SHARED\`.
 - **About / Logs** buttons on every page; rolling logs under `scripts\logs\`.
-- System tray app: start/stop/restart, change folder, preferences, autostart.
+- System tray app: start/stop/restart, folders, preferences, autostart.
 
 ## Layout
 
