@@ -1,7 +1,6 @@
 # myFTP
 
 <img src="assets/icon.png" alt="myFTP" width="96" align="right">
-
 Serve any local folder over HTTP with in-browser previews - videos, images,
 PDFs, music and text files play straight in the browser on your phone, tablet
 or another PC. No uploads, no client software.
@@ -46,11 +45,17 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
 - **About / Logs** buttons on every page; rolling logs under `scripts\logs\`.
 - System tray app: start/stop/restart, folders, preferences, autostart.
 
+## Screenshots
+
+| ss1                                                | ss2                                                | ss3                                                | ss4                                                | ss5                                                |
+| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------|
+| <img src="assets/screenshots/ss1.jpg" width="220"> | <img src="assets/screenshots/ss2.jpg" width="220"> | <img src="assets/screenshots/ss3.jpg" width="220"> | <img src="assets/screenshots/ss4.jpg" width="220"> | <img src="assets/screenshots/ss5.jpg" width="220"> |
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `assets/` | `my-ftp.ico`, `icon.png`, generated config (`view-config.json`, `tray-config.json`) |
+| `assets/` | `my-ftp.ico`, `icon.png`, screenshots, generated config (`view-config.json`, `tray-config.json`) |
 | `scripts/` | `serve.py`, `icon.py` and the rolling logs |
 | `static/` | bundled PDF.js, `pdf-viewer.js`, `video-player.js`, `image-viewer.js`, `share.js` |
 | `docs/` | detailed documentation |
