@@ -25,11 +25,11 @@ single page architecture
 - folder view & common
   - [x] load downscaled images for thumbnails and details panel preview
   - [x] reorder hamburger dropdown: Order by, Download, Upload, Share, Details (Rename to "Show/Hide Details Panel"), Logs, About
-  - [ ] select multiple items with Ctrl or Shift. allow download only selected files
+  - [x] select multiple items with Ctrl or Shift. allow download only selected files
   - [x] on Image folders show a Play Slideshow button in header, on left side of search input.
   - [x] BUG: indent the hamburger menu items visually, icon/text spacing is not uniform
   - [x] only for image folder, show video thumbnail. add some icon overlay on the video thumbnail to distinguish. (server grabs a frame at ?raw=1&frame=1; a play badge sits over the frame)
 
 - test & refactor
   - [ ] harden tests for whole repo
-  - [ ] convert the whole webapp to single page architecture, so that the audio player features can be implemented correctly. (url params should be retained correctly on every state & actions history should be preserved for back/forward)
+  - [x] convert the whole webapp to single page architecture, so that the audio player features can be implemented correctly. (url params should be retained correctly on every state & actions history should be preserved for back/forward)

@@ -154,47 +154,86 @@
      icon enlarged, videos show a frame - nothing mixes small icons with large
      thumbnails. The server scales any image, raw ones included, to a small
      size and pulls a frame for videos, so the tile only has to ask. */
-  function makeThumbs() {
-    var host = document.querySelector(".groups");
-    if (!host) return;
-    Array.prototype.forEach.call(host.querySelectorAll(".grid"), function (g) {
-      g.classList.add("thumbgrid");
-    });
-    Array.prototype.forEach.call(host.querySelectorAll(".tile"), function (tile) {
-      tile.classList.add("thumb");
-      if (tile.getAttribute("data-dir") === "1") {
-        tile.classList.add("folder");      // same square, just the icon
-        return;
-      }
-      var href = tile.getAttribute("href") || "";
-      var kind = tile.getAttribute("data-kind");
-      /* a video's square is one frame the server grabs with ffmpeg */
-      var src = href + (href.indexOf("?") === -1 ? "?" : "&")
-        + (kind === "video" ? "raw=1&frame=1" : "raw=1&scale=0.05");
-      var art = document.createElement("img");
-      art.className = "thumb";
-      art.src = src;
-      art.alt = "";
-      art.loading = "lazy";
-      art.decoding = "async";
-      art.draggable = false;
-      art.onerror = function () {
-        art.hidden = true;                 // the icon shows through instead
-      };
-      var ticon = tile.querySelector(".ticon");
-      tile.insertBefore(art, ticon);
-      /* a play badge over the frame tells a video apart from a picture at a
-         glance, which one still frame on its own does not */
-      if (kind === "video") {
-        var badge = document.createElement("span");
-        badge.className = "vbadge";
-        badge.setAttribute("aria-hidden", "true");
-        badge.innerHTML = "&#9654;";
-        tile.appendChild(badge);
-      }
-    });
-    document.dispatchEvent(new CustomEvent("folder-thumbed"));
-    }
+   function makeThumbs() {
+     var host = document.querySelector(".groups");
+     if (!host) return;
+     Array.prototype.forEach.call(host.querySelectorAll(".grid"), function (g) {
+       g.classList.add("thumbgrid");
+     });
+     var jobs = [];
+     Array.prototype.forEach.call(host.querySelectorAll(".tile"), function (tile) {
+       tile.classList.add("thumb");
+       if (tile.getAttribute("data-dir") === "1") {
+         tile.classList.add("folder");      // same square, just the icon
+         return;
+       }
+       var href = tile.getAttribute("href") || "";
+       var kind = tile.getAttribute("data-kind");
+       /* each square is fitted to a fixed box: served whole if already small,
+          capped otherwise, never a hazy percentage of a real photo. A video's
+          square is one frame the server grabs with ffmpeg. */
+       var src = href + (href.indexOf("?") === -1 ? "?" : "&")
+         + (kind === "video" ? "raw=1&frame=1" : "raw=1&thumb=1");
+       var art = document.createElement("img");
+       art.className = "thumb";
+       art.alt = "";
+       art.decoding = "async";
+       art.draggable = false;
+       art.hidden = true;                   // shown once its pixels arrive
+       var ticon = tile.querySelector(".ticon");
+       tile.insertBefore(art, ticon);
+       tile.classList.add("pending");
+       jobs.push({ art: art, src: src, tile: tile });
+       /* a play badge over the frame tells a video apart from a picture at a
+          glance, which one still frame on its own does not */
+       if (kind === "video") {
+         var badge = document.createElement("span");
+         badge.className = "vbadge";
+         badge.setAttribute("aria-hidden", "true");
+         badge.innerHTML = "&#9654;";
+         tile.appendChild(badge);
+       }
+     });
+     /* Load the thumbnails a whole batch at a time. A folder of hundreds of
+        images used to open as many connections as there are tiles, which, with
+        the browser's per-host connection cap, starved the app's own navigation
+        fetch (clicking a folder or a crumb did nothing). Loading 100 at a time
+        bounds how many run together and starts the next batch only once this
+        one is done, so thrashing still fills in quickly. */
+     var BATCH = 100, at = 0;
+     host.setAttribute("data-thumbs", "loading");
+     function loadBatch() {
+       if (at >= jobs.length) {
+         host.removeAttribute("data-thumbs");
+         var leftover = host.querySelectorAll(".tile.pending");
+         for (var i = 0; i < leftover.length; i++)
+           leftover[i].classList.remove("pending");
+         return;
+       }
+       var end = Math.min(at + BATCH, jobs.length);
+       var remaining = end - at;
+       var start = at;
+       at = end;                         // advance; the next batch waits below
+       for (var k = start; k < end; k++) {
+         (function (job) {
+           job.art.onload = function () {
+             job.art.hidden = false;
+             job.tile.classList.remove("pending");
+             if (--remaining === 0) loadBatch();
+           };
+           job.art.onerror = function () {
+             job.art.hidden = true;
+             job.tile.classList.remove("pending");
+             if (--remaining === 0) loadBatch();
+           };
+           job.art.src = job.src;
+         }(jobs[k]));
+       }
+     }
+     loadBatch();
+     document.dispatchEvent(new CustomEvent("folder-thumbed"));
+     }
+
 
     var cached = read();
     if (cached) {

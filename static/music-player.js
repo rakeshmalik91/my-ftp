@@ -197,6 +197,18 @@
     });
   }
 
+  /* Everything played so far: the full length of the tracks before this one
+     plus how far into the current track playback has reached. */
+  function elapsedSeconds() {
+    var known = durations();
+    var e = 0;
+    for (var j = 0; j < at; j++) e += (known[order[j]] || 0);
+    var cur = known[order[at]] || 0;
+    var pos = (audio && isFinite(audio.currentTime)) ? audio.currentTime : 0;
+    e += (cur ? Math.min(pos, cur) : pos);
+    return e;
+  }
+
   function showTotal() {
     if (!total) return;
     var known = durations();
@@ -204,8 +216,10 @@
     var missing = known.filter(function (d) { return !d; }).length;
     var parts = [];
     if (sum > 0) {
-      parts.push(fmtClock(sum));
-      if (missing) parts.push("of " + tracks.length + " tracks");
+      // "1h 10m of 3h 15m", with the track count only when runtimes are
+      // still arriving
+      parts.push(fmtClock(elapsedSeconds()) + " of " + fmtClock(sum)
+                 + (missing ? " (" + tracks.length + " tracks)" : ""));
     } else if (tracks.length) {
       parts.push(tracks.length + " tracks");
     }
@@ -709,6 +723,8 @@
     setPlaybackState(false);
     writeState();
   });
+  /* the "X of Y" playlist line tracks how far in playback has reached */
+  audio.addEventListener("timeupdate", showTotal);
 
   /* ---- visualizer ------------------------------------------------------
      The playing element is never routed through Web Audio. Routing it was
@@ -725,7 +741,8 @@
      path, and survives whatever the context does. */
   var canvas = document.getElementById("mp-vis");
   var AudioCtx = window.AudioContext || window.webkitAudioContext;
-  var audioCtx = null, analyser = null, freq = null, frame = null, twin = null;
+  var audioCtx = null, analyser = null, freq = null, frame = null;
+  var twin = null, srcNode = null;
   /* a level meter: green at the bottom, yellow in the middle, red on top */
   var METER = ["#22c55e", "#eab308", "#ef4444"];
 
@@ -772,60 +789,66 @@
     }
   }
 
-  /* The twin follows the playing element, in position and in life: it is only
-     ever a source of samples, so losing it must never affect the sound. */
-  function syncTwin() {
-    if (!twin) return false;
-    if (twin.src !== audio.src) twin.src = audio.src;
-    if (Math.abs(twin.currentTime - audio.currentTime) > 0.35) {
-      try { twin.currentTime = audio.currentTime; } catch (err) {}
-    }
-    if (twin.paused && !audio.paused) {
-      twin.play().catch(function () {});
-    } else if (!twin.paused && audio.paused) {
-      twin.pause();
-    }
+  /* A fresh twin of the current file feeds the analyser while the playing
+     element stays on the browser's own media path. It stays unmuted - a muted
+     element routes silence - and is made inaudible by a zero gain after the
+     tap, so the meter has real data and the speakers have nothing.
+
+     The twin is rebuilt every time a track starts: on a brand-new element
+     WebKit only feeds the analyser once that twin is actually playing, which
+     is why a shuffled first track sat blank until the next song swapped the
+     source in. Rebuilding on every play makes the first track take the exact
+     path that already worked for the rest of the queue. */
+  function makeAnalyser() {
+    if (analyser || !audioCtx) return !!analyser;
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.75;
+    freq = new Uint8Array(analyser.frequencyBinCount);
     return true;
   }
 
-  function ensureTwin() {
-    if (twin) return true;
-    if (!audio.src) return false;
-    twin = new Audio();
-    twin.preload = "auto";
-    twin.volume = 1;                    // muted would route silence
-    twin.muted = false;
-    twin.src = audio.src;
-    twin.addEventListener("ended", function () {
-      if (!audio.paused) twin.currentTime = 0;
-    });
-    return true;
+  function dropTwin() {
+    if (srcNode) { try { srcNode.disconnect(); } catch (err) {} srcNode = null; }
+    if (twin) {
+      try { twin.pause(); } catch (err) {}
+      twin = null;
+    }
   }
 
-  /* The graph is wired only while the context is really running: a suspended
-     context gives the analyser nothing. */
-  function wireAnalyser() {
-    if (analyser || !audioCtx || audioCtx.state !== "running") return false;
-    if (!ensureTwin()) return false;
+  function rebuildTwin() {
+    if (!audioCtx || audioCtx.state !== "running" || !audio.src) return false;
+    if (!makeAnalyser()) return false;
+    if (twin && twin.src === audio.src) {
+      /* same track (a pause then resume): keep the existing tap, just keep
+         the twin playing and the loop running */
+      if (!frame) drawBars();
+      if (!audio.paused && twin.paused) twin.play().catch(function () {});
+      return true;
+    }
+    dropTwin();                          // a new track: a new twin and tap
     try {
+      twin = new Audio();
+      twin.preload = "auto";
+      twin.volume = 1;                   // muted would route silence
+      twin.muted = false;
+      twin.src = audio.src;
       var node = audioCtx.createMediaElementSource(twin);
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.75;
-      freq = new Uint8Array(analyser.frequencyBinCount);
       node.connect(analyser);
       /* the twin's own way out is silent: the meter taps before the gain */
       var mute = audioCtx.createGain();
       mute.gain.value = 0;
       node.connect(mute);
       mute.connect(audioCtx.destination);
+      srcNode = node;
     } catch (err) {
-      analyser = null;                  // no graph, no bars, sound stays put
+      twin = null;
+      srcNode = null;                    // no graph, no bars, sound stays put
       return false;
     }
     sizeCanvas();
     if (!frame) drawBars();
-    syncTwin();
+    if (!audio.paused) twin.play().catch(function () {});
     return true;
   }
 
@@ -835,17 +858,23 @@
     if (!audioCtx) {
       audioCtx = new AudioCtx();
       /* Only for tests: lets a test suspend the context the way iOS does
-         when the screen dims, without touching the player's own graph. */
+          when the screen dims, without touching the player's own graph. */
       window.__MP_AUDIOCTX = audioCtx;
     }
+    var start = function () { rebuildTwin(); ensureLoop(); };
     if (audioCtx.state === "suspended") {
       /* a tap is the only thing that lets iOS start a context, so the graph
          is wired straight from that gesture whenever play left it suspended */
-      audioCtx.resume().then(function () { wireAnalyser(); },
-                             function () {});
+      audioCtx.resume().then(start, function () {});
       return;
     }
-    wireAnalyser();
+    start();
+  }
+
+  /* drawBars reschedules itself and simply no-ops without an analyser, so this
+     only makes sure it is running; it never doubles the loop. */
+  function ensureLoop() {
+    if (!frame) drawBars();
   }
 
   function stopVisualizer() {
@@ -853,20 +882,16 @@
       cancelAnimationFrame(frame);
       frame = null;
     }
+    if (twin && !twin.paused) {
+      try { twin.pause(); } catch (err) {}
+    }
   }
 
-  /* The position is followed, not polled: a seek or a new track moves the
-     twin with the element. */
   audio.addEventListener("play", startVisualizer);
   audio.addEventListener("pause", stopVisualizer);
   audio.addEventListener("ended", stopVisualizer);
   audio.addEventListener("loadedmetadata", function () {
     rememberDuration(current(), audio.duration);
-    syncTwin();
-  });
-  audio.addEventListener("seeked", syncTwin);
-  audio.addEventListener("timeupdate", function () {
-    if (twin && !twin.paused) syncTwin();
   });
   window.addEventListener("resize", function () {
     if (analyser) sizeCanvas();
@@ -882,12 +907,12 @@
     if (!audioCtx || !canvas || canvas.hidden) return;
     if (audioCtx.state === "suspended") {
       audioCtx.resume().then(function () {
-        wireAnalyser();
-        syncTwin();
-        if (!audio.paused && !frame) drawBars();
+        rebuildTwin();
+        ensureLoop();
       }, function () {});
     } else {
-      syncTwin();
+      if (!audio.paused) rebuildTwin();
+      ensureLoop();
     }
   }
 
@@ -910,7 +935,10 @@
       reviveVisualizer();
       return;
     }
-    syncTwin();
+    /* self-heal: if the draw loop or the tap died while music plays, rebuild
+       and restart them even if nothing re-fired the normal events */
+    if (!frame || !analyser || !srcNode) rebuildTwin();
+    ensureLoop();
   }, 1000);
 
   shuffleBtn && shuffleBtn.addEventListener("click", function () {
@@ -986,6 +1014,15 @@
      player. A shuffled queue takes its seed from the URL (or rolls a fresh
      one) and its position is the URL's i. */
   function freshBoot() {
+    /* The shell may have adopted a fresh popup/overlay after navigation (a page
+       loaded without a player builds a host with no overlay, and the next
+       music page's overlay is the real one). Rebind the nodes the controls and
+       the dim backdrop act on, so clicking Shuffle and Play shows the overlay
+       straight away - not only after a full reload. */
+    pop = document.getElementById("music-pop");
+    overlay = document.getElementById("mp-overlay");
+    closeBtn = document.getElementById("music-close");
+    minBtn = document.getElementById("music-min");
     nav = window.MUSIC_NAV;
     tracks = (nav && nav.tracks) ? nav.tracks.slice() : [];
     folderArt = (nav && nav.folderArt) || null;

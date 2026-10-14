@@ -337,6 +337,24 @@ class ImageMetaTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(small))
         self.assertNotEqual(small, path)
 
+    @unittest.skipUnless(serve.pil_image(), "Pillow not installed")
+    def test_native_thumbnail_is_reduced_on_the_server(self):
+        # A full view hands a native image back untouched; a thumbnail must be
+        # reduced on the server, so the browser never pulls the whole photo
+        # into a grid of tiles (which is what used to freeze a big folder).
+        from PIL import Image
+        path = os.path.join(self.root, "photo.jpg")
+        Image.new("RGB", (2000, 1500), (120, 40, 200)).save(
+            path, "JPEG", quality=90)
+        full = serve.scaled_image(path, 1.0)
+        self.assertEqual(full, path)          # viewer: the original, untouched
+        thumb = serve.scaled_image(path, 0.05)
+        self.assertNotEqual(thumb, path)       # thumbnail: a reduced server copy
+        self.assertTrue(os.path.isfile(thumb))
+        self.assertLess(os.path.getsize(thumb), os.path.getsize(path))
+        with Image.open(thumb) as reduced:
+            self.assertLess(reduced.width, 2000 // 4)
+
     def test_meta_is_cached_until_the_file_changes(self):
         path = os.path.join(self.root, "j.jpg")
         with open(path, "wb") as f:
@@ -417,6 +435,73 @@ class ImageDecodeThrottleTests(unittest.TestCase):
             self.assertLessEqual(seen["max"], permits)
         finally:
             shutil.rmtree(root, ignore_errors=True)
+
+
+class ThumbSourceTests(unittest.TestCase):
+    """A RAW thumbnail reads its embedded preview JPEG (ExifTool preferred,
+    the built-in TIFF reader as fallback); anything else is used as itself."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-thumbsrc-")
+        self.arw = os.path.join(self.root, "cam.ARW")
+        with open(self.arw, "wb") as f:
+            f.write(fixtures.raw_with_preview())
+        self.jpg = os.path.join(self.root, "pic.jpg")
+        with open(self.jpg, "wb") as f:
+            f.write(fixtures.tiny_jpeg(400, 300))
+        try:
+            os.makedirs(serve.IMAGE_CACHE_DIR, exist_ok=True)
+        except OSError:
+            pass
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_a_native_image_is_its_own_source(self):
+        self.assertEqual(serve._thumb_source(self.jpg), self.jpg)
+
+    def test_a_raw_file_resolves_to_a_preview_jpeg(self):
+        src = serve._thumb_source(self.arw)
+        # a JPEG on disk (from ExifTool or the built-in reader), not the raw
+        self.assertTrue(src and src.endswith(".jpg") and os.path.isfile(src))
+        with open(src, "rb") as f:
+            self.assertTrue(f.read().startswith(b"\xff\xd8"))
+
+    def test_exiftool_reads_the_preview_directly(self):
+        if not (serve.EXIFTOOL and os.path.exists(serve.EXIFTOOL)):
+            self.skipTest("ExifTool is not installed")
+        data = serve.exiftool_preview(self.arw)
+        self.assertIsNotNone(data)
+        self.assertTrue(data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"))
+
+    def test_exiftool_is_none_when_unavailable(self):
+        saved = serve.EXIFTOOL
+        serve.EXIFTOOL = ""
+        try:
+            self.assertIsNone(serve.exiftool_preview(self.arw))
+        finally:
+            serve.EXIFTOOL = saved
+
+    def test_raw_size_is_the_sensor_size(self):
+        serve.IMAGE_SIZE_CACHE.clear()
+        self.assertEqual(serve.image_size(self.arw), (9504, 6336))
+
+    def test_raw_meta_reports_sensor_size_and_iso(self):
+        serve.IMAGE_CACHE.clear()
+        rows = serve.image_meta(self.arw)["rows"]
+        by = {label: value for label, value in rows}
+        self.assertIn("9504", by["Dimensions"])
+        self.assertEqual(by["ISO"], "800")
+
+    def test_exiftool_meta_reads_exif(self):
+        if not (serve.EXIFTOOL and os.path.exists(serve.EXIFTOOL)):
+            self.skipTest("ExifTool is not installed")
+        serve.EXIFTAG_CACHE.clear()
+        rows = serve.exiftool_meta(self.arw)
+        by = {label: value for label, value in rows}
+        self.assertEqual(by["ISO"], "800")
+        self.assertIn("9504", by["Dimensions"])
+        self.assertEqual(by["Focal length"], "200 mm")
 
 
 class VideoThumbTests(unittest.TestCase):

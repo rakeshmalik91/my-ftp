@@ -66,12 +66,18 @@ hover state and a darker pressed state; disabled rows stay dimmed.
 | --- | --- |
 | Served folders | a row per folder: name + path + a green/red available/unavailable flag + **Browse...**, with **Add folder** and **Remove** |
 | Port | 1-65535 |
+| Uploads folder | where the web app's Share uploads land; blank defaults to `<first served folder>\UPLOADS` |
 | Start with Windows | adds/removes a shortcut in the Startup folder |
 
-Saving restarts the server when a folder or the port changed. Every row needs a
+Saving restarts the server when a folder, the port or the uploads folder
+changed. Every row needs a
 unique, slash-free name and a path; a path that is missing right now - a drive
 that is not connected - is **kept and marked `unavailable`** (red) rather than
 rejected, and the tray notes how many folders are unavailable after saving.
+
+The **Uploads folder** is not a served folder: it is served silently under
+`/__uploads__/` (shown as an "Uploads" tile on the home page) and never appears
+in the served-folder list here or in the web app's About.
 
 `Start with Windows` creates
 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\my-ftp-tray.lnk`

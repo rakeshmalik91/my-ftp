@@ -55,7 +55,26 @@ APP_ICON = os.path.join(ASSETS_DIR, "my-ftp.ico")
 LOG_BACKUPS = 3  # days of logs kept
 APP_VERSION = "1.0"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
-SHARE_DIR_NAME = "SHARED"  # uploads land in <viewed folder>/SHARED/
+# ExifTool (vendored under lib/exif-tools) reads a raw file's embedded preview
+# JPEG reliably across every camera format. It is preferred when present; the
+# built-in TIFF reader below stays as a dependency-free fallback.
+EXIFTOOL = os.path.join(ROOT_DIR, "lib", "exif-tools", "exiftool.exe")
+if not os.path.isfile(EXIFTOOL):
+    EXIFTOOL = shutil.which("exiftool") or ""
+SHARE_DIR_NAME = "UPLOADS"  # default upload folder: <first served>/UPLOADS
+# Every raster the browser wants small - the grid thumbnails, the details-pane
+# preview and the album art - is re-encoded to a JPEG no wider than this box.
+# Small photos keep their pixels (never shrunk) while large ones never stay
+# large, and JPEG keeps the squares light.
+THUMB_WIDTH = 320
+# The upload folder is served under this hidden name and reachable at
+# /__uploads__/ on every page, but it is deliberately absent from the tray's
+# served-folder list and from the home page's served-folder tiles: it is not
+# something the user mounted, it is where uploads land.
+UPLOAD_SHARE_NAME = "__uploads__"
+UPLOADS_LABEL = "Uploads"
+UPLOAD_ICON = "\U0001F4E4"   # 📤 - the send icon, apart from the drive mark
+SERVED_LABEL = "Folders"      # the home-page group of the served folders
 # Bumped whenever the folder classification rules change: the browser keeps
 # each folder's verdict for an hour, and this number is what tells it that the
 # answer it has cached was produced by different rules and must be refetched.
@@ -87,6 +106,11 @@ ART_CACHE = {}
 # moving the files themselves. Filled in main() from --share name=path.
 SHARES = {}                # display name -> absolute folder
 SHARE_LOOKUP = {}          # lower-case name -> display name
+# served folders that are not mounted by the user: the uploads folder. They
+# are reachable like any other share but never listed among the served folders
+# on the home page, in About, or by the tray.
+HIDDEN_SHARES = set()
+UPLOAD_ROOT = None         # absolute path uploads land in (see main())
 # served folders are not ordinary subfolders, so they get their own mark in
 # the listings and the breadcrumbs
 SHARE_ICON = "\U0001F5A5"
@@ -547,17 +571,21 @@ def breadcrumbs(rel):
         sep = '<span class="csep">/</span>'
         for i, piece in enumerate(pieces):
             href = link_for("/".join(pieces[:i + 1]), trailing_slash=True)
+            # the hidden uploads folder reads as "Uploads", not its route name
+            shown = UPLOADS_LABEL if piece == UPLOAD_SHARE_NAME else piece
             # the first level is a served folder, not an ordinary subfolder
-            mark = (f'<span class="cicon">{SHARE_ICON}</span>'
+            mark = (f'<span class="cicon">{UPLOAD_ICON}</span>'
+                    if i == 0 and piece == UPLOAD_SHARE_NAME else
+                    f'<span class="cicon">{SHARE_ICON}</span>'
                     if i == 0 and piece in SHARES else "")
             parts.append(sep)
             if i == len(pieces) - 1:
                 parts.append('<span class="crumb current" '
                              f'aria-current="page">{mark}'
-                             f'{html.escape(piece)}</span>')
+                             f'{html.escape(shown)}</span>')
             else:
                 parts.append(f'<a class="crumb" href="{href}">{mark}'
-                             f'{html.escape(piece)}</a>')
+                             f'{html.escape(shown)}</a>')
     return "".join(parts)
 
 
@@ -1127,6 +1155,11 @@ def exif_size_oriented(ifds, size):
 
 
 def _image_meta(path):
+    if os.path.splitext(path)[1].lower() in RAW_IMAGE_EXTS:
+        rows = exiftool_meta(path)
+        if rows is not None:
+            return {"rows": rows}
+        # ExifTool could not read it: fall through to the built-in reader
     with open(path, "rb") as f:
         head = f.read(256 * 1024)
         ifds = ()
@@ -1194,6 +1227,7 @@ IMAGE_LOCKS_GUARD = threading.Lock()
 IMAGE_SEMAPHORE = threading.BoundedSemaphore(
     max(1, (os.cpu_count() or 2) - 1))
 PREVIEW_CACHE = {}
+EXIFTAG_CACHE = {}
 _PIL_IMAGE = None
 
 
@@ -1305,6 +1339,139 @@ def _copy_file(src, target):
         return False
 
 
+def exiftool_preview(path):
+    """The preview JPEG a raw file embeds, read with ExifTool.
+
+    Thumbnails, previews and album art read a raw file through this - the
+    embedded "5%" preview, never the full sensor frame - and it is what keeps a
+    folder of camera files light. The caller (_send_fitted_jpeg) holds the
+    image semaphore around it, so the browser's batches of 100 requests are
+    bounded; the result is cached, and a raw with no extractable preview
+    returns None so the caller can fall back.
+    """
+    key = _stat_key(path)
+    if key is None or not EXIFTOOL:
+        return None
+    cached = PREVIEW_CACHE.get((EXIFTOOL, path))
+    if cached and cached[0] == key:
+        return cached[1]
+    data = None
+    try:
+        proc = subprocess.run(
+            [EXIFTOOL, "-b", "-PreviewImage", path],
+            capture_output=True, timeout=120, check=False,
+            creationflags=NO_WINDOW)
+        out = proc.stdout
+        # only a real JPEG is worth handing on to Pillow
+        if out and out[:2] == b"\xff\xd8" and out[-2:] == b"\xff\xd9":
+            data = out
+    except OSError:
+        data = None
+    if len(PREVIEW_CACHE) > 256:
+        PREVIEW_CACHE.clear()
+    PREVIEW_CACHE[(EXIFTOOL, path)] = (key, data)
+    return data
+
+
+def exiftool_tags(path, tags):
+    """Read the given tags from a file with ExifTool: {tag: value string}.
+
+    `-f` forces one line per tag, so the values line up with the order asked
+    and a missing tag shows up as "-" and is left out. Returns None only when
+    ExifTool cannot run at all. Results are cached per file version, since
+    several raw reads (size, EXIF) share one file.
+    """
+    if not EXIFTOOL:
+        return None
+    key = _stat_key(path)
+    if key is None:
+        return None
+    cached = EXIFTAG_CACHE.get(path)
+    if cached and cached[0] == key:
+        # a superset taken earlier satisfies any smaller tag set
+        have = cached[1]
+        if have is None or all(tag in have for tag in tags):
+            return have
+    args = [EXIFTOOL, "-f", "-s3"]
+    for tag in tags:
+        args.append("-" + tag)
+    args.append(path)
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=120,
+                              check=False, creationflags=NO_WINDOW)
+    except OSError:
+        return None
+    lines = proc.stdout.decode("utf-8", "replace").split("\n")
+    while lines and lines[-1] == "":
+        lines.pop()
+    values = {}
+    for i, tag in enumerate(tags):
+        value = lines[i].strip() if i < len(lines) else ""
+        if value and value != "-":
+            values[tag] = value
+    if len(EXIFTAG_CACHE) > 256:
+        EXIFTAG_CACHE.clear()
+    EXIFTAG_CACHE[path] = (key, values)
+    return values
+
+
+def exiftool_meta(path):
+    """Panel rows for a raw file, read with ExifTool: dimensions plus EXIF.
+
+    A raw file's settings live in its EXIF strip, which the built-in TIFF
+    reader parses but ExifTool reads more reliably across cameras. None when
+    ExifTool could not give a usable size, so the caller falls back. """
+    tags = exiftool_tags(path, [
+        "ImageWidth", "ImageHeight", "Make", "Model", "Orientation",
+        "DateTimeOriginal", "ExposureTime", "FNumber", "ISO", "FocalLength",
+        "LensModel", "Lens", "Software"])
+    if not tags:
+        return None
+    try:
+        size = (int(tags.get("ImageWidth") or 0),
+                int(tags.get("ImageHeight") or 0))
+    except ValueError:
+        return None
+    if size[0] <= 0 or size[1] <= 0:
+        return None
+    # a 90/270 degree turn swaps the two axes
+    orientation = tags.get("Orientation") or ""
+    if "90" in orientation or "270" in orientation:
+        size = (size[1], size[0])
+    rows = [["Dimensions", "%d × %d" % size]]
+    megapixels = size[0] * size[1] / 1e6
+    if megapixels >= 0.2:
+        rows.append(["Resolution", "%.1f MP" % megapixels])
+    taken = tags.get("DateTimeOriginal")
+    if taken:
+        rows.append(["Taken", taken.replace(":", "-", 2)])
+    make = tags.get("Make") or ""
+    model = tags.get("Model") or ""
+    if model and make and model.lower().startswith(make.lower()):
+        rows.append(["Camera", model])
+    elif make or model:
+        rows.append(["Camera", (make + " " + model).strip()])
+    lens = tags.get("LensModel") or tags.get("Lens")
+    if lens:
+        rows.append(["Lens", lens])
+    if tags.get("ExposureTime"):
+        rows.append(["Exposure", tags["ExposureTime"]])
+    if tags.get("FNumber"):
+        rows.append(["Aperture", "f/%s" % tags["FNumber"]])
+    if tags.get("ISO"):
+        rows.append(["ISO", tags["ISO"]])
+    if tags.get("FocalLength"):
+        focal = tags["FocalLength"].replace("mm", "").strip()
+        try:
+            focal = fmt_number(float(focal))
+        except ValueError:
+            pass
+        rows.append(["Focal length", "%s mm" % focal])
+    if tags.get("Software"):
+        rows.append(["Software", tags["Software"]])
+    return rows
+
+
 def preview_jpeg(path):
     """The preview JPEG a raw file embeds, or None when it has none."""
     key = _stat_key(path)
@@ -1385,6 +1552,63 @@ def _pil_reduce(source, width, target):
         return False
 
 
+def _thumb_jpeg(source, width, target):
+    """Re-encode an image to a JPEG no wider than `width`, never upscaling.
+
+    The grid thumbnails, the details preview and the album art all use this:
+    the light JPEG format keeps them small, and an image already at or under
+    the width keeps its pixels instead of being shrunk.
+    """
+    img = pil_open(source)
+    if img is None:
+        return False
+    tmp = target + ".part"
+    try:
+        with img:
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            if img.width > width:
+                # draft() decodes JPEG at a reduced resolution when it is large
+                try:
+                    img.draft("RGB", (width, 0))
+                except Exception:
+                    pass
+                if img.width > width:
+                    height = max(1, round(img.height * width / img.width))
+                    img = img.resize((width, height), pil_image().LANCZOS)
+            img.save(tmp, "JPEG", quality=85, optimize=True, progressive=True)
+        return os.path.isfile(tmp) and os.path.getsize(tmp) > 0
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def _thumb_source(full):
+    """A file Pillow can open for a thumbnail.
+
+    A raw file (ARW, CR2, HEIC...) is never decoded to its sensor image here;
+    the preview JPEG it embeds - the small "5%" copy cameras store next to the
+    full one - is used as the source, which is what keeps a thumbnail light.
+    ExifTool reads it first (reliable across every camera format) and the
+    built-in TIFF reader is the dependency-free fallback; a raw with no preview
+    gives back None so the caller can fall back further.
+    """
+    ext = os.path.splitext(full)[1].lower()
+    if ext not in RAW_IMAGE_EXTS:
+        return full
+    data = exiftool_preview(full) or preview_jpeg(full)
+    if not data:
+        return None
+    src = os.path.join(IMAGE_CACHE_DIR,
+                       _image_cache_key(full, _stat_key(full), 0) + ".jpg")
+    if os.path.isfile(src) or _write_atomic(src, data):
+        return src
+    return None
+
+
 def _ffmpeg_reduce(src, width, target):
     """Resize with ffmpeg into `target`; True on success."""
     ffmpeg = shutil.which("ffmpeg")
@@ -1411,14 +1635,18 @@ def _ffmpeg_reduce(src, width, target):
 def scaled_image(path, scale=1.0, native_size=None):
     """A browser-paintable version of an image at `scale` of its own size.
 
-    Native formats come back untouched (the browser scales them for free);
-    raw files hand out their embedded preview JPEG shrunk towards the scaled
+    A full-view request (the viewer, IMAGE_SCALE_VIEW or larger) hands a native
+    format straight back - the browser scales that itself. A small request - a
+    thumbnail or a preview - is always reduced on the server to a cached JPEG,
+    native formats included, so the browser never downloads a full-size photo
+    just to shrink it into a tile (which used to freeze a folder of them).
+    Raw files hand out their embedded preview JPEG shrunk towards the scaled
     sensor size; anything else is decoded with Pillow, else ffmpeg. The result
     is cached, so each file version is only decoded once. None means the
     server cannot show this file at all.
     """
     ext = os.path.splitext(path)[1].lower()
-    if ext in NATIVE_IMAGE_EXTS:
+    if ext in NATIVE_IMAGE_EXTS and scale >= IMAGE_SCALE_VIEW:
         return path
     key = _stat_key(path)
     if key is None:
@@ -1437,11 +1665,12 @@ def scaled_image(path, scale=1.0, native_size=None):
         # so re-loading an already-seen folder stays instant
         with IMAGE_SEMAPHORE:
             if ext in RAW_IMAGE_EXTS:
-                # the preview JPEG is the source of truth for raw files
+                # the preview JPEG is the source of truth for raw files: read
+                # with ExifTool first, falling back to the built-in reader
                 source = os.path.join(
                     IMAGE_CACHE_DIR, _image_cache_key(path, key, 0) + ".jpg")
                 if not os.path.isfile(source):
-                    data = preview_jpeg(path)
+                    data = exiftool_preview(path) or preview_jpeg(path)
                     if not data:
                         return None            # no preview: nothing to show
                     if not _write_atomic(source, data):
@@ -1466,7 +1695,8 @@ def scaled_image(path, scale=1.0, native_size=None):
                 os.replace(target + ".part", target)
             prune_image_cache()
             return target
-        return None
+        # a native image that could not be reduced still shows, full-size
+        return path if ext in NATIVE_IMAGE_EXTS else None
 
 
 def video_thumb(path, width=VIDEO_THUMB_WIDTH):
@@ -1522,15 +1752,25 @@ def image_size(path):
         return cached[1]
     size = None
     if ext in RAW_IMAGE_EXTS:
-        try:
-            with open(path, "rb") as f:
-                def reader(offset, length):
-                    f.seek(offset)
-                    return f.read(length)
-                parsed = tiff_ifds(reader)
-                size = tiff_size(parsed[0]) if parsed else None
-        except (OSError, struct.error, ValueError):
-            size = None
+        tags = exiftool_tags(path, ["ImageWidth", "ImageHeight"])
+        if tags:
+            try:
+                w = int(tags.get("ImageWidth") or 0)
+                h = int(tags.get("ImageHeight") or 0)
+                if w > 0 and h > 0:
+                    size = (w, h)
+            except ValueError:
+                size = None
+        if not size:
+            try:
+                with open(path, "rb") as f:
+                    def reader(offset, length):
+                        f.seek(offset)
+                        return f.read(length)
+                    parsed = tiff_ifds(reader)
+                    size = tiff_size(parsed[0]) if parsed else None
+            except (OSError, struct.error, ValueError):
+                size = None
     if not size:
         img = pil_open(path)
         if img is not None:
@@ -1997,7 +2237,8 @@ class Handler(BaseHTTPRequestHandler):
                 plain=True)
 
         try:
-            items = (list(SHARES) if home else os.listdir(dir_path))
+            items = ([n for n in SHARES if n not in HIDDEN_SHARES]
+                     if home else os.listdir(dir_path))
         except OSError:
             return self.send_error(403, "Permission denied")
 
@@ -2043,14 +2284,19 @@ class Handler(BaseHTTPRequestHandler):
         qs = "?sort=%s&order=%s" % (sort_key, order)
 
         if home:
-            # the root page is one grid of cards, not dated groups
+            # the root page groups its two kinds of card: the served folders,
+            # and apart from them the uploads folder
             tiles = [self._home_tile(name, link_for(name, trailing_slash=True)
                                      + qs, SHARES[name],
                                      not os.path.isdir(SHARES[name]),
                                      stats[name]) for name in ordered]
-            groups_html = ('<div class="grid homegrid">' + "\n".join(tiles) +
-                           "</div>" if tiles else
-                           '<p class="empty">No folders are being served.</p>')
+            blocks = [self._home_group(SERVED_LABEL, tiles)
+                      if tiles else
+                      '<p class="empty">No folders are being served.</p>']
+            uploads = self._uploads_block(qs)
+            if uploads:
+                blocks.append(uploads)
+            groups_html = "\n".join(blocks)
             return self._send_folder_page(rel, sort_key, order, groups_html,
                                           plain=True)
 
@@ -2102,12 +2348,12 @@ class Handler(BaseHTTPRequestHandler):
         groups_html = "\n".join(blocks) if blocks else \
             '<p class="empty">This folder is empty.</p>'
         # an image folder gets a slideshow button in front of the search box;
-        # it opens the image viewer over the folder's images
+        # it plays the folder's images, one every few seconds
         slideshow = ("" if home or not os.path.isdir(dir_path)
                      or not folder_is_image(dir_path) else
                      '<a class="btn" href="?slideshow=1" title="Play every '
                      'image in this folder as a slideshow">'
-                     '<span class="mi">\U0001F5BC</span>'
+                     '<span class="mi">\u25B6</span>'
                      '<span class="btn-text">Slideshow</span></a>')
         return self._send_folder_page(rel, sort_key, order, groups_html,
                                       plain=home,
@@ -2130,10 +2376,12 @@ class Handler(BaseHTTPRequestHandler):
         display = "/" if not rel else "/" + rel
         crumbs = breadcrumbs(rel)
         zip_btn = ("" if plain else
-                   '<a class="btn" href="?zip=1" title="Download this '
-                   'folder as a zip archive"><span class="mi">'
-                   '\U0001F4E5</span><span class="btn-text">Download</span>'
-                   '</a>')
+                   '<a class="btn" href="?zip=1" data-mp-dl data-mp-name="%s" '
+                   'title="Download this whole folder as a zip archive">'
+                   '<span class="mi">\U0001F4E5</span>'
+                   '<span class="btn-text">Download whole folder as Zip</span></a>'
+                   % html.escape(os.path.basename(rel.rstrip("/")) or "Home",
+                                 quote=True))
         search_box = ("" if plain else
                       '<input class="fsearch" id="folder-search" type="search" '
                       f'value="{html.escape(query, quote=True)}" '
@@ -2165,8 +2413,8 @@ class Handler(BaseHTTPRequestHandler):
         page = page.replace("%%SORTBOX%%", sort_box)
         page = page.replace("%%SEARCH%%", search_box)
         page = page.replace("%%SLIDESHOW%%", slideshow)
-        # uploads go to the SHARED folder of the folder being viewed
-        page = page.replace("%%UPLOAD%%", "" if plain else "/" + rel)
+        # uploads always land in the one (hidden) uploads folder
+        page = page.replace("%%UPLOAD%%", "/" + UPLOAD_SHARE_NAME)
         body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -2202,10 +2450,9 @@ class Handler(BaseHTTPRequestHandler):
         def tell(self):
             return self.count
 
-    def send_folder_zip(self, dir_path, rel):
+    def _zip_response(self, base, add_entries):
+        """Stream a zip of whatever `add_entries(zf)` adds, named after `base`."""
         import zipfile
-        base = os.path.basename(os.path.normpath(dir_path)) or "root"
-        base = os.path.basename(rel) or base
         try:
             self.wfile.write(
                 b"HTTP/1.1 200 OK\r\n"
@@ -2218,8 +2465,8 @@ class Handler(BaseHTTPRequestHandler):
                 b"Connection: close\r\n"
                 b"\r\n" % (self.version_string().encode("latin-1"),
                            self.date_time_string().encode("latin-1"),
-                           urllib.parse.quote(base).encode("ascii", "ignore")
-                           or b"folder"))
+                           urllib.parse.quote(base or "folder")
+                           .encode("ascii", "ignore") or b"folder"))
         except OSError:
             return
         self.wfile.flush()
@@ -2228,29 +2475,131 @@ class Handler(BaseHTTPRequestHandler):
         try:
             writer = self._ZipWriter(self)
             with zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED) as zf:
-                for root, dirnames, filenames in os.walk(dir_path):
-                    dirnames[:] = sorted(
-                        d for d in dirnames if not is_hidden_name(d))
-                    for name in sorted(filenames):
-                        if is_hidden_name(name):
-                            continue
-                        full = os.path.join(root, name)
-                        if not os.path.isfile(full):
-                            continue
-                        arc = "%s/%s" % (
-                            base,
-                            os.path.relpath(full, dir_path)
-                            .replace(os.sep, "/"))
-                        try:
-                            zf.write(full, arcname=arc)
-                            sent += 1
-                        except OSError:
-                            continue
+                sent = add_entries(zf)
             self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         if LOG.handlers:
             LOG.info("zipped %d entries from %s", sent, base)
+
+    def send_folder_zip(self, dir_path, rel):
+        base = os.path.basename(rel) or os.path.basename(
+            os.path.normpath(dir_path)) or "root"
+
+        def add(zf):
+            sent = 0
+            for root, dirnames, filenames in os.walk(dir_path):
+                dirnames[:] = sorted(
+                    d for d in dirnames if not is_hidden_name(d))
+                for name in sorted(filenames):
+                    if is_hidden_name(name):
+                        continue
+                    full = os.path.join(root, name)
+                    if not os.path.isfile(full):
+                        continue
+                    arc = "%s/%s" % (
+                        base,
+                        os.path.relpath(full, dir_path)
+                        .replace(os.sep, "/"))
+                    try:
+                        zf.write(full, arcname=arc)
+                        sent += 1
+                    except OSError:
+                        continue
+            return sent
+
+        self._zip_response(base, add)
+
+    def send_paths_zip(self, paths, base):
+        """?zip=1&p=<virtual rel>&... - zip only the chosen items (files or
+        whole folders), each under its own name; a folder keeps its subtree.
+        Paths are resolved against the served folders, so nothing outside them
+        can be pulled in."""
+        base = base or "selection"
+
+        def add(zf):
+            sent = 0
+            for rel in paths:
+                r, full = self.split_url("/" + rel.lstrip("/"))
+                if r is None or full is None:
+                    continue
+                if os.path.isdir(full):
+                    name = os.path.basename(full.rstrip("/\\"))
+                    for root, dirnames, filenames in os.walk(full):
+                        dirnames[:] = sorted(
+                            d for d in dirnames if not is_hidden_name(d))
+                        for fname in sorted(filenames):
+                            if is_hidden_name(fname):
+                                continue
+                            one = os.path.join(root, fname)
+                            if not os.path.isfile(one):
+                                continue
+                            arc = name + "/" + os.path.relpath(
+                                one, full).replace(os.sep, "/")
+                            try:
+                                zf.write(one, arcname=arc)
+                                sent += 1
+                            except OSError:
+                                continue
+                elif os.path.isfile(full):
+                    try:
+                        zf.write(full, arcname=os.path.basename(full))
+                        sent += 1
+                    except OSError:
+                        continue
+            return sent
+
+        self._zip_response(base, add)
+
+    # ---- download confirmation: what a download would total --------------
+    def _size_of_paths(self, rels):
+        """(bytes, files) across a set of virtual paths; folders count their
+        whole subtree, hidden names skipped, nothing outside the shares."""
+        total, count = 0, 0
+        for rel in rels:
+            r, full = self.split_url("/" + rel.lstrip("/"))
+            if r is None or full is None:
+                continue
+            if os.path.isdir(full):
+                for root, dirnames, filenames in os.walk(full):
+                    dirnames[:] = [d for d in dirnames
+                                   if not is_hidden_name(d)]
+                    for name in filenames:
+                        if is_hidden_name(name):
+                            continue
+                        one = os.path.join(root, name)
+                        try:
+                            if os.path.isfile(one):
+                                total += os.path.getsize(one)
+                                count += 1
+                        except OSError:
+                            continue
+            else:
+                try:
+                    if os.path.isfile(full):
+                        total += os.path.getsize(full)
+                        count += 1
+                except OSError:
+                    continue
+        return total, count
+
+    def send_sizecheck(self, full, query=None):
+        """?sizecheck=1 - the total size a matching download would produce, so
+        the confirm popup can show it. Same targets as the zip: one file, a
+        whole folder, or the p=... selection."""
+        paths = (query.get("p") if query else None) or []
+        if paths:
+            total, count = self._size_of_paths(paths)
+        elif os.path.isdir(full):
+            total, count = self._size_of_paths([self.rel_of(full)])
+        elif os.path.isfile(full):
+            try:
+                total, count = os.path.getsize(full), 1
+            except OSError:
+                total, count = 0, 0
+        else:
+            total, count = 0, 0
+        self.send_json(200, {"bytes": total, "files": count})
 
     # ---- details panel metadata -----------------------------------------
     def send_file_meta(self, full):
@@ -2275,9 +2624,11 @@ class Handler(BaseHTTPRequestHandler):
         else:
             art_folder = None
         art_name = album_art(art_folder)
+        art = None
         if art_name:
+            # fitted to the pane's box, never shrunk if already small
             art = link_for(self.rel_of(os.path.join(art_folder, art_name))) \
-                + "?raw=1&scale=0.05"
+                + "?raw=1&thumb=1"
         self.send_json(200, {"kind": kind, "meta": meta or {"rows": []},
                              "art": art})
 
@@ -2307,27 +2658,76 @@ class Handler(BaseHTTPRequestHandler):
                               download_name=jpg_name)
 
     # ---- scaled images (raw, HEIC, TIFF, ...) ---------------------------
-    def send_scaled_image(self, full, scale):
+    def send_scaled_image(self, full, scale, fit=None):
         """?raw=1&scale=0.25 - an image version the browser can paint.
 
         Formats the browser shows itself are served untouched; everything
         else (camera raw, HEIC, TIFF, PSD...) is reduced to a share of its
         own size, which is what keeps a folder of raw files light.
+
+        With fit set (?raw=1&thumb=1) the image becomes a JPEG no wider than
+        the box but is never upscaled, so a small photo keeps its pixels while
+        a large one never stays large. Something the server cannot decode at
+        all (an SVG) is handed back as it is.
         """
-        try:
-            scale = float(scale)
-        except (TypeError, ValueError):
-            return self.send_error(400, "bad scale")
-        if not 0.01 <= scale <= 1.0:
-            return self.send_error(400, "scale must be between 0.01 and 1")
         if file_kind(os.path.basename(full), full) != "image":
             return self.send_json(400, {"error": "not an image file"})
-        path = scaled_image(full, scale)
+        try:
+            if fit is not None:
+                return self._send_fitted_jpeg(full, fit)
+            scale = float(scale)
+            if not 0.01 <= scale <= 1.0:
+                return self.send_error(400, "scale must be between 0.01 and 1")
+            path = scaled_image(full, scale)
+        except (TypeError, ValueError):
+            return self.send_error(400, "bad scale")
         if path is None:
             return self.send_json(501, {
                 "error": "this image cannot be decoded on the server; "
                          "install Pillow or ffmpeg"})
         return self.send_file(path, inline=True, cache="no-cache")
+
+    def _send_fitted_jpeg(self, full, fit):
+        """Serve a JPEG no wider than `fit` px, never upscaled, cached.
+
+        Thumbnails, details previews and album art all come through here: an
+        image already at or under the box keeps its pixels (only re-encoded),
+        a larger one is reduced to fit, and JPEG keeps every square light.
+        A camera raw file is read through the preview JPEG it embeds (that is
+        the "5% of the file" the browser can actually paint), then fitted the
+        same way. Something with no decodable raster at all - an SVG, or a raw
+        with no preview - is sent back as itself. """
+        key = _stat_key(full)
+        target = os.path.join(IMAGE_CACHE_DIR,
+                              _image_cache_key(full, key, fit) + ".jpg")
+        if os.path.isfile(target):
+            return self.send_file(target, inline=True, cache="no-cache")
+        # A cache hit above never reaches here, so a re-opened folder stays
+        # instant; the exiftool read (a raw file's preview) and the Pillow
+        # resize below are bounded together here, so the browser's batches of
+        # 100 requests never flood the machine.
+        with IMAGE_SEMAPHORE:
+            try:
+                os.makedirs(IMAGE_CACHE_DIR, exist_ok=True)
+            except OSError:
+                pass
+            source = _thumb_source(full)
+            if source is not None:
+                with _image_lock(target):
+                    if os.path.isfile(target):
+                        return self.send_file(target, inline=True,
+                                              cache="no-cache")
+                    made = _thumb_jpeg(source, fit, target)
+                    if made and os.path.isfile(target + ".part"):
+                        os.replace(target + ".part", target)
+                        prune_image_cache()
+                        return self.send_file(target, inline=True,
+                                              cache="no-cache")
+                    # could not be resized: hand over the closest paintable
+                    # source (a raw's preview, or the native file itself)
+                    return self.send_file(source, inline=True, cache="no-cache")
+        # no decodable raster (SVG, a raw with no preview): the original
+        return self.send_file(full, inline=True, cache="no-cache")
 
     # ---- a video frame for the thumbnail grid ---------------------------
     def send_video_frame(self, full):
@@ -2358,8 +2758,14 @@ class Handler(BaseHTTPRequestHandler):
             media = media.replace("%%SRC%%", html.escape(
                 f"{q}?raw=1&scale={IMAGE_SCALE_VIEW}"))
             media = media.replace("%%ALT%%", html.escape(rel_path))
+            nav = self.sibling_images(full, rel_path)
+            # arriving from the folder's Slideshow button: play each image for
+            # a few seconds (the viewer auto-advances)
+            if urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(self.path).query).get("slideshow"):
+                nav["slideshow"] = True
             media = media.replace("%%NAV%%", json.dumps(
-                self.sibling_images(full, rel_path)).replace("<", "\\u003c"))
+                nav).replace("<", "\\u003c"))
         elif kind == "video":
             subtitle = find_subtitle(full)
             sub_url = (link_for(os.path.join(
@@ -2393,14 +2799,17 @@ class Handler(BaseHTTPRequestHandler):
                      .replace("%%EDNAME%%", json.dumps(rel_path)))
         else:
             media = (f'<p>No preview for this file type.</p>'
-                     f'<a class="btn" href="{raw}" download>Download</a>')
+                     f'<a class="btn" href="{raw}" download '
+                     f'data-mp-dl data-mp-name="{html.escape(os.path.basename(rel_path), quote=True)}"'
+                     f'>Download</a>')
 
         open_btn = (f'<a class="btn" href="{raw}" target="_blank" rel="noopener">'
                     f'Open</a>' if kind == "pdf" else "")
         # raw, HEIC and TIFF images get a JPEG save next to the plain
         # download, since they are the formats no computer shows by default
         ext = os.path.splitext(rel_path)[1].lower()
-        jpg_btn = (f'<a class="btn" href="{q}?jpg=1" download '
+        jpg_btn = (f'<a class="btn" href="{q}?jpg=1" download data-mp-dl '
+                   f'data-mp-name="{html.escape(os.path.basename(rel_path), quote=True)}" '
                    f'title="Save {html.escape(os.path.basename(rel_path))} '
                    f'as a JPEG"><span class="mi">\U0001F5BC\uFE0F</span>'
                    f'<span class="btn-text">Save as JPG</span></a>'
@@ -2421,9 +2830,8 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%OPEN%%", open_btn + jpg_btn)
                 .replace("%%CRUMBS%%", crumbs)
                 .replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
-                # uploads land in the SHARED folder of the file's folder
-                .replace("%%UPLOAD%%", "/" + os.path.dirname(rel_path)
-                         .replace("\\", "/") if os.path.dirname(rel_path) else "")
+                # uploads always land in the one (hidden) uploads folder
+                .replace("%%UPLOAD%%", "/" + UPLOAD_SHARE_NAME)
                 .replace("%%MUSICPOP%%", popup)
                 .replace("%%VCLASS%%",
                          " pdfview" if kind == "pdf"
@@ -2475,7 +2883,7 @@ class Handler(BaseHTTPRequestHandler):
                 "src": href + "?raw=1",
                 "art": (link_for(self.rel_of(
                     os.path.join(os.path.dirname(path), art_name)))
-                    + "?raw=1&scale=0.05") if art_name else None,
+                    + "?raw=1&thumb=1") if art_name else None,
                 "dur": dur,
             })
         folder_art = album_art(dir_path)
@@ -2493,7 +2901,7 @@ class Handler(BaseHTTPRequestHandler):
                      "shuffle": bool(shuffle),
                      "folderArt": (link_for(self.rel_of(
                          os.path.join(dir_path, folder_art)))
-                         + "?raw=1&scale=0.05") if folder_art else None,
+                         + "?raw=1&thumb=1") if folder_art else None,
                      "durations": None if only else
                      link_for(self.rel_of(dir_path),
                               trailing_slash=True) + "?durations=1"})
@@ -2598,7 +3006,7 @@ class Handler(BaseHTTPRequestHandler):
         return entries
 
     @staticmethod
-    def _home_tile(name, href, path, unavailable, stats):
+    def _home_tile(name, href, path, unavailable, stats, icon=None):
         """The home page card for one served folder: icon, name, its path.
 
         It keeps the `tile` class and the same data-* attributes as a listing
@@ -2619,9 +3027,40 @@ class Handler(BaseHTTPRequestHandler):
             f'data-href="{href}"'])
         return (f'<a {attrs} title="{html.escape(name)} - '
                 f'{html.escape(state)}">'
-                f'<span class="ticon">{SHARE_ICON}</span>'
+                f'<span class="ticon">{icon or SHARE_ICON}</span>'
                 f'<span class="tname">{html.escape(name)}</span>'
                 f'<span class="tsize">{html.escape(state)}</span></a>')
+
+    @staticmethod
+    def _home_group(label, tiles_html):
+        """A collapsed-open titled group of home-page cards, the same shape as
+        the dated groups a folder listing uses."""
+        parts = [p for p in tiles_html if p]
+        return ('<details class="group" open>\n'
+                '<summary><span class="chev"></span>'
+                f'<span class="gname">{html.escape(label)}</span>'
+                f'<span class="gcount">{len(parts)}</span></summary>\n'
+                '<div class="grid homegrid">\n' + "\n".join(parts) + '\n</div>\n'
+                '</details>')
+
+    def _uploads_block(self, qs):
+        """The home page's separate 'Uploads' group: one tile that opens the
+        upload folder. Uploads land here (see _do_post), so it is a destination
+        rather than a mounted folder - hence its own group and a send icon
+        instead of the drive mark."""
+        name = UPLOADS_LABEL
+        href = "/" + UPLOAD_SHARE_NAME + "/" + qs
+        available = UPLOAD_ROOT is not None and os.path.isdir(UPLOAD_ROOT)
+        try:
+            entries = ([n for n in os.listdir(UPLOAD_ROOT)
+                        if not is_hidden_name(n)]
+                       if available else [])
+        except OSError:
+            entries = []
+        stats = (0, os.path.getmtime(UPLOAD_ROOT)) if available else (0, 0)
+        tile = self._home_tile(name, href, UPLOAD_ROOT or "", not available,
+                               stats, icon=UPLOAD_ICON)
+        return self._home_group(UPLOADS_LABEL, [tile])
 
     @staticmethod
     def _tile(name, href, icon, size, when, kind, full, is_dir, stats,
@@ -2660,7 +3099,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_about(self, as_json=False):
         serving = "  ".join("%s=%s" % (name, path)
-                            for name, path in SHARES.items()) or "(none)"
+                            for name, path in SHARES.items()
+                            if name not in HIDDEN_SHARES) or "(none)"
         info = {
             "app": "myFTP",
             "version": APP_VERSION,
@@ -2839,8 +3279,15 @@ class Handler(BaseHTTPRequestHandler):
         search = (folder_query.get("q") or [""])[0]
         if os.path.isdir(full):
             url_path = urllib.parse.urlsplit(self.path).path
+            if folder_query.get("sizecheck"):
+                return self.send_sizecheck(full, folder_query)
             if folder_query.get("zip"):
-                # download the whole folder as a zip archive
+                # download the whole folder as a zip archive, or just the
+                # selected items when the browser asks for them by path
+                chosen = folder_query.get("p") or []
+                if chosen:
+                    return self.send_paths_zip(
+                        chosen, os.path.basename(rel) or "selection")
                 return self.send_folder_zip(full, rel)
             if folder_query.get("meta"):
                 # the details pane asks about folders too, for their cover art
@@ -2890,7 +3337,9 @@ class Handler(BaseHTTPRequestHandler):
                              None)
                 if first:
                     self.send_response(302)
-                    self.send_header("Location", link_for(self.rel_of(first)))
+                    self.send_header(
+                        "Location", link_for(self.rel_of(first))
+                        + "?slideshow=1")
                     self.end_headers()
                     return
             return self.send_listing(full, rel, query=search)
@@ -2904,12 +3353,17 @@ class Handler(BaseHTTPRequestHandler):
 
         # ?raw=1 serves the file itself (used inside the viewer page).
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        if query.get("sizecheck"):
+            return self.send_sizecheck(full)
         if query.get("raw"):
             if query.get("transcode"):
                 return self.send_transcode(full, query)
             # ?raw=1&scale=0.25 hands out an image sized for the page
             if (query.get("scale") or [""])[0]:
                 return self.send_scaled_image(full, query["scale"][0])
+            # ?raw=1&thumb=1 fits a JPEG to the thumbnail box, same rule
+            if (query.get("thumb") or [""])[0] == "1":
+                return self.send_scaled_image(full, 1.0, fit=THUMB_WIDTH)
             # ?raw=1&frame=1 hands out one frame of a video, for the grid
             if (query.get("frame") or [""])[0] == "1":
                 return self.send_video_frame(full)
@@ -2989,26 +3443,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _do_post(self):
-        """Upload a file to <viewed folder>/SHARED/<relative path>.
-
-        The destination is the SHARED folder of the folder the upload was
-        started from - which, with several served folders, is the SHARED
-        folder of that folder.
+        """Upload a file into the uploads folder (UPLOAD_ROOT), preserving the
+        relative path the file was dropped with, so a whole folder keeps its
+        structure. The destination is the one configured uploads folder, not
+        something tied to the page the upload was started from.
         """
-        split = urllib.parse.urlsplit(self.path)
-        query = urllib.parse.parse_qs(split.query)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         if not (query.get("share") or [""])[0]:
             return self.send_json(400, {"error": "missing ?share=<path>"})
+        if not UPLOAD_ROOT:
+            return self.send_json(400, {"error": "no uploads folder is set"})
 
-        _, base = self.split_url(self.path)
-        if base is None:
-            return self.send_json(400, {"error": "open a folder first"})
-        share_dir = os.path.normpath(os.path.join(base, SHARE_DIR_NAME))
-        if share_dir not in (base, base.rstrip("/\\")) \
-                and not share_dir.startswith(base.rstrip("/\\") + os.sep):
-            return self.send_json(403, {"error": "forbidden"})
-
-        dest = safe_upload_path(share_dir, (query.get("share") or [""])[0])
+        dest = safe_upload_path(UPLOAD_ROOT, (query.get("share") or [""])[0])
         if dest is None:
             return self.send_json(400, {"error": "invalid file name"})
         try:
@@ -3135,6 +3581,9 @@ def main():
                              "folders")
     parser.add_argument("--shares", metavar="FILE", default=None,
                         help="JSON file of {name: path} pairs to serve")
+    parser.add_argument("--upload", metavar="PATH", default=None,
+                        help="Folder uploads land in (default: the first "
+                             "served folder/" + SHARE_DIR_NAME + ")")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8999, help="Port (default: 8999)")
@@ -3172,6 +3621,27 @@ def main():
         sys.exit("error: served folder names must be unique")
     SHARES.update(shares)
     SHARE_LOOKUP.update({name.lower(): name for name in shares})
+
+    # The uploads folder: one configurable destination for every upload,
+    # defaulting to <first served folder>/UPLOADS. It is served silently under
+    # a hidden name so it can be browsed (/__uploads__/) without showing up as
+    # a mounted folder anywhere.
+    global UPLOAD_ROOT
+    if args.upload:
+        upload_root = os.path.abspath(os.path.expanduser(args.upload))
+    else:
+        first = next(iter(SHARES.values()), None)
+        upload_root = (os.path.join(first, SHARE_DIR_NAME) if first
+                       else os.path.join(os.getcwd(), SHARE_DIR_NAME))
+    UPLOAD_ROOT = upload_root
+    SHARES[UPLOAD_SHARE_NAME] = upload_root
+    SHARE_LOOKUP[UPLOAD_SHARE_NAME.lower()] = UPLOAD_SHARE_NAME
+    HIDDEN_SHARES.add(UPLOAD_SHARE_NAME)
+    try:
+        os.makedirs(upload_root, exist_ok=True)
+    except OSError as exc:
+        print("warning: could not create the uploads folder %s: %s"
+              % (upload_root, exc))
 
     # A folder that is not there right now (an unplugged drive) still gets
     # served: it shows on the home page marked "not available" and opens as

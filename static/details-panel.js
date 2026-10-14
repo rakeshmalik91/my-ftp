@@ -219,13 +219,13 @@
       var kind = tile.dataset.kind;
       var icon = tile.querySelector(".ticon");
       if (kind === "image") {
-        /* Raw and HEIC files are only viewable after the server decodes
-           them; scale=0.05 keeps even a 50 MB raw file light here. The
-           server shrugs at native formats, which the browser scales free. */
+        /* Preview via thumb=1: the server fits a JPEG to its box and never
+           upscales, so a small photo stays sharp and a large one stays light;
+           raw/HEIC are decoded server-side either way. */
         var img = document.createElement("img");
         img.alt = "";
         img.src = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1")
-          + "&scale=0.05";
+          + "&thumb=1";
         img.onerror = function () {
           if (img.parentNode) img.parentNode.removeChild(img);
           if (icon && preview) {
@@ -386,9 +386,8 @@
     } else if (e.key === "Enter") {
       e.preventDefault();
       openSelected();
-    } else if (e.key === "Escape") {
-      setOpen(false);
     }
+    /* Escape deliberately does nothing here: the pane stays put */
   });
 
   /* ---- mount / unmount ------------------------------------------------ */
@@ -416,7 +415,8 @@
 
     if (openBtn) openBtn.onclick = openSelected;
     if (downloadBtn) downloadBtn.onclick = function () {
-      if (selected) window.MYFTP.navigate(fileUrl("raw=1"), { push: true });
+      if (selected) window.MYFTP.download(fileUrl("raw=1"),
+        { name: selected.getAttribute("data-name") });
     };
     if (jpgBtn) jpgBtn.onclick = function () {
       if (selected) window.MYFTP.navigate(fileUrl("jpg=1"), { push: true });
@@ -436,4 +436,8 @@
   }
 
   window.MYFTP.registerService("details", { mount: mount, unmount: unmount });
+  // a click on the folder's blank space clears the pane's selection too
+  window.MYFTP.clearDetailsSelection = function () {
+    if (mounted) clearDetails();
+  };
 })();

@@ -31,10 +31,14 @@
   function refreshTarget() {
     var b = base();
     var btn = openBtn();
-    if (btn) btn.hidden = !b;                  // no SHARED folder here
-    if (targetLabel) targetLabel.textContent = b.replace(/\/+$/, "") + "/SHARED/";
+    if (btn) btn.hidden = !b;                  // no uploads folder: no button
+    var href = b ? b.replace(/\/+$/, "") + "/" : "";
+    /* the hidden /__uploads__ route is shown as it reads everywhere else - the
+       send icon and the "Uploads" name, no raw route and no extra text */
+    var label = (b.indexOf("__uploads__") !== -1) ? "\u{1F4E4} Uploads" : href;
+    if (targetLabel) targetLabel.textContent = b ? label : "";
     if (openShared) {
-      openShared.setAttribute("href", b.replace(/\/+$/, "") + "/SHARED/");
+      openShared.setAttribute("href", href || "#");
       openShared.classList.add("hidden");
     }
   }

@@ -144,8 +144,33 @@ body{margin:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:c
   .img-zfit{padding:2px 10px}
   .img-zlevel{color:var(--muted);font-size:12.5px;min-width:42px;
               text-align:center}
-  .img-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-            color:var(--muted);font-size:14px;margin:0;text-align:center}
+   .img-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+             color:var(--muted);font-size:14px;margin:0;text-align:center}
+   /* a spinner over the stage while the image is still loading */
+   .img-spinner{position:absolute;left:50%;top:50%;width:40px;height:40px;
+                margin:-20px 0 0 -20px;border-radius:50%;
+                border:3px solid rgba(108,182,255,.25);border-top-color:var(--link);
+                animation:imgspin .8s linear infinite;z-index:2}
+   .img-spinner[hidden]{display:none}
+   @keyframes imgspin{to{transform:rotate(360deg)}}
+   /* slideshow: a bar at the bottom with pause/play, end, and a 5s fill */
+   .img-slideshow{position:absolute;left:0;right:0;bottom:0;z-index:3;
+                  display:flex;flex-direction:column;gap:6px;padding:8px 12px 10px;
+                  background:linear-gradient(transparent,rgba(0,0,0,.6));
+                  pointer-events:auto}
+   .img-slideshow[hidden]{display:none}
+   .img-slide-prog{height:3px;background:rgba(255,255,255,.18);border-radius:2px;
+                   overflow:hidden}
+   .img-slide-fill{height:100%;width:0;background:var(--link);
+                   animation:slidefill 5s linear forwards}
+   @keyframes slidefill{from{width:0}to{width:100%}}
+   .img-slide-row{display:flex;align-items:center;gap:8px}
+   .img-slide-btn{width:34px;height:34px;border-radius:8px;flex:0 0 auto;
+                  border:1px solid #2b3240;background:rgba(20,23,30,.72);
+                  color:#e6e6e6;cursor:pointer;font-size:14px;line-height:1;
+                  display:flex;align-items:center;justify-content:center}
+   .img-slide-btn:hover{background:#2b3240}
+   .img-slide-label{color:#cbd5e1;font-size:12px}
   .qnum{color:var(--muted);font-size:12px;flex:0 0 26px;text-align:right}
   .qname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
          white-space:nowrap}

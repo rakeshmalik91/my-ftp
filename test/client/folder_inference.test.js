@@ -156,8 +156,10 @@ async function testImageFolderBecomesThumbnails() {
     assert.ok(node.classList.contains("thumb"), "file tiles are thumbnails");
     const img = node.querySelector("img.thumb");
     assert.ok(img, "each file tile carries an image");
-    assert.equal(img.getAttribute("loading"), "lazy");
-    assert.match(img.getAttribute("src"), /raw=1&scale=0\.05/);
+    // thumbnails load a few at a time (so navigation keeps connections free),
+    // so each tile starts "pending" with its image hidden until pixels arrive
+    assert.ok(node.classList.contains("pending"), "a tile waits for its thumb");
+    assert.match(img.getAttribute("src"), /raw=1&thumb=1/);
   });
   // folders keep their icon, in the same square - no image is fetched
   folders.forEach(node => {
@@ -190,9 +192,9 @@ async function testVideoTilesCarryAFrameAndBadge() {
   assert.match(frame.getAttribute("src"), /raw=1&frame=1/);
   assert.ok(video.querySelector(".vbadge"),
             "a video thumbnail wears a distinguishing play badge");
-  // a picture keeps its scaled image and gets no video badge
+  // a picture keeps its fitted thumbnail and gets no video badge
   assert.match(tiles[0].querySelector("img.thumb").getAttribute("src"),
-               /raw=1&scale=0\.05/);
+               /raw=1&thumb=1/);
   assert.equal(tiles[0].querySelector(".vbadge"), null);
   // a folder stays an icon tile with neither image nor badge
   assert.equal(tiles[2].querySelectorAll("img").length, 0);

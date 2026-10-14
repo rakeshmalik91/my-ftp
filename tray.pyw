@@ -46,6 +46,7 @@ DEFAULT_FOLDER = "D:\\Downloads"
 DEFAULT_CONFIG = {
     "shares": [],             # [{"name": ..., "path": ...}, ...]
     "folder": None,           # older single-folder config, merged into shares
+    "upload_folder": None,    # uploads land here (default: first share/UPLOADS)
     "host": "0.0.0.0",
     "port": 8999,
     "autostart": False,
@@ -165,6 +166,21 @@ def save_config(cfg):
         return True
     except OSError:
         return False
+
+
+def default_upload_folder(cfg):
+    """Uploads default to the first served folder's UPLOADS subfolder."""
+    for share in (cfg.get("shares") or []):
+        path = (share.get("path") or "").strip().strip('"')
+        if path:
+            return os.path.join(path.rstrip("\\/"), "UPLOADS")
+    return None
+
+
+def upload_folder(cfg):
+    """The folder uploads land in: the preference, or its default."""
+    chosen = (cfg.get("upload_folder") or "").strip().strip('"')
+    return chosen or default_upload_folder(cfg)
 
 
 def setup_tray_log():
@@ -370,6 +386,23 @@ class PreferencesDialog(QDialog):
         self.port_spin.setValue(int(config["port"]))
         form.addRow("Port:", self.port_spin)
 
+        # one uploads folder for the whole app; the browser shows it as an
+        # "Uploads" tile on the home page, never as a served folder
+        self.upload_edit = QLineEdit(
+            config.get("upload_folder") or default_upload_folder(config) or "")
+        self.upload_edit.setPlaceholderText(
+            "blank = <first served folder>\\UPLOADS")
+        self.upload_edit.setFixedHeight(self.ROW_HEIGHT)
+        upload_browse = QPushButton("Browse...")
+        upload_browse.setFixedHeight(self.ROW_HEIGHT)
+        upload_browse.clicked.connect(lambda: self.browse(self.upload_edit))
+        upload_row = QHBoxLayout()
+        upload_row.setSpacing(6)
+        upload_row.setContentsMargins(0, 0, 0, 0)
+        upload_row.addWidget(self.upload_edit, 1)
+        upload_row.addWidget(upload_browse)
+        form.addRow("Uploads folder:", upload_row)
+
         self.autostart_box = QCheckBox("Start my-ftp with Windows")
         self.autostart_box.setChecked(bool(autostart_on))
         form.addRow("", self.autostart_box)
@@ -475,6 +508,7 @@ class PreferencesDialog(QDialog):
                 if name_edit.text().strip() and path_edit.text().strip()
             ],
             "port": int(self.port_spin.value()),
+            "upload_folder": self.upload_edit.text().strip(),
             "autostart": self.autostart_box.isChecked(),
         }
 
@@ -605,6 +639,9 @@ class TrayApp(QSystemTrayIcon):
         cmd = [sys.executable, SERVE_PY]
         for share in self.config["shares"]:
             cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
+        upload = upload_folder(self.config)
+        if upload:
+            cmd += ["--upload", upload]
         cmd += ["--host", self.config["host"],
                 "--port", str(self.config["port"])]
         try:
@@ -649,6 +686,8 @@ class TrayApp(QSystemTrayIcon):
         cmd = [sys.executable, os.path.abspath(__file__)]
         for share in self.config["shares"]:
             cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
+        # the relaunched tray reloads upload_folder from tray-config.json, so
+        # no --upload here; only start_server talks to serve.py directly
         cmd += ["--host", self.config["host"], "--port", str(self.config["port"])]
         try:
             subprocess.Popen(cmd, cwd=SCRIPT_DIR,
@@ -696,9 +735,10 @@ class TrayApp(QSystemTrayIcon):
         old = {s["name"] + "=" + s["path"] for s in self.config["shares"]}
         new_keys = {s["name"] + "=" + s["path"] for s in shares}
         changed = old != new_keys or any(
-            new[k] != self.config.get(k) for k in ("port",))
+            new[k] != self.config.get(k) for k in ("port", "upload_folder"))
         self.config["shares"] = shares
-        self.config.update({k: new[k] for k in ("port", "autostart")})
+        self.config.update({k: new[k] for k in ("port", "autostart",
+                                                "upload_folder")})
         if not save_config(self.config):
             self.notify("Could not save tray-config.json", True)
         if new["autostart"] != os.path.exists(startup_lnk()):

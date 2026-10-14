@@ -33,8 +33,10 @@
      when a fresh page is swapped in. */
   var MODULE_SRC = [
     "dialogs.js", "details-panel.js", "header.js", "folder-inference.js",
-    "music-player.js", "share.js", "listing.js", "image-viewer.js",
-    "video-player.js", "pdf-viewer.js", "text-editor.js", "spa.js"
+    "select.js", "listing.js", "image-viewer.js",
+    "video-player.js", "pdf-viewer.js", "text-editor.js", "music-player.js",
+    "confirm-download.js",
+    "spa.js"
   ].map(function (f) { return "/__static__/" + f; });
 
   /* Data globals a page may set; cleared before its scripts are re-run so a
@@ -240,6 +242,7 @@
           window.FolderInference.run();
         setView(kind);
         if (view.querySelector("#details-panel")) mountService("details");
+if (view.querySelector(".tile") && !view.querySelector(".homegrid")) mountService("select");
         if (window.MUSICPOP && window.MUSICPOP.onNav) window.MUSICPOP.onNav();
 
         if (!opts.keepScroll) window.scrollTo(0, 0);
@@ -278,6 +281,7 @@
     var kind = detect(view);
     setView(kind);
     if (view.querySelector("#details-panel")) mountService("details");
+if (view.querySelector(".tile") && !view.querySelector(".homegrid")) mountService("select");
   }
 
   /* ---- link + history wiring ------------------------------------------ */
@@ -287,6 +291,10 @@
         || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
     if (!a) return;
+    /* File/folder tiles belong to the Details panel: a single click selects
+       and a double click (or double tap) opens, so let it handle them rather
+       than navigating on the first click. */
+    if (a.closest && a.closest(".tile")) return;
     if (a.target === "_blank" || a.hasAttribute("download")) return;
     var href = a.getAttribute("href") || "";
     if (!href || href.charAt(0) === "#") return;

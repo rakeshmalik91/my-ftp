@@ -29,7 +29,11 @@
   var mounted = false;
   var nav = null, list = [], index = 0;
   var img, stage, prevBtn, nextBtn, count, zoomBar, zoomInBtn, zoomOutBtn,
-      zoomFitBtn, zoomLevel;
+      zoomFitBtn, zoomLevel, spinner;
+  // slideshow: play each image for a few seconds, then advance
+  var SLIDE_MS = 5000;
+  var slideshow = false, slidePaused = false, slideTimer = null;
+  var slideBar = null, slidePlayBtn = null, slideProg = null;
 
   /* Phones resize the *visible* area when their toolbars show and hide (dv*/
   /* units track this, but not live and not in every browser), so the stage is
@@ -133,6 +137,7 @@
     /* The file could not be decoded (no Pillow/ffmpeg for a raw format, or a
        damaged image): hide the broken image - its alt text would sit on top
        of the note - and say what happened instead. */
+    hideSpinner();
     if (note || !stage) return;
     if (img) {
       img.hidden = true;
@@ -144,6 +149,11 @@
     stage.appendChild(note);
   }
 
+  /* A spinner while the (server-reduced) image is in flight, so a big file
+     does not look like a blank stage. */
+  function showSpinner() { if (spinner) spinner.hidden = false; }
+  function hideSpinner() { if (spinner) spinner.hidden = true; }
+
   function show(i) {
     index = (i + list.length) % list.length;
     var item = list[index];
@@ -151,8 +161,10 @@
     note = null;
     resetZoom();
     if (img) {
+      img.onload = hideSpinner;
       img.onerror = fail;
       img.hidden = false;
+      showSpinner();
       img.src = item.src;
       img.alt = item.name;
     }
@@ -162,20 +174,101 @@
       count.hidden = false;
     }
     if (window.history && window.history.replaceState) {
-      window.history.replaceState(null, "", item.href);
+      // a slideshow keeps ?slideshow=1 in the address bar so a refresh stays a
+      // slideshow, and Back leaves it rather than stepping through images
+      window.history.replaceState(null, "",
+        item.href + (slideshow ? "?slideshow=1" : ""));
     }
     // decode the neighbours ahead of time so the next move is instant
     [index + 1, index - 1].forEach(function (n) {
       var pre = new Image();
       pre.src = list[(n + list.length) % list.length].src;
     });
+    if (slideshow) scheduleSlide();      // each image gets its full turn
+  }
+
+  /* ---- slideshow ------------------------------------------------------ */
+
+  function restartProgress() {
+    if (!slideProg) return;
+    slideProg.style.animation = "none";
+    void slideProg.offsetWidth;          // reflow so the animation restarts
+    slideProg.style.animation = "";
+  }
+
+  function scheduleSlide() {
+    clearTimeout(slideTimer);
+    if (slideshow && !slidePaused) {
+      restartProgress();
+      slideTimer = setTimeout(function () { show(index + 1); }, SLIDE_MS);
+    }
+  }
+
+  function setSlidePaused(paused) {
+    slidePaused = paused;
+    if (slidePlayBtn) {
+      slidePlayBtn.innerHTML = paused ? "&#9654;" : "&#10074;&#10074;";
+      slidePlayBtn.title = paused ? "Play" : "Pause";
+    }
+    if (paused) {
+      clearTimeout(slideTimer);
+      if (slideProg) slideProg.style.animationPlayState = "paused";
+    } else {
+      scheduleSlide();
+    }
+  }
+
+  function endSlideshow() {
+    // leave the slideshow and go back to the folder it was started from
+    var folder = (list[index].href || "").split("?")[0].replace(/\/[^/]*$/, "");
+    clearTimeout(slideTimer);
+    slideshow = false;
+    if (window.MYFTP && window.MYFTP.navigate) {
+      window.MYFTP.navigate(folder + "/", { push: true });
+    }
+  }
+
+  function buildSlideBar() {
+    slideBar = document.createElement("div");
+    slideBar.className = "img-slideshow";
+    var track = document.createElement("div");
+    track.className = "img-slide-prog";
+    slideProg = document.createElement("div");
+    slideProg.className = "img-slide-fill";
+    track.appendChild(slideProg);
+    var row = document.createElement("div");
+    row.className = "img-slide-row";
+    slidePlayBtn = document.createElement("button");
+    slidePlayBtn.type = "button";
+    slidePlayBtn.className = "img-slide-btn";
+    slidePlayBtn.innerHTML = "&#10074;&#10074;";
+    slidePlayBtn.title = "Pause";
+    slidePlayBtn.onclick = function () { setSlidePaused(!slidePaused); };
+    var stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "img-slide-btn";
+    stop.innerHTML = "&#10005;";
+    stop.title = "End slideshow";
+    stop.onclick = endSlideshow;
+    var label = document.createElement("span");
+    label.className = "img-slide-label";
+    label.textContent = "Slideshow";
+    row.appendChild(slidePlayBtn);
+    row.appendChild(stop);
+    row.appendChild(label);
+    slideBar.appendChild(track);
+    slideBar.appendChild(row);
+    stage.appendChild(slideBar);
   }
 
   /* ---- mount / unmount ------------------------------------------------ */
 
   function mount() {
+    if (slideTimer) { clearTimeout(slideTimer); slideTimer = null; }
     nav = window.IMG_NAV;
     if (!nav || !nav.images || !nav.images.length) { mounted = false; return; }
+    slideshow = !!nav.slideshow;
+    slidePaused = false;
     list = nav.images;
     index = nav.index || 0;
     zoom = { live: false, z: 1, baseW: 0, baseH: 0, w: 0, h: 0, tx: 0, ty: 0 };
@@ -193,6 +286,22 @@
     zoomFitBtn = document.getElementById("img-zoom-fit");
     zoomLevel = document.getElementById("img-zoom-level");
     mounted = true;
+
+    // a centred spinner, tucked under everything, shown while the image loads
+    spinner = document.createElement("div");
+    spinner.className = "img-spinner";
+    spinner.hidden = true;
+    stage.appendChild(spinner);
+
+    // the server-rendered first image may still be in flight on mount
+    if (img) {
+      img.onload = hideSpinner;
+      if (img.complete && img.naturalWidth) {
+        hideSpinner();
+      } else {
+        showSpinner();
+      }
+    }
 
     // wheel / trackpad pinch both arrive as wheel; zoom around the pointer
     stage.addEventListener("wheel", function (e) {
@@ -319,7 +428,8 @@
       count.hidden = false;
     }
     if (window.history && window.history.replaceState) {
-      window.history.replaceState(null, "", list[index].href);
+      window.history.replaceState(null, "",
+        list[index].href + (slideshow ? "?slideshow=1" : ""));
     }
     // decode the neighbours ahead of time so the next move is instant
     [index + 1, index - 1].forEach(function (n) {
@@ -327,13 +437,22 @@
       pre.src = list[(n + list.length) % list.length].src;
     });
     fitStage();
+    if (slideshow) {
+      buildSlideBar();
+      scheduleSlide();
+    }
   }
 
   function unmount() {
     mounted = false;
     if (stage) { stage.style.height = ""; stage.style.width = ""; }
+    if (slideTimer) { clearTimeout(slideTimer); slideTimer = null; }
+    if (slideBar && slideBar.parentNode) slideBar.parentNode.removeChild(slideBar);
+    slideshow = false;
+    slideBar = slideProg = slidePlayBtn = null;
     img = stage = prevBtn = nextBtn = count = null;
     zoomBar = zoomInBtn = zoomOutBtn = zoomFitBtn = zoomLevel = null;
+    spinner = null;
     pointers = new Map();
     pinch = null; drag = null; note = null;
     startX = startY = null;
@@ -346,16 +465,29 @@
       && target.closest(".img-nav") !== null;
   }
 
-  /* desktop: the arrow keys move, +/- zoom, 0 fits */
+  /* desktop: the arrow keys move, +/- zoom, 0 fits; in a slideshow space
+     pauses and Escape ends it */
   document.addEventListener("keydown", function (e) {
     if (!mounted || !stage) return;
     var tag = e.target && e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (slideshow && e.key === " ") {
+      e.preventDefault();
+      setSlidePaused(!slidePaused);
+      return;
+    }
+    if (slideshow && e.key === "Escape") {
+      e.preventDefault();
+      endSlideshow();
+      return;
+    }
     if (e.key === "ArrowLeft") {
       e.preventDefault();
+      if (slideshow) setSlidePaused(true);   // a manual step stops the timer
       show(index - 1);
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
+      if (slideshow) setSlidePaused(true);
       show(index + 1);
     } else if (e.key === "+" || e.key === "=") {
       e.preventDefault();

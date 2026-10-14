@@ -42,7 +42,7 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
   breadcrumbs read `Home / Photos / 2026 / IMG_1234.ARW`
   (`--share Photos=D:\Pictures --share Docs=D:\Docs`, or a list in the tray
   app's Preferences).
-- **Share** - upload files or whole folders to `<viewed folder>\SHARED\`.
+- **Share** - upload files or whole folders to the Uploads folder.
 - **About / Logs** buttons on every page; rolling logs under `scripts\logs\`.
 - System tray app: start/stop/restart, folders, preferences, autostart.
 

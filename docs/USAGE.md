@@ -92,7 +92,7 @@ the right, a compact sort control, the folder download and the dialog buttons:
 | Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder) |
 | About | opens a popup with version, served folder, address, Python and licence |
 | Logs | opens a popup with the rolling log files (see below) |
-| Share | opens a dialog to upload files or a folder to `<viewed folder>\SHARED\` |
+| Share | opens a dialog to upload files or a folder to the Uploads folder |
 
 File pages use the same breadcrumbs, with the file itself as the last crumb
 (prefixed by its type icon), plus Open (PDFs) and Download at the right. A
@@ -360,13 +360,17 @@ and Android:
 ### Share (uploads)
 
 The **Share** button opens a dialog with **Choose files** and **Choose folder**
-(the folder picker keeps the internal structure). Files are uploaded to
-`<shared root>\SHARED\` - always the root of the folder being served, never the
-folder you happen to be browsing - with per-file progress and a link to the
-result when it finishes.
+(the folder picker keeps the internal structure). Files are uploaded to the
+**Uploads** folder - a single destination for the whole app, set in the tray's
+Preferences (it defaults to `<first served folder>\UPLOADS`) - with per-file
+progress and a link to the result when it finishes.
+
+The Uploads folder is served silently under `/__uploads__/`, so it is browsable
+in the app (and shown as an "Uploads" tile in its own group on the home page),
+but it is never listed among the served folders in the tray or About.
 
 The body is streamed straight to disk; paths are sanitised (no `..`, no
-absolute paths, no drive letters), so nothing can escape `SHARED\`.
+absolute paths, no drive letters), so nothing can escape the Uploads folder.
 
 ### Logs and About
 

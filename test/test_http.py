@@ -397,5 +397,214 @@ class RawImageTests(HttpCase):
         self.assertIn("zip", headers.get("Content-Type", ""))
 
 
+class UploadFolderTests(unittest.TestCase):
+    """A single, silently-served Uploads folder: a home tile in its own group,
+    reachable at /__uploads__/, the destination every upload lands in, and
+    hidden from the served-folder lists."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-upload-")
+        self.served = os.path.join(self.root, "MyStuff")
+        self.uploads = os.path.join(self.root, "UPLOADS")
+        os.makedirs(self.served)
+        os.makedirs(self.uploads)
+        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP),
+                       set(serve.HIDDEN_SHARES), serve.UPLOAD_ROOT)
+        serve.SHARES.clear()
+        serve.SHARE_LOOKUP.clear()
+        serve.SHARES.update({"MyStuff": self.served})
+        serve.SHARE_LOOKUP.update({"mystuff": "MyStuff"})
+        # this is what main() does for --upload / its default
+        serve.UPLOAD_ROOT = self.uploads
+        serve.SHARES[serve.UPLOAD_SHARE_NAME] = self.uploads
+        serve.SHARE_LOOKUP[serve.UPLOAD_SHARE_NAME.lower()] = \
+            serve.UPLOAD_SHARE_NAME
+        serve.HIDDEN_SHARES.add(serve.UPLOAD_SHARE_NAME)
+        self.base, stop = start_server({"MyStuff": self.served})
+        # start_server resets SHARES; re-apply the hidden uploads registration
+        serve.UPLOAD_ROOT = self.uploads
+        serve.SHARES[serve.UPLOAD_SHARE_NAME] = self.uploads
+        serve.SHARE_LOOKUP[serve.UPLOAD_SHARE_NAME.lower()] = \
+            serve.UPLOAD_SHARE_NAME
+        serve.HIDDEN_SHARES.add(serve.UPLOAD_SHARE_NAME)
+        self.stop = stop
+
+    def tearDown(self):
+        self.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+        shares, lookup, hidden, upload_root = self._saved
+        serve.SHARES.clear(); serve.SHARES.update(shares)
+        serve.SHARE_LOOKUP.clear(); serve.SHARE_LOOKUP.update(lookup)
+        serve.HIDDEN_SHARES.clear(); serve.HIDDEN_SHARES.update(hidden)
+        serve.UPLOAD_ROOT = upload_root
+
+    def get(self, url, method="GET", data=None):
+        req = urllib.request.Request(self.base + url, method=method, data=data)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                return res.status, dict(res.headers), res.read()
+        except urllib.error.HTTPError as err:
+            return err.code, dict(err.headers), err.read()
+
+    def test_home_has_a_separate_uploads_group_and_hides_the_route(self):
+        _, _, body = self.get("/")
+        html = body.decode("utf-8")
+        self.assertIn("MyStuff", html)                 # the served folder tile
+        self.assertIn("Uploads", html)                 # its own group label
+        self.assertNotIn('data-name="%s"' % serve.UPLOAD_SHARE_NAME, html)
+        # the Uploads tile points at the hidden route
+        self.assertRegex(html, r'href="/%s/' % serve.UPLOAD_SHARE_NAME)
+
+    def test_uploads_route_is_browsable(self):
+        status, _, _ = self.get("/%s/" % serve.UPLOAD_SHARE_NAME)
+        self.assertEqual(status, 200)
+
+    def test_upload_lands_in_the_uploads_folder(self):
+        payload = b"hello upload"
+        status, _, _ = self.get(
+            "/%s/?share=%s" % (serve.UPLOAD_SHARE_NAME,
+                               urllib.parse.quote("sub/hello.txt")),
+            method="POST", data=payload)
+        self.assertEqual(status, 200)
+        landed = os.path.join(self.uploads, "sub", "hello.txt")
+        self.assertTrue(os.path.isfile(landed))
+        with open(landed, "rb") as f:
+            self.assertEqual(f.read(), payload)
+
+    def test_about_does_not_list_the_uploads_folder(self):
+        _, _, body = self.get("/?about=1&json=1")
+        info = json.loads(body)
+        self.assertIn("MyStuff", info["serving"])
+        self.assertNotIn(serve.UPLOAD_SHARE_NAME, info["serving"])
+        # it is not the shared path it silently serves hiding under
+        self.assertNotIn(self.uploads, info["serving"])
+
+
+class SelectionZipTests(HttpCase):
+    """?zip=1&p=<virtual rel>... zips only the chosen items."""
+
+    def read_zip(self, url):
+        import zipfile
+        import io
+        req = urllib.request.Request(self.base + url)
+        with urllib.request.urlopen(req, timeout=60) as res:
+            data = res.read()
+            ctype = res.headers.get("Content-Type")
+        names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+        return ctype, names
+
+    def test_zip_of_selected_files_holds_only_those(self):
+        _, names = self.read_zip(
+            "/Downloads/?zip=1&p=Downloads/music/01%20one.mp3"
+            "&p=Downloads/mixed/b.mp4")
+        self.assertEqual(sorted(names), ["01 one.mp3", "b.mp4"])
+
+    def test_zip_of_a_selected_folder_keeps_its_subtree(self):
+        _, names = self.read_zip("/Downloads/?zip=1&p=Downloads/mixed")
+        self.assertIn("mixed/b.mp4", names)
+        self.assertNotIn("01 one.mp3", names)
+
+    def test_zip_cannot_reach_outside_the_served_folders(self):
+        # traversal attempts resolve to nothing, so the zip stays empty
+        ctype, names = self.read_zip(
+            "/Downloads/?zip=1&p=../serve.py&p=Downloads/music/01%20one.mp3")
+        self.assertIn("zip", ctype)
+        self.assertEqual(names, ["01 one.mp3"])
+
+
+class DownloadInfoTests(HttpCase):
+    """?sizecheck=1 backs the download confirmation's total size."""
+
+    def info(self, url):
+        return json.loads(self.get(url)[2])
+
+    def test_single_file(self):
+        info = self.info("/Downloads/photos/IMG_0002.JPG?sizecheck=1")
+        self.assertEqual(info["files"], 1)
+        self.assertGreater(info["bytes"], 0)
+
+    def test_folder_sums_its_files(self):
+        info = self.info("/Downloads/mixed/?sizecheck=1")
+        self.assertGreaterEqual(info["files"], 1)
+        self.assertGreater(info["bytes"], 0)
+
+    def test_selection_sums_only_those(self):
+        info = self.info(
+            "/Downloads/?sizecheck=1&p=Downloads/photos/IMG_0002.JPG"
+            "&p=Downloads/mixed")
+        single = self.info(
+            "/Downloads/photos/IMG_0002.JPG?sizecheck=1")["bytes"]
+        folder = self.info("/Downloads/mixed/?sizecheck=1")["bytes"]
+        self.assertEqual(info["bytes"], single + folder)
+
+    def test_traversal_is_ignored(self):
+        info = self.info(
+            "/Downloads/?sizecheck=1&p=../serve.py"
+            "&p=Downloads/photos/IMG_0002.JPG")
+        self.assertEqual(info["files"], 1)
+
+
+@unittest.skipUnless(serve.pil_image(), "Pillow not installed")
+class ThumbFitTests(unittest.TestCase):
+    """?raw=1&thumb=1 fits a grid thumbnail to a fixed box: a small image is
+    served untouched, a large one capped - never a percentage of the real
+    size, so small photos stay sharp and huge ones never stay huge. Real
+    Pillow images are used here because fitting needs them decodable."""
+
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="myftp-thumb-")
+        self.pics = os.path.join(self.root, "pics")
+        os.makedirs(self.pics)
+        self.small = os.path.join(self.pics, "small.png")   # under THUMB_WIDTH
+        self.large = os.path.join(self.pics, "large.png")   # over THUMB_WIDTH
+        Image.new("RGB", (200, 200), (120, 40, 200)).save(self.small, "PNG")
+        Image.new("RGB", (2000, 1200), (30, 90, 160)).save(self.large, "PNG")
+        with open(os.path.join(self.pics, "cam.ARW"), "wb") as f:
+            f.write(fixtures.raw_with_preview())   # raw file with a preview JPEG
+        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP))
+        self.base, self.stop = start_server({"Pics": self.pics})
+
+    def tearDown(self):
+        self.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+        shares, lookup = self._saved
+        serve.SHARES.clear(); serve.SHARES.update(shares)
+        serve.SHARE_LOOKUP.clear(); serve.SHARE_LOOKUP.update(lookup)
+
+    def fetch(self, url):
+        with urllib.request.urlopen(self.base + url, timeout=60) as res:
+            return res.status, res.read()
+
+    def test_small_image_becomes_a_jpeg_at_full_size(self):
+        # a small photo keeps its pixels (not shrunk), just re-encoded to the
+        # light JPEG format
+        status, body = self.fetch("/Pics/small.png?raw=1&thumb=1")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"\xff\xd8"))     # JPEG, not PNG
+        from PIL import Image
+        import io
+        self.assertEqual(Image.open(io.BytesIO(body)).width, 200)
+
+    def test_large_image_is_capped_to_the_box(self):
+        from PIL import Image
+        import io
+        status, body = self.fetch("/Pics/large.png?raw=1&thumb=1")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"\xff\xd8"))     # re-encoded to JPEG
+        self.assertLessEqual(Image.open(io.BytesIO(body)).width,
+                             serve.THUMB_WIDTH)
+
+    def test_raw_file_reads_its_embedded_preview(self):
+        # a raw file is never decoded to its sensor image: the thumbnail comes
+        # from the preview JPEG the camera embeds (resized when decodable, or
+        # the preview itself), never from dumping the raw file
+        status, body = self.fetch("/Pics/cam.ARW?raw=1&thumb=1")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"\xff\xd8"))     # a JPEG, not the raw
+        with open(os.path.join(self.pics, "cam.ARW"), "rb") as f:
+            self.assertNotEqual(body, f.read())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

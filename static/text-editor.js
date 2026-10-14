@@ -156,8 +156,8 @@
         done();
       }
     });
-    byId("ed-download").addEventListener("click", function () {
-      window.location.href = src;
+   byId("ed-download").addEventListener("click", function () {
+   window.MYFTP.download(src, { name: window.ED_NAME });
     });
 
     if (find) {

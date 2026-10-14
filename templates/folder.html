@@ -96,11 +96,14 @@ body{margin:0;background:var(--bg);color:var(--fg);
     .dp-actions{flex:0 0 auto;padding:10px 12px}
    }
   .dp-actions .btn:disabled{opacity:.45;cursor:default}
-  /* cover art shown at the top of the details pane */
-  .dp-preview .dp-art{display:block;max-width:100%;max-height:200px;
-                      object-fit:contain;border-radius:8px;margin:0 auto 8px;
-                      background:#0b0d11}
-  .tile.selected{background:#2563eb;color:#fff}
+   /* cover art at the top of the details pane: one fixed square, cropped to
+      fill, so it never renders tiny whatever the source size */
+   .dp-preview .dp-art{display:block;width:200px;max-width:100%;aspect-ratio:1;
+                       object-fit:cover;border-radius:10px;margin:0 auto 8px;
+                       background:#0b0d11;flex:0 0 auto}
+   .tile.selected{background:#2563eb;color:#fff}
+   /* a chosen row hovers to a brighter blue, not the generic grey */
+   .tile.selected:hover,.tile.checked:hover{background:#3b82f6}
 
   /* a served folder whose drive is not connected */
   .tile.unavailable{opacity:.55}
