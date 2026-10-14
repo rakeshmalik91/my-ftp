@@ -748,6 +748,10 @@
   var twin = null, srcNode = null;
   /* a level meter: green at the bottom, yellow in the middle, red on top */
   var METER = ["#22c55e", "#eab308", "#ef4444"];
+  /* iOS spends a tap's audio permission on the play() it honours, so the meter
+     can only come up on the tap after playback. It says so on itself until the
+     bars take over. */
+  var METER_NOTE = "Tap to start visualizer";
 
   function sizeCanvas() {
     if (!canvas) return;
@@ -758,13 +762,50 @@
     canvas.height = Math.round(box.height * dpr);
   }
 
+  /* Waiting for the gesture that starts the graph: the meter shows the note
+     on itself, and the loop keeps repainting it until the bars replace it.
+     The font is scaled to the buffer, so it reads the same size whatever the
+     device pixel ratio - and stays un-squeezed if the two ever disagree. */
+  function drawMeterNote(ctx, w, h) {
+    if (!w || !h) return;                  // no box on screen: nothing to say
+    var box = canvas.getBoundingClientRect();
+    var scale = box.height ? h / box.height : 1;
+    if (scale < 1) scale = 1;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#8b93a3";
+    ctx.font = "500 " + Math.round(13 * scale)
+             + "px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(METER_NOTE, w / 2, h / 2);
+  }
+
+  /* Every bin empty: the analyser is wired but no data ever reached it - a
+     twin the browser refused to play after a refresh, say. The bars would sit
+     flat with nothing to show for it. */
+  function silent() {
+    if (!freq) return true;
+    for (var i = 0; i < freq.length; i++) {
+      if (freq[i] > 0) return false;
+    }
+    return true;
+  }
+
   function drawBars() {
     frame = requestAnimationFrame(drawBars);
-    if (!analyser || !canvas) return;
+    if (!canvas) return;
     var ctx = canvas.getContext("2d");
     var w = canvas.width, h = canvas.height;
+    if (!analyser) {
+      drawMeterNote(ctx, w, h);            // no graph yet: the note stands in
+      return;
+    }
     ctx.clearRect(0, 0, w, h);
     analyser.getByteFrequencyData(freq);
+    if (silent()) {
+      drawMeterNote(ctx, w, h);            // a blank meter: the note stands in
+      return;
+    }
     var bars = Math.max(16, Math.min(56, Math.round(w / 9)));
     var gap = Math.max(1, w / bars / 6);
     var bw = (w - gap * (bars - 1)) / bars;
@@ -855,19 +896,37 @@
     return true;
   }
 
-  function startVisualizer() {
-    if (!canvas || !AudioCtx) return;
-    canvas.hidden = false;
+  /* Opens the context the meter draws from. Called from the play event, which
+     is no gesture at all, and from reviveVisualizer, which is: iOS resumes a
+     context only inside a user gesture, so the meter comes alive on the tap
+     that follows playback rather than with it. */
+  function openAudioContext() {
+    if (!AudioCtx) return null;
     if (!audioCtx) {
       audioCtx = new AudioCtx();
       /* Only for tests: lets a test suspend the context the way iOS does
-          when the screen dims, without touching the player's own graph. */
+         when the screen dims, without touching the player's own graph. */
       window.__MP_AUDIOCTX = audioCtx;
     }
+    if (audioCtx.state === "suspended") {
+      var resumed = audioCtx.resume();
+      if (resumed && resumed.catch) resumed.catch(function () {});
+    }
+    return audioCtx;
+  }
+
+  function startVisualizer() {
+    if (!canvas || !AudioCtx) return;
+    canvas.hidden = false;
+    /* the canvas only has a box now that it is shown: size the buffer to it,
+       or the CSS would stretch the default one and squeeze whatever is drawn */
+    sizeCanvas();
+    openAudioContext();
     var start = function () { rebuildTwin(); ensureLoop(); };
     if (audioCtx.state === "suspended") {
-      /* a tap is the only thing that lets iOS start a context, so the graph
-         is wired straight from that gesture whenever play left it suspended */
+      /* no gesture behind this one (autoplay): the next tap resumes it. Until
+         then the meter keeps repainting its note, which the bars replace. */
+      ensureLoop();
       audioCtx.resume().then(start, function () {});
       return;
     }
@@ -897,7 +956,7 @@
     rememberDuration(current(), audio.duration);
   });
   window.addEventListener("resize", function () {
-    if (analyser) sizeCanvas();
+    sizeCanvas();                        // the note waits for a graph too
   });
   sizeCanvas();
 

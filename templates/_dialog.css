@@ -63,6 +63,10 @@
                    justify-content:flex-start;text-align:left;width:100%;
                    padding-left:10px;padding-right:10px}
    .header-actions .btn-text{display:inline}
+   /* the slideshow button keeps its label in the quick row too: it is the only
+      way into the slideshow, so an icon alone does not say what it does */
+   .header-quick .btn.slideshow-btn .btn-text{display:inline}
+   .header-quick .btn.slideshow-btn .mi + .btn-text{margin-left:0}
    .header-actions .sortlabel{display:inline;color:var(--muted);
                               font-size:13px;white-space:nowrap}
    /* an emoji wrapped in .mi takes the same slot in every row */

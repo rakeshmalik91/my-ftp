@@ -2357,10 +2357,10 @@ class Handler(BaseHTTPRequestHandler):
         # it plays the folder's images, one every few seconds
         slideshow = ("" if home or not os.path.isdir(dir_path)
                      or not folder_is_image(dir_path) else
-                     '<a class="btn" href="?slideshow=1" title="Play every '
-                     'image in this folder as a slideshow">'
+                     '<a class="btn slideshow-btn" href="?slideshow=1" '
+                     'title="Play every image in this folder as a slideshow">'
                      '<span class="mi">\u25B6</span>'
-                     '<span class="btn-text">Slideshow</span></a>')
+                     '<span class="btn-text">Play Slideshow</span></a>')
         return self._send_folder_page(rel, sort_key, order, groups_html,
                                       plain=home,
                                       music_popup=self.music_popup_html(

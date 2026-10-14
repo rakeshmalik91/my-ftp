@@ -136,6 +136,8 @@ class ListingTests(HttpCase):
         self.assertEqual(status, 200)
         self.assertIn("?slideshow=1", html)
         self.assertIn("Slideshow", html)
+        # the button carries its label, not only the icon
+        self.assertIn('class="btn-text">Play Slideshow</span>', html)
         # the button sits in front of the search box
         self.assertLess(html.index("Slideshow"), html.index("folder-search"))
         self.assertIn('class="mi"', html)

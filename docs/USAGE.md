@@ -89,6 +89,7 @@ the right, a compact sort control, the folder download and the dialog buttons:
 | --- | --- |
 | Breadcrumbs | `Home / Photos / 2026 / IMG_1234.ARW` - click any part to jump there |
 | Sort | `Name / Size / Date` picker plus an arrow to reverse the order |
+| **Play Slideshow** | image folders only: plays every image in the folder as a slideshow (see below) |
 | Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder) |
 | About | opens a popup with version, served folder, address, Python and licence |
 | Logs | opens a popup with the rolling log files (see below) |
@@ -290,6 +291,15 @@ display under the controls, drawn with the Web Audio analyser. It appears the
 first time a track plays (the audio graph is only wired once the browser has
 let sound start) and freezes when you pause. Phones do not get it: the canvas
 is hidden below the 860px breakpoint, so no audio context is created there.
+
+**The meter on iOS** - iOS spends a tap's audio permission on the one play it
+honours, and refuses an audio graph from that same tap, so playback starts on
+the first tap and the meter joins in on the next one. That cannot be automated:
+there is no gesture to resume the graph from before then. The meter says
+"Tap to start visualizer" on itself in the meantime, and the words give way to
+the bars as they come up. The same words cover a meter that is wired but gets
+nothing through it - a refresh can leave the silent twin unplayed - so a blank
+meter always says so instead of sitting flat.
 
 The queue is built once per folder (cached per folder version) and covers up to
 2000 tracks; closing the popup pauses playback.
