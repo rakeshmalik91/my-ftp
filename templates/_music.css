@@ -34,6 +34,8 @@
           flex:0 0 auto}
   .mp-min:hover{background:#252b37;color:var(--fg)}
   .music-pop.minimized .music-queue{display:none}
+  /* a single song has nowhere to go back to: no close, no minimize */
+  .music-pop.solo .mp-min,.music-pop.solo .mp-close{display:none}
   /* the backdrop must not swallow clicks meant for the page behind */
   .mp-overlay{pointer-events:none}
   /* minimize is a desktop affordance: the window docks to the bottom-left

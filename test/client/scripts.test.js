@@ -26,9 +26,8 @@ scripts.forEach(name => {
 
 /* the pages the scripts run on must still carry the hooks they look for */
 const hooks = {
-  "folder.html": ["folder-search", "header-quick", "header-actions",
-                  "search-empty"],
-  "file.html": ["hamburger", "header-actions"],
+   "folder.html": ["header-quick", "header-actions", "search-empty"],
+   "file.html": ["hamburger", "header-actions"],
   "music.html": ["music-audio", "music-queue", "mp-art", "mp-bigplay",
                  "mp-vis"],
   "image.html": ["img-main", "img-prev", "img-next"],
@@ -39,6 +38,17 @@ Object.keys(hooks).forEach(name => {
     assert.ok(html.includes(hook), name + " is missing #" + hook);
   });
   console.log("ok 1  " + name + " keeps its hooks");
+});
+
+/* a few control ids are rendered into placeholders by serve.py (the search
+   box, the sort box) rather than living literally in the template, so the
+   scripts that drive them can still be sure the server emits them */
+const root = path.join(__dirname, "..", "..");
+const serve = fs.readFileSync(path.join(root, "scripts", "serve.py"), "utf8");
+["folder-search", "sort-key", "sort-dir"].forEach(id => {
+  assert.ok(serve.includes(id),
+            "serve.py no longer renders the #" + id + " control");
+  console.log("ok 1  serve.py still renders #" + id);
 });
 
 console.log("\nclient: static scripts and templates - all assertions passed");

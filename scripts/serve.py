@@ -1186,6 +1186,13 @@ IMAGE_CACHE_LIMIT = 4 * 1024 * 1024 * 1024
 VIDEO_THUMB_WIDTH = 320     # a frame grabs quicker and reads as a thumbnail
 IMAGE_LOCKS = {}
 IMAGE_LOCKS_GUARD = threading.Lock()
+# A folder of many images fires one ?raw=1&scale per tile at once. Decoding a
+# full-size image (or grabbing a video frame) is CPU-heavy, and letting them
+# all run at once pegs every worker thread so the whole app - navigation, JS,
+# other requests - stalls. This caps how many decodes run together; the rest
+# wait their turn, so the server keeps serving and thumbnails trickle in.
+IMAGE_SEMAPHORE = threading.BoundedSemaphore(
+    max(1, (os.cpu_count() or 2) - 1))
 PREVIEW_CACHE = {}
 _PIL_IMAGE = None
 
@@ -1358,6 +1365,13 @@ def _pil_reduce(source, width, target):
         with img:
             if img.width <= width:
                 return None                 # nothing to shrink
+            # draft() lets JPEG decode at a reduced resolution (up to 1/8),
+            # which is far cheaper than decoding full-size then shrinking -
+            # the win for a folder of large edited photos
+            try:
+                img.draft("RGB", (width, 0))
+            except Exception:
+                pass
             img = img.convert("RGB") if img.mode not in ("RGB", "L") else img
             height = max(1, round(img.height * width / img.width))
             img = img.resize((width, height), pil_image().LANCZOS)
@@ -1419,31 +1433,34 @@ def scaled_image(path, scale=1.0, native_size=None):
     with _image_lock(target):
         if os.path.isfile(target):
             return target
-        if ext in RAW_IMAGE_EXTS:
-            # the preview JPEG is the source of truth for raw files
-            source = os.path.join(
-                IMAGE_CACHE_DIR, _image_cache_key(path, key, 0) + ".jpg")
-            if not os.path.isfile(source):
-                data = preview_jpeg(path)
-                if not data:
-                    return None            # no preview: nothing to show
-                if not _write_atomic(source, data):
-                    return None
-            decodable = True
-        else:
-            source, decodable = path, False
-        if width:
-            shrunk = _pil_reduce(source, width, target)
-            if shrunk is None:
+        # only the decode is throttled: a cache hit above never reaches here,
+        # so re-loading an already-seen folder stays instant
+        with IMAGE_SEMAPHORE:
+            if ext in RAW_IMAGE_EXTS:
+                # the preview JPEG is the source of truth for raw files
+                source = os.path.join(
+                    IMAGE_CACHE_DIR, _image_cache_key(path, key, 0) + ".jpg")
+                if not os.path.isfile(source):
+                    data = preview_jpeg(path)
+                    if not data:
+                        return None            # no preview: nothing to show
+                    if not _write_atomic(source, data):
+                        return None
+                decodable = True
+            else:
+                source, decodable = path, False
+            if width:
+                shrunk = _pil_reduce(source, width, target)
+                if shrunk is None:
+                    shrunk = _copy_file(source, target) if decodable else False
+                elif not shrunk:
+                    shrunk = _ffmpeg_reduce(source, width, target)
+            else:
                 shrunk = _copy_file(source, target) if decodable else False
-            elif not shrunk:
-                shrunk = _ffmpeg_reduce(source, width, target)
-        else:
-            shrunk = _copy_file(source, target) if decodable else False
-        if not shrunk and decodable:
-            # nothing could decode it into a smaller copy: for a raw file the
-            # preview itself is still the best version there is
-            shrunk = _copy_file(source, target)
+            if not shrunk and decodable:
+                # nothing could decode it into a smaller copy: for a raw file
+                # the preview itself is still the best version there is
+                shrunk = _copy_file(source, target)
         if shrunk:
             if os.path.isfile(target + ".part"):
                 os.replace(target + ".part", target)
@@ -1475,13 +1492,14 @@ def video_thumb(path, width=VIDEO_THUMB_WIDTH):
         tmp = target + ".part"        # ffmpeg is told the muxer explicitly
         try:
             os.makedirs(IMAGE_CACHE_DIR, exist_ok=True)
-            subprocess.run(
-                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                 "-i", path, "-vf", "scale=%d:-1" % max(1, width),
-                 "-frames:v", "1", "-f", "image2",
-                 "-c:v", "mjpeg", tmp],
-                capture_output=True, timeout=120, check=False,
-                creationflags=NO_WINDOW)
+            with IMAGE_SEMAPHORE:     # one frame grab a machine core at a time
+                subprocess.run(
+                    [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                     "-i", path, "-vf", "scale=%d:-1" % max(1, width),
+                     "-frames:v", "1", "-f", "image2",
+                     "-c:v", "mjpeg", tmp],
+                    capture_output=True, timeout=120, check=False,
+                    creationflags=NO_WINDOW)
             if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
                 os.replace(tmp, target)
                 prune_image_cache()
@@ -2471,7 +2489,8 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("%%NAME%%", html.escape(name))
                 .replace("%%CLOSE%%", close)
                 .replace("%%NAV%%", json.dumps(
-                    {"tracks": nav, "shuffle": bool(shuffle),
+                    {"tracks": nav, "solo": bool(only),
+                     "shuffle": bool(shuffle),
                      "folderArt": (link_for(self.rel_of(
                          os.path.join(dir_path, folder_art)))
                          + "?raw=1&scale=0.05") if folder_art else None,

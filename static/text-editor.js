@@ -1,21 +1,18 @@
-﻿/* myFTP in-page text editor for .txt / .srt / .java / .py / any text file. */
+﻿/* myFTP in-page text editor for .txt / .srt / .java / .py / any text file.
+
+   window.ED_SRC / window.ED_NAME are set by serve.py for the file page. A
+   single-page view component: mount() opens the file against a freshly
+   swapped textarea; the document Ctrl+F listener is bound once and no-ops
+   while it is not the active view. */
 (function () {
   "use strict";
 
-  var box = document.getElementById("editor");
-  if (!box) return;
-
-  var area = document.getElementById("ed-text");
-  var gutter = document.getElementById("ed-gutter");
-  var info = document.getElementById("ed-info");
-  var status = document.getElementById("ed-status");
-  var searchBox = document.getElementById("editor-search");
-  var find = document.getElementById("ed-find");
-  var count = document.getElementById("ed-count");
-  var src = window.ED_SRC;
-
-  var state = { fontSize: 14, wrap: true, matches: [], index: -1 };
   var MAX_BYTES = 5 * 1024 * 1024;
+  var mounted = false;
+  var box, area, gutter, info, status, searchBox, find, count, src;
+  var state = { fontSize: 14, wrap: true, matches: [], index: -1 };
+
+  function byId(id) { return document.getElementById(id); }
 
   function apply() {
     area.style.fontSize = state.fontSize + "px";
@@ -46,6 +43,7 @@
     try {
       var res = await fetch(src, { cache: "no-store" });
       var declared = Number(res.headers.get("content-length") || 0);
+      if (!mounted) return;
       if (declared > MAX_BYTES) {
         area.value = "";
         if (info) info.textContent = "";
@@ -54,54 +52,14 @@
         return;
       }
       var text = await res.text();
+      if (!mounted) return;
       area.value = text.length > MAX_BYTES ? text.slice(0, MAX_BYTES) : text;
       apply();
       updateStatus();
     } catch (err) {
-      status.textContent = "Could not load the file: " + err;
+      if (mounted) status.textContent = "Could not load the file: " + err;
     }
   }
-
-  area.addEventListener("scroll", function () {
-    gutter.scrollTop = area.scrollTop;
-  });
-
-  area.addEventListener("input", function () {
-    drawGutter();
-    updateStatus();
-  });
-
-  /* ---- toolbar ------------------------------------------------------- */
-  function byId(id) { return document.getElementById(id); }
-
-  byId("ed-wrap").addEventListener("click", function () {
-    state.wrap = !state.wrap;
-    apply();
-  });
-  byId("ed-fontplus").addEventListener("click", function () {
-    state.fontSize = Math.min(24, state.fontSize + 1);
-    apply();
-  });
-  byId("ed-fontminus").addEventListener("click", function () {
-    state.fontSize = Math.max(10, state.fontSize - 1);
-    apply();
-  });
-  byId("ed-copy").addEventListener("click", function () {
-    var done = function () { byId("ed-copy").textContent = "Copied"; };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(area.value).then(function () {
-        done();
-        setTimeout(function () { byId("ed-copy").textContent = "Copy"; }, 1200);
-      });
-    } else {
-      area.select();
-      document.execCommand("copy");
-      done();
-    }
-  });
-  byId("ed-download").addEventListener("click", function () {
-    window.location.href = src;
-  });
 
   /* ---- search -------------------------------------------------------- */
   function runFind() {
@@ -119,7 +77,6 @@
     }
     if (state.matches.length) {
       state.index = 0;
-      // highlight the first hit without stealing focus from the search box
       var start = state.matches[0], end = start + needle.length;
       area.setSelectionRange(start, end);
       if (count) count.textContent = "1 / " + state.matches.length;
@@ -149,26 +106,91 @@
     revealMatch();
   }
 
-  if (find) {
-    find.addEventListener("input", runFind);
-    find.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
-      else if (e.key === "Escape") { e.preventDefault(); byId("ed-findclose").click(); }
+  /* ---- mount / unmount ------------------------------------------------ */
+
+  function mount() {
+    box = document.getElementById("editor");
+    if (!box) { mounted = false; return; }
+    mounted = true;
+    src = window.ED_SRC;
+    state = { fontSize: 14, wrap: true, matches: [], index: -1 };
+
+    area = document.getElementById("ed-text");
+    gutter = document.getElementById("ed-gutter");
+    info = document.getElementById("ed-info");
+    status = document.getElementById("ed-status");
+    searchBox = document.getElementById("editor-search");
+    find = document.getElementById("ed-find");
+    count = document.getElementById("ed-count");
+
+    area.addEventListener("scroll", function () {
+      gutter.scrollTop = area.scrollTop;
     });
+    area.addEventListener("input", function () {
+      drawGutter();
+      updateStatus();
+    });
+
+    byId("ed-wrap").addEventListener("click", function () {
+      state.wrap = !state.wrap;
+      apply();
+    });
+    byId("ed-fontplus").addEventListener("click", function () {
+      state.fontSize = Math.min(24, state.fontSize + 1);
+      apply();
+    });
+    byId("ed-fontminus").addEventListener("click", function () {
+      state.fontSize = Math.max(10, state.fontSize - 1);
+      apply();
+    });
+    byId("ed-copy").addEventListener("click", function () {
+      var done = function () { byId("ed-copy").textContent = "Copied"; };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(area.value).then(function () {
+          done();
+          setTimeout(function () { byId("ed-copy").textContent = "Copy"; }, 1200);
+        });
+      } else {
+        area.select();
+        document.execCommand("copy");
+        done();
+      }
+    });
+    byId("ed-download").addEventListener("click", function () {
+      window.location.href = src;
+    });
+
+    if (find) {
+      find.addEventListener("input", runFind);
+      find.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+        else if (e.key === "Escape") { e.preventDefault(); byId("ed-findclose").click(); }
+      });
+    }
+    byId("ed-next").addEventListener("click", function () { step(1); });
+    byId("ed-prev").addEventListener("click", function () { step(-1); });
+    byId("ed-findclose").addEventListener("click", function () {
+      searchBox.hidden = true;
+      find.value = "";
+      state.matches = [];
+      state.index = -1;
+      if (count) count.textContent = "0 / 0";
+      area.setSelectionRange(0, 0);
+      area.focus();
+    });
+
+    load();
   }
-  byId("ed-next").addEventListener("click", function () { step(1); });
-  byId("ed-prev").addEventListener("click", function () { step(-1); });
-  byId("ed-findclose").addEventListener("click", function () {
-    searchBox.hidden = true;
-    find.value = "";
-    state.matches = [];
-    state.index = -1;
-    if (count) count.textContent = "0 / 0";
-    area.setSelectionRange(0, 0);
-    area.focus();
-  });
+
+  function unmount() {
+    mounted = false;
+    box = area = gutter = info = status = searchBox = find = count = null;
+  }
+
+  /* ---- global listener, registered once ------------------------------ */
 
   document.addEventListener("keydown", function (e) {
+    if (!mounted) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
       e.preventDefault();
       searchBox.hidden = false;
@@ -177,5 +199,5 @@
     }
   });
 
-  load();
+  window.MYFTP.registerView("text", { mount: mount, unmount: unmount });
 })();

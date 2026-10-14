@@ -1,7 +1,15 @@
 
- /* the header stays put while the page scrolls */
-  .topbar{position:sticky;top:0;z-index:20}
-  .btn-text{display:none}
+  /* The single-page shell wraps the changing region in <main id="spa-view"> and
+     the persistent nodes in <div id="spa-persist">. Both use display:contents
+     so they are transparent: their children are laid out as direct children of
+     <body> exactly as they were before the shell, which is what keeps the
+     body's full-height flex column and each viewer's own height rules working
+     unchanged. */
+  #spa-view,#spa-persist{display:contents}
+
+   /* the header stays put while the page scrolls */
+   .topbar{position:sticky;top:0;z-index:20}
+   .btn-text{display:none}
  .spacer{flex:1 1 auto}
  /* "URL copied" toast (touch devices cannot see title tooltips); the
     animation carries its own timeout so it always fades away */

@@ -32,8 +32,17 @@
   </div>
  </div>
 </div>
+<!-- the single-page shell loads first: it defines window.MYFTP so the view
+     modules below can register, then wraps this page and mounts the right view
+     on DOMContentLoaded, once every module has registered -->
+<script src="/__static__/spa.js"></script>
 <script src="/__static__/dialogs.js"></script>
 <script src="/__static__/details-panel.js"></script>
 <script src="/__static__/header.js"></script>
 <script src="/__static__/folder-inference.js"></script>
+<script src="/__static__/listing.js"></script>
+<script src="/__static__/image-viewer.js"></script>
+<script src="/__static__/video-player.js"></script>
+<script src="/__static__/pdf-viewer.js"></script>
+<script src="/__static__/text-editor.js"></script>
 <script src="/__static__/music-player.js"></script>

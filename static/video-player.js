@@ -1,49 +1,35 @@
 /* myFTP custom video player: own controls, SRT/VTT subtitles, and an ffmpeg
    transcode fallback for containers browsers cannot decode (mkv, mov, avi...).
-   The page sets window.VP_SRC / window.VP_SUBS / window.VP_TRANSCODE. */
+   The page sets window.VP_SRC / window.VP_SUBS / window.VP_TRANSCODE /
+   window.VP_NATIVE_SRC / window.VP_CONVERTED / window.VP_NAV.
+
+   Single-page view component: mount() wires a freshly swapped <video>, the
+   document listeners are bound once and no-op while it is not the active view,
+   and unmount() stops and detaches the element so a later hop is silent. */
 (function () {
   "use strict";
 
-  var video = document.getElementById("vp-video");
-  var wrap = document.getElementById("vplayer");
-  if (!video || !wrap) return;
-
-  var subsUrl = window.VP_SUBS || null;
-  var transcodeUrl = window.VP_TRANSCODE || null;
-  var src = window.VP_SRC;
-  // the server already picked the ffmpeg stream for a file the browser cannot
-  // decode (HEVC, mkv, avi, ...)
-  var startConverted = !!window.VP_CONVERTED;
-
-  var ui = {
-    play: document.getElementById("vp-play"),
-    prev: document.getElementById("vp-prev"),
-    next: document.getElementById("vp-next"),
-    seek: document.getElementById("vp-seek"),
-    buffered: document.getElementById("vp-buffered"),
-    played: document.getElementById("vp-played"),
-    handle: document.getElementById("vp-handle"),
-    cur: document.getElementById("vp-cur"),
-    dur: document.getElementById("vp-dur"),
-    mute: document.getElementById("vp-mute"),
-    volume: document.getElementById("vp-volume"),
-    speed: document.getElementById("vp-speed"),
-    subs: document.getElementById("vp-subs"),
-    cc: document.getElementById("vp-cc"),
-    pip: document.getElementById("vp-pip"),
-    full: document.getElementById("vp-full"),
-    status: document.getElementById("vp-status"),
-    spinner: document.getElementById("vp-spinner"),
-    overlay: document.getElementById("vp-subs-overlay"),
-    bigplay: document.getElementById("vp-bigplay")
-  };
-
+  var mounted = false;
+  var video, wrap;
+  var ui = {};
+  var subsUrl, transcodeUrl, src, nativeSrc, startConverted;
   var cues = [], subsOn = false, transcoding = false, offset = 0, hideTimer = null;
+  var leftHint = null, rightHint = null;
+  var tapTimer = null, tapRatio = -1, tapAt = 0;
+  var unlock = null;
 
-  if (startConverted) {
-    transcoding = true;
-    wrap.classList.add("transcoding");
-    show("Converting with ffmpeg, please wait...");
+  /* The player is a fixed 80% of the *visible* screen. On a phone that area
+     shrinks as toolbars appear, and dvh units do not track it live, so the box
+     is measured from window.visualViewport (falling back to the window) and
+     re-measured as that changes - otherwise it spills under or past the
+     browser chrome. */
+  function fitVideo() {
+    if (!mounted || !wrap) return;
+    var vv = window.visualViewport;
+    var vw = vv ? vv.width : window.innerWidth;
+    var vh = vv ? (vv.height + (vv.offsetTop || 0)) : window.innerHeight;
+    wrap.style.width = Math.max(240, Math.floor(vw * 0.8)) + "px";
+    wrap.style.height = Math.max(140, Math.floor(vh * 0.8)) + "px";
   }
 
   /* ---- helpers ------------------------------------------------------- */
@@ -54,20 +40,11 @@
     var pad = function (n) { return (n < 10 ? "0" : "") + n; };
     return (h ? h + ":" + pad(m) : m) + ":" + pad(s);
   }
-
   function position() { return video.currentTime + offset; }
   function duration() {
     return (video.duration && isFinite(video.duration) ? video.duration : 0) + offset;
   }
-
   function show(msg) { if (ui.status) ui.status.textContent = msg; }
-
-  /* ---- controls ------------------------------------------------------ */
-
-  /* The browser blocks sound until the page has been interacted with, so an
-     autoplay refusal is retried on the first click, key press or tap instead
-     of leaving the viewer waiting for the play button. */
-  var unlock = null;
 
   function disarmAutoplay() {
     if (!unlock) return;
@@ -77,7 +54,6 @@
     document.removeEventListener("click", unlock, true);
     unlock = null;
   }
-
   function armAutoplay() {
     if (unlock) return;
     unlock = function () {
@@ -112,65 +88,11 @@
     else video.pause();
   }
 
-  ui.play && ui.play.addEventListener("click", toggle);
-  ui.bigplay && ui.bigplay.addEventListener("click", toggle);
-
-  video.addEventListener("play", function () {
-    setPlaying(true);
-    flashPlayHint(true);
-    if (ui.bigplay) ui.bigplay.hidden = true;   // gone for good once started
-    disarmAutoplay();                            // no retry needed any more
-  });
-  video.addEventListener("pause", function () {
-    setPlaying(false);
-    flashPlayHint(false);
-  });
-  video.addEventListener("ended", function () { setPlaying(false); reveal(); });
-  video.addEventListener("waiting", function () { wrap.classList.add("waiting"); });
-  video.addEventListener("playing", function () {
-    wrap.classList.remove("waiting", "error");
-    show(transcoding ? "Playing (converted with ffmpeg)" : "");
-  });
-  video.addEventListener("canplay", function () { wrap.classList.remove("waiting"); });
-
-  video.addEventListener("timeupdate", function () {
-    var d = duration(), pos = position();
-    if (ui.cur) ui.cur.textContent = fmt(pos);
-    if (ui.dur && d && isFinite(d)) ui.dur.textContent = fmt(d);
-    else if (ui.dur) ui.dur.textContent = "live";
-    if (d > 0) {
-      var pct = Math.min(100, pos / d * 100);
-      if (ui.played) ui.played.style.width = pct + "%";
-      if (ui.handle) ui.handle.style.left = pct + "%";
-      if (ui.seek) ui.seek.setAttribute("aria-valuenow", String(Math.floor(pos)));
-    }
-    if (subsOn) renderCue(pos);
-  });
-
-  video.addEventListener("progress", function () {
-    try {
-      var b = video.buffered, d = duration();
-      if (b.length && d > 0 && ui.buffered) {
-        ui.buffered.style.width = Math.min(100, b.end(b.length - 1) / d * 100) + "%";
-      }
-    } catch (e) { /* ignore */ }
-  });
-
-  video.addEventListener("loadedmetadata", function () {
-    var d = duration();
-    if (ui.dur) ui.dur.textContent = (d && isFinite(d)) ? fmt(d) : "live";
-    if (ui.volume) ui.volume.value = String(video.muted ? 0 : video.volume);
-    updateMute();
-  });
-
-  /* ---- seeking ------------------------------------------------------- */
-
   function seekFromEvent(e) {
     var rect = ui.seek.getBoundingClientRect();
     var pct = (e.clientX - rect.left) / rect.width;
     seekTo(pct * duration());
   }
-
   function seekTo(t) {
     t = Math.max(0, Math.min(duration() - 0.25, t));
     if (transcoding) {
@@ -183,37 +105,12 @@
     video.currentTime = Math.max(0, t - offset);
   }
 
-  if (ui.seek) {
-    var dragging = false;
-    ui.seek.addEventListener("pointerdown", function (e) {
-      dragging = true; ui.seek.setPointerCapture(e.pointerId); seekFromEvent(e);
-    });
-    ui.seek.addEventListener("pointermove", function (e) { if (dragging) seekFromEvent(e); });
-    ui.seek.addEventListener("pointerup", function () { dragging = false; });
-  }
-
-  /* ---- volume / speed ------------------------------------------------ */
-
-  if (ui.volume) ui.volume.addEventListener("input", function () {
-    video.volume = parseFloat(ui.volume.value);
-    video.muted = video.volume === 0;
-    updateMute();
-  });
-
   function updateMute() {
     if (!ui.mute) return;
     var off = video.muted || video.volume === 0;
     ui.mute.innerHTML = off ? "&#128263;" : "&#128266;";
     if (ui.volume) ui.volume.value = String(video.muted ? 0 : video.volume);
   }
-
-  ui.mute && ui.mute.addEventListener("click", function () {
-    video.muted = !video.muted; updateMute();
-  });
-
-  if (ui.speed) ui.speed.addEventListener("change", function () {
-    video.playbackRate = parseFloat(ui.speed.value);
-  });
 
   /* ---- subtitles ----------------------------------------------------- */
 
@@ -222,7 +119,6 @@
     if (!m) return 0;
     return +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000;
   }
-
   function parseSubtitles(text) {
     var out = [], blocks = text.replace(/\r/g, "").split(/\n\n+/);
     for (var i = 0; i < blocks.length; i++) {
@@ -238,7 +134,6 @@
     }
     return out;
   }
-
   function renderCue(pos) {
     if (!ui.overlay) return;
     var text = "";
@@ -250,7 +145,6 @@
       ui.overlay.hidden = !text;
     }
   }
-
   function loadSubtitles(url) {
     return fetch(url, { cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("http " + r.status);
@@ -273,16 +167,6 @@
       return 0;
     });
   }
-
-  ui.cc && ui.cc.addEventListener("click", function () {
-    if (!cues.length) return;
-    subsOn = !subsOn;
-    ui.cc.classList.toggle("on", subsOn);
-    if (!subsOn && ui.overlay) { ui.overlay.textContent = ""; ui.overlay.hidden = true; }
-    else renderCue(position());
-  });
-
-  if (subsUrl) loadSubtitles(subsUrl);
 
   /* ---- transcode fallback ------------------------------------------- */
 
@@ -336,67 +220,17 @@
       return;
     }
     // fall back to the original so devices that can play it still do
-    loadSource(window.VP_NATIVE_SRC || src, false);
+    loadSource(nativeSrc || src, false);
   }
 
-  video.addEventListener("error", function () {
-    wrap.classList.remove("waiting");
-    wrap.classList.add("error");
-    if (ui.bigplay) ui.bigplay.hidden = true;
-    // A converted stream can still fail (ffmpeg missing, exotic input): fall
-    // back to the original file so a device that can play it still does.
-    if (transcoding && window.VP_NATIVE_SRC && window.VP_NATIVE_SRC !== src) {
-      loadSource(window.VP_NATIVE_SRC, false);
-      show("Converted playback failed, trying the original file...");
-      return;
-    }
-    show("This browser cannot play the file.");
-  });
+  /* ---- controls / fit ------------------------------------------------ */
 
-  video.addEventListener("loadstart", function () { wrap.classList.add("waiting"); });
-
-  /* Give the player a definite pixel box: iOS/WKWebView refuses to play a
-     video whose layout box is sized by percentages inside flex items. The
-  /* Fit the player into 80% of the available width and 70% of the available
-     height (of the space under the header), so it is never cut off. */
-  var WIDTH_FRACTION = 0.8;
-  var HEIGHT_FRACTION = 0.7;
-
-  function fitVideo() {
-    var parent = wrap.parentElement;
-    var prect = parent ? parent.getBoundingClientRect() : null;
-    var width = (prect && prect.width) || window.innerWidth;
-    var height = (prect && prect.height) || Math.max(120, window.innerHeight - 96);
-    wrap.style.width = Math.max(200, Math.round(width * WIDTH_FRACTION)) + "px";
-    wrap.style.height = Math.max(120, Math.round(height * HEIGHT_FRACTION)) + "px";
-  }
-
-  function refit() {
-    if (fitVideo._raf) cancelAnimationFrame(fitVideo._raf);
-    fitVideo._raf = requestAnimationFrame(fitVideo);
-  }
-
-  fitVideo();
-  window.addEventListener("resize", refit);
-  window.addEventListener("orientationchange", refit);
-  video.addEventListener("loadedmetadata", refit);
-  document.addEventListener("fullscreenchange", refit);
-
-  /* Tap / click on the video toggles playback; a double tap on the left or
-     right third seeks 10s, and a double tap in the middle goes fullscreen. */
-  var leftHint = document.createElement("div");
-  leftHint.className = "vp-seek-hint left";
-  leftHint.textContent = "\u00AB 10s";
-  var rightHint = document.createElement("div");
-  rightHint.className = "vp-seek-hint right";
-  rightHint.textContent = "10s \u00BB";
-  wrap.appendChild(leftHint);
-  wrap.appendChild(rightHint);
-
-  function flashHint(el) {
-    el.classList.remove("show");
-    void el.offsetWidth;               // restart the animation
-    el.classList.add("show");
+  function reveal() { if (wrap) wrap.classList.remove("hide-ui"); }
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () {
+      if (!video || !video.paused) wrap.classList.add("hide-ui");
+    }, 2600);
   }
 
   function seekBy(seconds) {
@@ -404,108 +238,262 @@
     seekTo(target);
     flashHint(seconds < 0 ? leftHint : rightHint);
   }
-
-  var tapTimer = null, tapRatio = -1, tapAt = 0;
-  var DOUBLE_TAP_MS = 350;
-
-  video.addEventListener("click", function (e) {
-    var rect = video.getBoundingClientRect();
-    var ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-    var now = Date.now();
-    if (tapTimer && Math.abs(ratio - tapRatio) < 0.3 && now - tapAt < DOUBLE_TAP_MS) {
-      // second tap: treat as a double tap
-      clearTimeout(tapTimer);
-      tapTimer = null;
-      tapRatio = -1;
-      if (ratio < 0.35) seekBy(-10);
-      else if (ratio > 0.65) seekBy(10);
-      else if (ui.full) ui.full.click();
-      return;
-    }
-    tapRatio = ratio;
-    tapAt = now;
-    tapTimer = setTimeout(function () {
-      tapTimer = null;
-      tapRatio = -1;
-      toggle();
-    }, DOUBLE_TAP_MS);
-  });
-
-  if (startConverted && transcodeUrl) {
-    wrap.classList.add("waiting");
-    startConvertedPlayback();
-  } else if (src) {
-    /* loadSource also starts playback, which is what opening a video does */
-    loadSource(src, false);
-    refit();
+  function flashHint(el) {
+    if (!el) return;
+    el.classList.remove("show");
+    void el.offsetWidth;               // restart the animation
+    el.classList.add("show");
   }
 
-  /* ---- fullscreen / pip --------------------------------------------- */
-
-  ui.full && ui.full.addEventListener("click", function () {
-    if (document.fullscreenElement) {
-      document.exitFullscreen();
-    } else if (wrap.requestFullscreen) {
-      wrap.requestFullscreen();
-    } else if (video.webkitEnterFullscreen) {
-      video.webkitEnterFullscreen();
-    }
-  });
-
-  ui.pip && ui.pip.addEventListener("click", function () {
-    try {
-      if (document.pictureInPictureElement) document.exitPictureInPicture();
-      else if (video.requestPictureInPicture) video.requestPictureInPicture();
-    } catch (e) { /* not supported */ }
-  });
-
-  /* ---- auto-hiding controls ----------------------------------------- */
-
-  function reveal() { wrap.classList.remove("hide-ui"); }
-
-  function scheduleHide() {
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(function () {
-      if (!video.paused) wrap.classList.add("hide-ui");
-    }, 2600);
-  }
-
-  wrap.addEventListener("mousemove", function () { reveal(); scheduleHide(); });
-  wrap.addEventListener("touchstart", function () { reveal(); scheduleHide(); },
-                        { passive: true });
-  wrap.addEventListener("mouseleave", function () {
-    if (!video.paused) wrap.classList.add("hide-ui");
-  });
-
-  /* ---- next / previous video in this folder ---------------------------- */
-
-  /* The server hands the folder's videos in name order; stepping loads the
-     next page, which re-probes the file, so a container that needs ffmpeg
-     still gets the right source. */
+  /* the next / previous video in this folder */
   function videoList() {
     return (window.VP_NAV && window.VP_NAV.videos) || [];
   }
-
   function stepVideo(delta) {
     var nav = window.VP_NAV;
     var list = videoList();
     if (!nav || list.length < 2) return;
     var i = (nav.index + delta + list.length) % list.length;
-    window.location.href = list[i].href;
+    window.MYFTP.navigate(list[i].href, { push: true });
   }
 
-  ui.prev && ui.prev.addEventListener("click", function () { stepVideo(-1); });
-  ui.next && ui.next.addEventListener("click", function () { stepVideo(1); });
-  var manyVideos = videoList().length > 1;
-  if (ui.prev) ui.prev.hidden = !manyVideos;
-  if (ui.next) ui.next.hidden = !manyVideos;
+  /* ---- mount / unmount ------------------------------------------------ */
 
-  /* ---- keyboard ------------------------------------------------------ */
+  function mount() {
+    video = document.getElementById("vp-video");
+    wrap = document.getElementById("vplayer");
+    if (!video || !wrap) { mounted = false; return; }
+    mounted = true;
+
+    subsUrl = window.VP_SUBS || null;
+    transcodeUrl = window.VP_TRANSCODE || null;
+    nativeSrc = window.VP_NATIVE_SRC || null;
+    src = window.VP_SRC;
+    startConverted = !!window.VP_CONVERTED;
+    cues = []; subsOn = false; offset = 0;
+    tapTimer = null; tapRatio = -1; tapAt = 0;
+
+    ui = {
+      play: document.getElementById("vp-play"),
+      prev: document.getElementById("vp-prev"),
+      next: document.getElementById("vp-next"),
+      seek: document.getElementById("vp-seek"),
+      buffered: document.getElementById("vp-buffered"),
+      played: document.getElementById("vp-played"),
+      handle: document.getElementById("vp-handle"),
+      cur: document.getElementById("vp-cur"),
+      dur: document.getElementById("vp-dur"),
+      mute: document.getElementById("vp-mute"),
+      volume: document.getElementById("vp-volume"),
+      speed: document.getElementById("vp-speed"),
+      subs: document.getElementById("vp-subs"),
+      cc: document.getElementById("vp-cc"),
+      pip: document.getElementById("vp-pip"),
+      full: document.getElementById("vp-full"),
+      status: document.getElementById("vp-status"),
+      spinner: document.getElementById("vp-spinner"),
+      overlay: document.getElementById("vp-subs-overlay"),
+      bigplay: document.getElementById("vp-bigplay")
+    };
+
+    if (startConverted) {
+      transcoding = true;
+      wrap.classList.add("transcoding");
+      show("Converting with ffmpeg, please wait...");
+    } else {
+      transcoding = false;
+      wrap.classList.remove("transcoding", "error", "waiting");
+    }
+
+    ui.play && (ui.play.onclick = toggle);
+    ui.bigplay && (ui.bigplay.onclick = toggle);
+
+    video.onplay = function () {
+      setPlaying(true); flashPlayHint(true);
+      if (ui.bigplay) ui.bigplay.hidden = true;
+      disarmAutoplay();
+    };
+    video.onpause = function () { setPlaying(false); flashPlayHint(false); };
+    video.onended = function () { setPlaying(false); reveal(); };
+    video.onwaiting = function () { wrap.classList.add("waiting"); };
+    video.onplaying = function () {
+      wrap.classList.remove("waiting", "error");
+      show(transcoding ? "Playing (converted with ffmpeg)" : "");
+    };
+    video.oncanplay = function () { wrap.classList.remove("waiting"); };
+    video.ontimeupdate = function () {
+      var d = duration(), pos = position();
+      if (ui.cur) ui.cur.textContent = fmt(pos);
+      if (ui.dur && d && isFinite(d)) ui.dur.textContent = fmt(d);
+      else if (ui.dur) ui.dur.textContent = "live";
+      if (d > 0) {
+        var pct = Math.min(100, pos / d * 100);
+        if (ui.played) ui.played.style.width = pct + "%";
+        if (ui.handle) ui.handle.style.left = pct + "%";
+        if (ui.seek) ui.seek.setAttribute("aria-valuenow", String(Math.floor(pos)));
+      }
+      if (subsOn) renderCue(pos);
+    };
+    video.onprogress = function () {
+      try {
+        var b = video.buffered, d = duration();
+        if (b.length && d > 0 && ui.buffered) {
+          ui.buffered.style.width = Math.min(100, b.end(b.length - 1) / d * 100) + "%";
+        }
+      } catch (e) { /* ignore */ }
+    };
+    video.onloadedmetadata = function () {
+      var d = duration();
+      if (ui.dur) ui.dur.textContent = (d && isFinite(d)) ? fmt(d) : "live";
+      if (ui.volume) ui.volume.value = String(video.muted ? 0 : video.volume);
+      updateMute();
+    };
+    video.onerror = function () {
+      wrap.classList.remove("waiting");
+      wrap.classList.add("error");
+      if (ui.bigplay) ui.bigplay.hidden = true;
+      // A converted stream can still fail (ffmpeg missing, exotic input):
+      // fall back to the original file so a device that can play it does.
+      if (transcoding && nativeSrc && nativeSrc !== src) {
+        loadSource(nativeSrc, false);
+        show("Converted playback failed, trying the original file...");
+        return;
+      }
+      show("This browser cannot play the file.");
+    };
+    video.onloadstart = function () { wrap.classList.add("waiting"); };
+    video.onclick = onVideoClick;
+
+    if (ui.seek) {
+      var dragging = false;
+      ui.seek.onpointerdown = function (e) {
+        dragging = true; ui.seek.setPointerCapture(e.pointerId); seekFromEvent(e);
+      };
+      ui.seek.onpointermove = function (e) { if (dragging) seekFromEvent(e); };
+      ui.seek.onpointerup = function () { dragging = false; };
+    }
+    if (ui.volume) ui.volume.oninput = function () {
+      video.volume = parseFloat(ui.volume.value);
+      video.muted = video.volume === 0;
+      updateMute();
+    };
+    ui.mute && (ui.mute.onclick = function () {
+      video.muted = !video.muted; updateMute();
+    });
+    if (ui.speed) ui.speed.onchange = function () {
+      video.playbackRate = parseFloat(ui.speed.value);
+    };
+    ui.cc && (ui.cc.onclick = function () {
+      if (!cues.length) return;
+      subsOn = !subsOn;
+      ui.cc.classList.toggle("on", subsOn);
+      if (!subsOn && ui.overlay) { ui.overlay.textContent = ""; ui.overlay.hidden = true; }
+      else renderCue(position());
+    });
+
+    if (subsUrl) loadSubtitles(subsUrl);
+
+    /* Tap / click toggles playback; a double tap on the left or right third
+       seeks 10s, and a double tap in the middle goes fullscreen. */
+    leftHint = document.createElement("div");
+    leftHint.className = "vp-seek-hint left";
+    leftHint.textContent = "\u00AB 10s";
+    rightHint = document.createElement("div");
+    rightHint.className = "vp-seek-hint right";
+    rightHint.textContent = "10s \u00BB";
+    wrap.appendChild(leftHint);
+    wrap.appendChild(rightHint);
+
+    var DOUBLE_TAP_MS = 350;
+    function onVideoClick(e) {
+      var rect = video.getBoundingClientRect();
+      var ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
+      var now = Date.now();
+      if (tapTimer && Math.abs(ratio - tapRatio) < 0.3 && now - tapAt < DOUBLE_TAP_MS) {
+        clearTimeout(tapTimer);
+        tapTimer = null;
+        tapRatio = -1;
+        if (ratio < 0.35) seekBy(-10);
+        else if (ratio > 0.65) seekBy(10);
+        else if (ui.full) ui.full.click();
+        return;
+      }
+      tapRatio = ratio;
+      tapAt = now;
+      tapTimer = setTimeout(function () {
+        tapTimer = null;
+        tapRatio = -1;
+        toggle();
+      }, DOUBLE_TAP_MS);
+    }
+
+    ui.full && (ui.full.onclick = function () {
+      if (document.fullscreenElement) {
+        document.exitFullscreen();
+      } else if (wrap.requestFullscreen) {
+        wrap.requestFullscreen();
+      } else if (video.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+      }
+    });
+    ui.pip && (ui.pip.onclick = function () {
+      try {
+        if (document.pictureInPictureElement) document.exitPictureInPicture();
+        else if (video.requestPictureInPicture) video.requestPictureInPicture();
+      } catch (e) { /* not supported */ }
+    });
+    ui.prev && (ui.prev.onclick = function () { stepVideo(-1); });
+    ui.next && (ui.next.onclick = function () { stepVideo(1); });
+    var manyVideos = videoList().length > 1;
+    if (ui.prev) ui.prev.hidden = !manyVideos;
+    if (ui.next) ui.next.hidden = !manyVideos;
+
+    wrap.onmousemove = function () { reveal(); scheduleHide(); };
+    wrap.ontouchstart = function () { reveal(); scheduleHide(); };
+    wrap.onmouseleave = function () {
+      if (!video.paused) wrap.classList.add("hide-ui");
+    };
+
+    setPlaying(video.paused === false);
+
+    if (startConverted && transcodeUrl) {
+      wrap.classList.add("waiting");
+      startConvertedPlayback();
+    } else if (src) {
+      /* loadSource also starts playback, which is what opening a video does */
+      loadSource(src, false);
+    }
+    fitVideo();
+  }
+
+  function unmount() {
+    mounted = false;
+    disarmAutoplay();
+    clearTimeout(hideTimer);
+    if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
+    if (leftHint && leftHint.parentNode) leftHint.parentNode.removeChild(leftHint);
+    if (rightHint && rightHint.parentNode) rightHint.parentNode.removeChild(rightHint);
+    if (video) {
+      video.onplay = video.onpause = video.onended = video.onwaiting = null;
+      video.onplaying = video.oncanplay = video.ontimeupdate = null;
+      video.onprogress = video.onloadedmetadata = video.onerror = null;
+      video.onloadstart = video.onclick = null;
+      try { video.pause(); } catch (e) {}
+      video.removeAttribute("src");
+      try { video.load(); } catch (e) {}
+    }
+    leftHint = rightHint = video = wrap = null;
+    ui = {};
+    cues = []; subsOn = false;
+  }
+
+  /* ---- global listeners, registered once ----------------------------- */
 
   document.addEventListener("keydown", function (e) {
+    if (!mounted || !video) return;
     var t = e.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" ||
-              t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA"
+              || t.tagName === "SELECT" || t.isContentEditable)) return;
     var d = duration();
     switch (e.key) {
       case " ": case "k": e.preventDefault(); toggle(); break;
@@ -527,5 +515,14 @@
     updateMute();
   });
 
-  setPlaying(video.paused === false);
+  /* the player's box is a fixed 80% of the screen; re-measure it when the
+     visible area changes - window resize and a phone's dynamic toolbars */
+  window.addEventListener("resize", function () { if (mounted) fitVideo(); });
+  if (window.visualViewport && window.visualViewport.addEventListener) {
+    window.visualViewport.addEventListener("resize", function () {
+      if (mounted) fitVideo();
+    });
+  }
+
+  window.MYFTP.registerView("video", { mount: mount, unmount: unmount });
 })();

@@ -1,33 +1,23 @@
 /* myFTP details pane for the folder view: preview + metadata, selection
-   instead of navigation while it is open. */
+   instead of navigation while it is open.
+
+   The pane lives inside a folder listing, so the single-page router mounts it
+   when a folder is swapped in and unmounts it otherwise. Its panel element and
+   buttons are re-resolved on every mount; the document-level listeners (tile
+   select, keyboard, touch) are registered exactly once and no-op while it is
+   not mounted. */
 (function () {
   "use strict";
 
   var KEY = "myftp.panel";
-  var panel = document.getElementById("details-panel");
-  var body = document.body;
-  if (!panel) return;
 
-  var preview = document.getElementById("dp-preview");
-  var nameEl = document.getElementById("dp-name");
-  var typeEl = document.getElementById("dp-type");
-  var sizeEl = document.getElementById("dp-size");
-  var createdEl = document.getElementById("dp-created");
-  var modifiedEl = document.getElementById("dp-modified");
-  var pathEl = document.getElementById("dp-path");
-  var openBtn = document.getElementById("dp-open");
-  var downloadBtn = document.getElementById("dp-download");
-  var jpgBtn = document.getElementById("dp-jpg");
-  var toggleBtn = document.getElementById("dp-toggle");
-  var closeBtn = document.getElementById("dp-close");
-  var emptyEl = document.getElementById("dp-empty");
-  var rowsEl = panel.querySelector(".dp-rows");
-  var pathRow = pathEl ? pathEl.parentNode : null;
-
+  var panel, preview, nameEl, typeEl, sizeEl, createdEl, modifiedEl, pathEl;
+  var openBtn, downloadBtn, jpgBtn, toggleBtn, closeBtn, emptyEl, rowsEl, pathRow;
   var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
   var selected = null;
   var selectToken = 0;          // drops metadata for a stale selection
   var metaCache = {};           // ?meta=1 answers, per file URL
+  var mounted = false;
 
   /* The formats a browser paints itself: everything else in the image family
      (raw, HEIC, TIFF, PSD...) is what "Save as JPG" is offered for. */
@@ -36,11 +26,12 @@
     avif: 1, bmp: 1, dib: 1, ico: 1, svg: 1
   };
 
-  function isOpen() { return !panel.hidden; }
+  function isOpen() { return panel && !panel.hidden; }
 
   function setOpen(open) {
+    if (!panel) return;
     panel.hidden = !open;
-    body.classList.toggle("panel-open", open);
+    document.body.classList.toggle("panel-open", open);
     if (toggleBtn) {
       toggleBtn.classList.toggle("active", open);
       toggleBtn.setAttribute("aria-pressed", open ? "true" : "false");
@@ -299,21 +290,31 @@
   }
 
   function openSelected() {
-    if (selected) window.location.href = selected.dataset.href;
+    if (selected) window.MYFTP.navigate(selected.dataset.href, { push: true });
   }
 
   function openTile(tile) {
-    if (tile) window.location.href = tile.dataset.href;
+    if (tile) window.MYFTP.navigate(tile.dataset.href, { push: true });
   }
+
+  /* tile hrefs already carry the sort query, so parameters are appended
+     with & when one is there */
+  function fileUrl(param) {
+    var href = (selected && selected.dataset.href) || "";
+    return href + (href.indexOf("?") === -1 ? "?" : "&") + param;
+  }
+
+  /* ---- document-level listeners, registered exactly once ------------- */
+
+  // the search hides tiles the folder does not show: drop a hidden selection
+  document.addEventListener("folder-filter", function () {
+    if (mounted && selected && selected.hidden) clearDetails();
+  });
 
   /* Items open on a double click or tap, whether or not the pane is open,
      so a single click only ever selects. */
-  /* the search hides tiles the folder does not show: drop a hidden selection */
-  document.addEventListener("folder-filter", function () {
-    if (selected && selected.hidden) clearDetails();
-  });
-
   document.addEventListener("click", function (e) {
+    if (!mounted) return;
     var tile = e.target.closest ? e.target.closest(".tile") : null;
     if (!tile) return;
     // let new tab / new window shortcuts through untouched
@@ -324,6 +325,7 @@
 
   /* Desktop: double click opens the tile. */
   document.addEventListener("dblclick", function (e) {
+    if (!mounted) return;
     var tile = e.target.closest ? e.target.closest(".tile") : null;
     if (!tile) return;
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -341,6 +343,7 @@
       document.querySelectorAll(".grid .tile"));
   };
   document.addEventListener("touchend", function (e) {
+    if (!mounted) return;
     if (e.changedTouches.length !== 1) return;
     var target = e.target;
     var tile = target && target.closest ? target.closest(".tile") : null;
@@ -360,25 +363,9 @@
     if (isOpen()) select(tile);
   }, { passive: false });
 
-  if (openBtn) openBtn.addEventListener("click", openSelected);
-  /* tile hrefs already carry the sort query, so parameters are appended
-     with & when one is there */
-  function fileUrl(param) {
-    var href = (selected && selected.dataset.href) || "";
-    return href + (href.indexOf("?") === -1 ? "?" : "&") + param;
-  }
-  if (downloadBtn) downloadBtn.addEventListener("click", function () {
-    if (selected) window.location.href = fileUrl("raw=1");
-  });
-  if (jpgBtn) jpgBtn.addEventListener("click", function () {
-    if (selected) window.location.href = fileUrl("jpg=1");
-  });
-  if (closeBtn) closeBtn.addEventListener("click", function () { setOpen(false); });
-  if (toggleBtn) toggleBtn.addEventListener("click", function () { setOpen(!isOpen()); });
-
   /* keyboard: arrows move the selection, Enter opens */
   document.addEventListener("keydown", function (e) {
-    if (!isOpen()) return;
+    if (!mounted || !isOpen()) return;
     var tag = e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     /* the music popup owns the keys while it is open */
@@ -404,7 +391,49 @@
     }
   });
 
-  var stored = null;
-  try { stored = localStorage.getItem(KEY); } catch (e) {}
-  setOpen(stored !== "0");
+  /* ---- mount / unmount ------------------------------------------------ */
+
+  function mount() {
+    panel = document.getElementById("details-panel");
+    if (!panel) { mounted = false; return; }
+    mounted = true;
+    selected = null;
+    preview = document.getElementById("dp-preview");
+    nameEl = document.getElementById("dp-name");
+    typeEl = document.getElementById("dp-type");
+    sizeEl = document.getElementById("dp-size");
+    createdEl = document.getElementById("dp-created");
+    modifiedEl = document.getElementById("dp-modified");
+    pathEl = document.getElementById("dp-path");
+    openBtn = document.getElementById("dp-open");
+    downloadBtn = document.getElementById("dp-download");
+    jpgBtn = document.getElementById("dp-jpg");
+    toggleBtn = document.getElementById("dp-toggle");
+    closeBtn = document.getElementById("dp-close");
+    emptyEl = document.getElementById("dp-empty");
+    rowsEl = panel.querySelector(".dp-rows");
+    pathRow = pathEl ? pathEl.parentNode : null;
+
+    if (openBtn) openBtn.onclick = openSelected;
+    if (downloadBtn) downloadBtn.onclick = function () {
+      if (selected) window.MYFTP.navigate(fileUrl("raw=1"), { push: true });
+    };
+    if (jpgBtn) jpgBtn.onclick = function () {
+      if (selected) window.MYFTP.navigate(fileUrl("jpg=1"), { push: true });
+    };
+    if (closeBtn) closeBtn.onclick = function () { setOpen(false); };
+    if (toggleBtn) toggleBtn.onclick = function () { setOpen(!isOpen()); };
+
+    var stored = null;
+    try { stored = localStorage.getItem(KEY); } catch (e) {}
+    setOpen(stored !== "0");
+  }
+
+  function unmount() {
+    mounted = false;
+    selected = null;
+    panel = null;
+  }
+
+  window.MYFTP.registerService("details", { mount: mount, unmount: unmount });
 })();

@@ -5,50 +5,55 @@
    while the listing renders. The answer comes from ?infer=1 and is kept in
    localStorage with an expiry, so the walk happens once per folder per hour
    instead of on every view - and the buttons, the grouping and the
-   thumbnails appear straight away on the next visit. */
+   thumbnails appear straight away on the next visit.
+
+   It runs once when a folder page loads, and the single-page router calls
+   window.FolderInference.run() again after it swaps in a new folder. */
 (function () {
   "use strict";
 
   var KEY = "myftp.infer.";
   var TTL = 60 * 60 * 1000;                 // one hour
-  /* the page carries the version of the rules that produced its answers; a
-     cached verdict from different rules is refetched, not trusted */
-  var rules = (document.body.getAttribute("data-infer-version") || "") + "";
-  var actions = document.getElementById("header-actions");
-  var quick = document.getElementById("header-quick");
-  if (!actions || !quick) return;
-  /* only a folder listing has tiles to play: the home page lists the served
-     folders themselves, and file pages have a viewer instead */
-  var grid = document.querySelector(".grid");
-  if (!grid || grid.classList.contains("homegrid")) return;
 
-  var rel = decodeURIComponent(
-      location.pathname.replace(/^\/+/, "").replace(/\/+$/, ""));
-  if (!rel) return;
+  function run() {
+    /* the page carries the version of the rules that produced its answers;
+       a cached verdict from different rules is refetched, not trusted */
+    var rules = (document.body.getAttribute("data-infer-version") || "") + "";
+    var actions = document.getElementById("header-actions");
+    var quick = document.getElementById("header-quick");
+    if (!actions || !quick) return;
+    /* only a folder listing has tiles to play: the home page lists the served
+       folders themselves, and file pages have a viewer instead */
+    var grid = document.querySelector(".grid");
+    if (!grid || grid.classList.contains("homegrid")) return;
 
-  function read() {
-    try {
-      var raw = localStorage.getItem(KEY + rel);
-      if (!raw) return null;
-      var data = JSON.parse(raw);
-      if (!data || typeof data.music !== "boolean"
-          || typeof data.image !== "boolean") return null;
-      if (String(data.v) !== rules) return null;
-      return Date.now() - (data.t || 0) > TTL ? null : data;
-    } catch (err) {
-      return null;
+    var rel = decodeURIComponent(
+        location.pathname.replace(/^\/+/, "").replace(/\/+$/, ""));
+    if (!rel) return;
+
+    function read() {
+      try {
+        var raw = localStorage.getItem(KEY + rel);
+        if (!raw) return null;
+        var data = JSON.parse(raw);
+        if (!data || typeof data.music !== "boolean"
+            || typeof data.image !== "boolean") return null;
+        if (String(data.v) !== rules) return null;
+        return Date.now() - (data.t || 0) > TTL ? null : data;
+      } catch (err) {
+        return null;
+      }
     }
-  }
 
-  function write(data) {
-    try {
-      var entry = {v: data.v, music: !!data.music, image: !!data.image,
-                   t: Date.now()};
-      localStorage.setItem(KEY + rel, JSON.stringify(entry));
-    } catch (err) {}
-  }
+    function write(data) {
+      try {
+        var entry = {v: data.v, music: !!data.music, image: !!data.image,
+                     t: Date.now()};
+        localStorage.setItem(KEY + rel, JSON.stringify(entry));
+      } catch (err) {}
+    }
 
-  function apply(data) {
+    function apply(data) {
     var music = !!(data && data.music);
     document.body.setAttribute("data-music", music ? "1" : "0");
     document.body.setAttribute("data-image", data && data.image ? "1" : "0");
@@ -189,21 +194,25 @@
       }
     });
     document.dispatchEvent(new CustomEvent("folder-thumbed"));
+    }
+
+    var cached = read();
+    if (cached) {
+      apply(cached);
+      return;
+    }
+    var url = location.pathname
+      + (location.search ? location.search + "&" : "?") + "infer=1";
+    fetch(url).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (data) {
+      if (!data || typeof data.music !== "boolean"
+          || typeof data.image !== "boolean") return;
+      write(data);
+      apply(data);
+    }).catch(function () {});
   }
 
-  var cached = read();
-  if (cached) {
-    apply(cached);
-    return;
-  }
-  var url = location.pathname
-    + (location.search ? location.search + "&" : "?") + "infer=1";
-  fetch(url).then(function (res) {
-    return res.ok ? res.json() : null;
-  }).then(function (data) {
-    if (!data || typeof data.music !== "boolean"
-        || typeof data.image !== "boolean") return;
-    write(data);
-    apply(data);
-  }).catch(function () {});
+  window.FolderInference = { run: run };
+  run();
 })();

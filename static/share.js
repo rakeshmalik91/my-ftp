@@ -1,9 +1,15 @@
-/* myFTP share dialog: upload files or whole folders to <viewed folder>/SHARED/. */
+/* myFTP share dialog: upload files or whole folders to <viewed folder>/SHARED/.
+
+   The dialog persists across the single-page router, while the upload target
+   is the folder currently open: the router retargets it with SHARE.setBase()
+   on every navigation, and everything reads the current base at use time. The
+   open button is wired by delegation so a freshly swapped header still works. */
 (function () {
   "use strict";
 
   var modal = document.getElementById("share-modal");
-  var openBtn = document.getElementById("upload-btn");
+  if (!modal) return;
+
   var closeBtn = document.getElementById("share-close");
   var filesInput = document.getElementById("share-files");
   var dirInput = document.getElementById("share-dir");
@@ -14,36 +20,35 @@
   var targetLabel = document.getElementById("share-target");
   var startBtn = document.getElementById("share-start");
 
-  if (!modal || !openBtn) return;
+  var pending = [];
 
   /* Uploads land in the SHARED folder of the folder being viewed; the home
-     page, About and Logs have none, so the button stays out of the way. */
-  var base = modal.getAttribute("data-base") || "";
-  if (!base) {
-    openBtn.hidden = true;
-    return;
-  }
-  if (targetLabel) targetLabel.textContent = base.replace(/\/+$/, "") + "/SHARED/";
-  if (openShared) {
-    openShared.setAttribute("href", base.replace(/\/+$/, "") + "/SHARED/");
-    openShared.classList.add("hidden");
-  }
+     page, About and Logs have none. */
+  function base() { return modal.getAttribute("data-base") || ""; }
 
-  var pending = [];
+  function openBtn() { return document.getElementById("upload-btn"); }
+
+  function refreshTarget() {
+    var b = base();
+    var btn = openBtn();
+    if (btn) btn.hidden = !b;                  // no SHARED folder here
+    if (targetLabel) targetLabel.textContent = b.replace(/\/+$/, "") + "/SHARED/";
+    if (openShared) {
+      openShared.setAttribute("href", b.replace(/\/+$/, "") + "/SHARED/");
+      openShared.classList.add("hidden");
+    }
+  }
 
   function show(visible) {
     modal.hidden = !visible;
     if (visible) modal.classList.add("open");
   }
 
-  openBtn.addEventListener("click", function () { show(true); });
-  closeBtn.addEventListener("click", function () { show(false); });
-  modal.addEventListener("click", function (e) {
-    if (e.target === modal) show(false);
-  });
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && !modal.hidden) show(false);
-  });
+  function human(n) {
+    var units = ["B", "KB", "MB", "GB", "TB"], i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return n.toFixed(i ? 1 : 0) + " " + units[i];
+  }
 
   function relPath(file) {
     return (file.webkitRelativePath || file.name).replace(/\\/g, "/");
@@ -69,15 +74,9 @@
     if (startBtn) startBtn.disabled = pending.length === 0;
   }
 
-  function human(n) {
-    var units = ["B", "KB", "MB", "GB", "TB"], i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return n.toFixed(i ? 1 : 0) + " " + units[i];
-  }
-
   function upload(item) {
     return new Promise(function (resolve, reject) {
-      var url = base + "?share=" + encodeURIComponent(item.rel);
+      var url = base() + "?share=" + encodeURIComponent(item.rel);
       var xhr = new XMLHttpRequest();
       xhr.open("POST", url, true);
       xhr.upload.onprogress = function (e) {
@@ -118,6 +117,20 @@
     if (startBtn) startBtn.disabled = false;
   }
 
+  /* the open button lives in the (swappable) header, so it is delegated */
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest("#upload-btn")) { refreshTarget(); show(true); }
+  });
+  if (closeBtn) closeBtn.addEventListener("click", function () { show(false); });
+  modal.addEventListener("click", function (e) {
+    if (e.target === modal) show(false);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !modal.hidden) show(false);
+  });
+
   if (startBtn) startBtn.addEventListener("click", run);
   if (filesInput) filesInput.addEventListener("change", function () {
     dirInput.value = "";
@@ -127,4 +140,13 @@
     filesInput.value = "";
     addFiles(dirInput.files);
   });
+
+  refreshTarget();
+
+  window.SHARE = {
+    setBase: function (b) {
+      modal.setAttribute("data-base", b || "");
+      refreshTarget();
+    }
+  };
 })();

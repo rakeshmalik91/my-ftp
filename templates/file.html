@@ -89,18 +89,27 @@ body{margin:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:c
  .pdf-fallback[hidden]{display:none}
  .pdf-fallback a.biglink{display:inline-block;margin-top:12px}
  /* the fluid PDF view owns the whole viewport so the stage is what scrolls */
- body.pdf{height:100vh;overflow:hidden}
- /* video pages do the same: the player always fits under the header */
- body.video,body.text{height:100vh;overflow:hidden}
-  .viewer.videoview{display:flex;padding:0;min-height:0;flex:1 1 auto}
-  .viewer.videoview .vplayer{width:100%;height:100%;max-height:100%}
-  /* image viewer: one large image with prev/next arrows on top */
-  body.image{height:100vh;overflow:hidden}
-  .viewer.imgview{position:relative;padding:0;min-height:0;overflow:hidden}
-  .img-stage{position:relative;display:flex;align-items:center;
-             justify-content:center;width:100%;height:100%;min-height:0;
-             touch-action:none;cursor:grab;user-select:none;
-             -webkit-user-select:none}
+  body.pdf{height:100dvh;overflow:hidden}
+  /* video pages do the same: the player always fits under the header */
+  body.video,body.text{height:100dvh;overflow:hidden}
+   /* The player is a fixed 80% of the screen, centred under the header. A
+      grid with place-items:center centres it on both axes no matter what size
+      the <video> is or the flex quirks of the shell - a flex box could leave
+      it top-left. */
+   .viewer.videoview{display:grid;place-items:center;padding:0;min-height:0;
+                     flex:1 1 auto;overflow:auto}
+   .viewer.videoview .vplayer{width:80vw;height:80vh;max-width:100%;max-height:100%}
+   .viewer.videoview .vplayer video{object-fit:contain}
+   /* image viewer: one large image with prev/next arrows on top. The stage is
+      pinned to the viewer box (which is a full-height flex item under the
+      header, overflow:hidden) so the image and its overlays can never escape
+      the screen, whatever the device's viewport maths report. */
+   body.image{height:100dvh;overflow:hidden}
+   .viewer.imgview{position:relative;padding:0;min-height:0;overflow:hidden}
+   .img-stage{position:absolute;inset:0;display:flex;align-items:center;
+              justify-content:center;width:100%;height:100%;min-height:0;
+              touch-action:none;cursor:grab;user-select:none;
+              -webkit-user-select:none}
   .img-main{max-width:100%;max-height:100%;object-fit:contain;
             background:#0b0d11;touch-action:pan-y}
   .img-stage.dragging{cursor:grabbing}

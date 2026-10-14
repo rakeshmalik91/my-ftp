@@ -1,40 +1,58 @@
-/* myFTP header helpers loaded on every page: the hamburger menu on narrow
-   screens and the Share button that copies a LAN URL. */
+/* myFTP header helpers loaded once on every page: the hamburger menu on
+   narrow screens and the Share button that copies a LAN URL.
+
+   These are wired by delegation on document so they keep working after the
+   single-page router swaps the header in: the buttons they act on are found
+   at event time, never captured, so a freshly swapped #header-actions is still
+   handled. */
 (function () {
   "use strict";
 
-  var burger = document.getElementById("hamburger");
-  var actions = document.getElementById("header-actions");
-  if (burger && actions) {
-    var closeMenu = function () {
-      actions.classList.remove("open");
-      burger.setAttribute("aria-expanded", "false");
-    };
-    burger.addEventListener("click", function (e) {
-      e.stopPropagation();
-      var open = actions.classList.toggle("open");
-      burger.setAttribute("aria-expanded", open ? "true" : "false");
-    });
-    document.addEventListener("click", function (e) {
-      if (actions.classList.contains("open") && !actions.contains(e.target)) {
-        closeMenu();
-      }
-    });
-    /* a click on one of the entries closes the menu again (the native list of
-       the sort select is not a click on the page) */
-    actions.addEventListener("click", function (e) {
-      if (e.target && e.target.closest && e.target.closest("select")) return;
-      closeMenu();
-    });
-    var sortSelect = actions.querySelector("#sort-key");
-    if (sortSelect) sortSelect.addEventListener("change", closeMenu);
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") closeMenu();
-    });
+  function byId(id) { return document.getElementById(id); }
+
+  function closeMenu() {
+    var actions = byId("header-actions");
+    if (actions) actions.classList.remove("open");
+    var burger = byId("hamburger");
+    if (burger) burger.setAttribute("aria-expanded", "false");
   }
 
-  var shareBtn = document.getElementById("share-url-btn");
-  if (shareBtn) {
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var actions = byId("header-actions");
+    var burger = t.closest("#hamburger");
+    if (burger && actions) {
+      var open = actions.classList.toggle("open");
+      burger.setAttribute("aria-expanded", open ? "true" : "false");
+      return;
+    }
+    // clicking anywhere else closes an open menu; a menu entry closes it too,
+    // except the native dropdown of the sort select
+    if (actions && actions.classList.contains("open")) {
+      if (actions.contains(t) && t.closest("select")) return;
+      closeMenu();
+    }
+  });
+
+  // a change of the sort select also closes the menu (delegated: re-created
+  // on every folder the router swaps in)
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (t && t.closest && t.closest("#sort-key")) closeMenu();
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeMenu();
+  });
+
+  /* Share copies the current URL, rewrapped to the LAN address so it opens on
+     other devices. The base lives on the button itself, fresh each page. */
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    var shareBtn = t && t.closest ? t.closest("#share-url-btn") : null;
+    if (!shareBtn) return;
+
     var base = shareBtn.getAttribute("data-base");
     var originalTitle = shareBtn.getAttribute("title") || "Share";
     var timer = null;
@@ -49,7 +67,6 @@
         toast.innerHTML = '<span class="ck">\u2714</span><span>URL copied</span>';
         document.body.appendChild(toast);
       }
-      /* replay the animation on every click so it always re-shows */
       toast.classList.remove("show");
       void toast.offsetWidth;
       toast.classList.add("show");
@@ -59,37 +76,36 @@
       }, 1800);
     };
 
-    shareBtn.addEventListener("click", function () {
-      var host = location.hostname;
-      var isLocal = host === "localhost" || host === "127.0.0.1"
-        || host === "::1" || host === "";
-      var url = (base && isLocal)
-        ? base.replace(/\/$/, "") + location.pathname + location.search
-            + location.hash
-        : location.href;
-      var copied = function () {
-        shareBtn.setAttribute("title", "URL copied");
-        shareBtn.classList.add("copied");
-        showToast();
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(function () {
-          shareBtn.setAttribute("title", originalTitle);
-          shareBtn.classList.remove("copied");
-        }, 1500);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(copied, copied);
-      } else {
-        var ta = document.createElement("textarea");
-        ta.value = url;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand("copy"); } catch (err) { /* ignore */ }
-        document.body.removeChild(ta);
-        copied();
-      }
-    });
-  }
+    var copied = function () {
+      shareBtn.setAttribute("title", "URL copied");
+      shareBtn.classList.add("copied");
+      showToast();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () {
+        shareBtn.setAttribute("title", originalTitle);
+        shareBtn.classList.remove("copied");
+      }, 1500);
+    };
+
+    var host = location.hostname;
+    var isLocal = host === "localhost" || host === "127.0.0.1"
+      || host === "::1" || host === "";
+    var url = (base && isLocal)
+      ? base.replace(/\/$/, "") + location.pathname + location.search
+          + location.hash
+      : location.href;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(copied, copied);
+    } else {
+      var ta = document.createElement("textarea");
+      ta.value = url;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (err) { /* ignore */ }
+      document.body.removeChild(ta);
+      copied();
+    }
+  });
 })();

@@ -160,8 +160,14 @@
     if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
   }
 
-  if (aboutBtn) aboutBtn.addEventListener("click", openAbout);
-  if (logsBtn) logsBtn.addEventListener("click", openLogs);
+  /* About / Logs open by delegation: the buttons are re-created whenever the
+     router swaps a new header in, so find them at click time. */
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest("#logs-btn")) openLogs();
+    else if (t.closest("#about-btn")) openAbout();
+  });
   if (logsDlg) logsDlg.addEventListener("click", function (e) {
     if (e.target === logsDlg) closeLogs();
   });

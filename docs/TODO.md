@@ -1,3 +1,6 @@
+single page architecture
+  - [x] convert the whole webapp to a single page so the audio player features work correctly: navigation fetches the next page and swaps only the changing region (#spa-view), while the player and the modals live in a persistent layer (#spa-persist), so the very same <audio> element keeps playing across folders/files, the address bar stays truthful on every state (folder, sort, order, q, play/shuffle/seed/i, file, viewer hash) via pushState/replaceState, and Back/Forward re-mount the right view. serve.py still renders complete pages, so cold load, refresh and shared links work; each view/list/dialog became a mount/unmount component (static/spa.js router + listing/image/video/pdf/text/music modules + delegated header/share/dialog/Details helpers).
+
 - image viewer
   - [x] block double tap zoom on and around the left/right button for navigation
 

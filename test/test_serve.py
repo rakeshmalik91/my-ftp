@@ -355,6 +355,70 @@ class ImageMetaTests(unittest.TestCase):
         _shutil.rmtree(self.root, ignore_errors=True)
 
 
+class ImageDecodeThrottleTests(unittest.TestCase):
+    """A folder of images fires one decode request per tile at once; the decode
+    semaphore must keep that under control without ever deadlocking, so a big
+    folder can no longer peg the server and freeze the app."""
+
+    @unittest.skipUnless(serve.pil_image(), "Pillow not installed")
+    def test_concurrent_decodes_are_throttled_and_do_not_deadlock(self):
+        import threading
+        import time
+        root = tempfile.mkdtemp(prefix="myftp-throttle-")
+        try:
+            paths = []
+            for i in range(24):
+                p = os.path.join(root, "t%02d.jpg" % i)
+                with open(p, "wb") as f:
+                    f.write(fixtures.tiny_jpeg(640, 480))
+                paths.append(p)
+
+            permits = max(1, (os.cpu_count() or 2) - 1)
+            seen = {"now": 0, "max": 0}
+            guard = threading.Lock()
+            real = serve._pil_reduce
+
+            def wrapper(source, width, target):
+                with guard:
+                    seen["now"] += 1
+                    seen["max"] = max(seen["max"], seen["now"])
+                try:
+                    # hold the permit so the requests truly overlap
+                    time.sleep(0.02)
+                    return real(source, width, target)
+                finally:
+                    with guard:
+                        seen["now"] -= 1
+
+            results = [None] * len(paths)
+            errors = []
+
+            def work(i):
+                try:
+                    results[i] = serve.scaled_image(paths[i], 0.05)
+                except Exception as err:               # pragma: no cover
+                    errors.append(err)
+
+            serve._pil_reduce = wrapper
+            try:
+                threads = [threading.Thread(target=work, args=(i,))
+                           for i in range(len(paths))]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=30)
+            finally:
+                serve._pil_reduce = real
+
+            self.assertEqual(errors, [])
+            self.assertTrue(all(not t.is_alive() for t in threads),
+                            "decode threads deadlocked")
+            self.assertTrue(all(r and os.path.isfile(r) for r in results))
+            self.assertLessEqual(seen["max"], permits)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class VideoThumbTests(unittest.TestCase):
     def test_none_when_the_path_is_missing(self):
         self.assertIsNone(serve.video_thumb("/no/such/video.mp4"))

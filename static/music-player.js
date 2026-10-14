@@ -37,10 +37,12 @@
   var minBtn = document.getElementById("music-min");
 
   /* A running playlist also has to survive a page the server rendered without
-     a player, so on those pages the popup is rebuilt from the saved state and
-     becomes the one live copy - the element is moved, never duplicated. */
+     a player, so on those pages the popup is rebuilt and becomes the one live
+     copy - the element is moved, never duplicated. The shell keeps one player
+     for the whole session, so it is built whenever the current page has none
+     and reused by every navigation. */
   var bootState = !audio ? readState() : null;
-  if (!audio && bootState && bootState.tracks && bootState.tracks.length) {
+  if (!audio) {
     var host = document.createElement("div");
     host.className = "music-pop";
     host.id = "music-pop";
@@ -106,20 +108,23 @@
     shuffleBtn = document.getElementById("music-shuffle");
     minBtn = document.getElementById("music-min");
     var folderName = document.getElementById("music-folder-name");
-    if (folderName) folderName.textContent = bootState.title || "Music";
-    nav = {tracks: bootState.tracks, shuffle: !!bootState.shuffled,
-           name: bootState.title, folderArt: bootState.folderArt};
+    if (folderName && bootState && bootState.tracks && bootState.tracks.length) {
+      folderName.textContent = bootState.title || "Music";
+      nav = {tracks: bootState.tracks, shuffle: !!bootState.shuffled,
+             name: bootState.title, folderArt: bootState.folderArt};
+    }
   }
   if (!audio) return;
 
-  var tracks = nav.tracks.slice();
-  var folderArt = nav.folderArt || null;
+  var tracks = (nav && nav.tracks) ? nav.tracks.slice() : [];
+  var folderArt = (nav && nav.folderArt) || null;
   var order = tracks.map(function (_t, i) { return i; });  // play order
   var at = 0;                                             // position in order
   var playing = false;
   var dismissed = false;    // set when the player is closed: stop re-saving
   var shuffleSeed = null;   // the seed behind the shuffled order (null = none)
   var origin = null;        // the folder path that owns this playlist
+  var solo = false;         // a single song: no close, no minimize, not modal
   var unlock = null;      // one-shot gesture that unlocks blocked autoplay
   var loopMode = 0;       // 0: no loop, 1: loop all, 2: loop one
 
@@ -157,7 +162,8 @@
         durations: durationsUrl,
         minimized: !!(pop && pop.classList.contains("minimized")),
         seed: shuffleSeed,
-        origin: origin
+        origin: origin,
+        solo: solo
       }));
     } catch (err) {}
   }
@@ -407,6 +413,7 @@
   });
 
   function close() {
+    if (solo) return;                // a single song never closes itself
     dismissed = true;        // the pause that follows must not re-save state
     audio.pause();
     if (pop) pop.hidden = true;
@@ -437,6 +444,16 @@
     return !!(window.matchMedia && window.matchMedia("(min-width: 861px)").matches);
   }
 
+  /* A single song is opened on a dedicated page, so the player has nothing
+     to get out of the way of: it is not modal, never minimizes (not via the
+     button, not by clicking outside) and has no close/min controls. It only
+     goes away when you leave the page. */
+  function applySolo() {
+    if (pop) pop.classList.toggle("solo", solo);
+    if (closeBtn) closeBtn.hidden = solo;
+    if (minBtn) minBtn.hidden = solo;
+  }
+
   function setMinimized(minimized) {
     if (!pop) return;
     if (minimized && !isWide()) return;     // phones do not minimize
@@ -448,7 +465,10 @@
         : "Minimize: keep playing, hide the song list";
       minBtn.setAttribute("aria-label", minBtn.title);
     }
-    if (minimized && overlay) overlay.hidden = true;
+    /* A maximized player dims whatever is behind it; the docked minimized
+       bar shows no backdrop. This is set on both directions so a
+       minimize-then-restore brings the dim back with the queue. */
+    if (overlay) overlay.hidden = minimized;
     /* drop any drag anchoring so the stylesheet places the window: docked to
        the corner when minimized, centered when maximized */
     if (isWide()) {
@@ -468,10 +488,12 @@
   });
 
   /* A click outside an open, non-minimized player minimizes it, the way a
-     tray window does - it never stops the music. */
+     tray window does - it never stops the music. A single song does not
+     minimize, so it is ignored there. */
   document.addEventListener("pointerdown", function (e) {
     if (!pop || pop.hidden) return;
     if (pop.classList.contains("minimized")) return;
+    if (solo) return;
     if (pop.contains(e.target)) return;
     setMinimized(true);
   });
@@ -912,11 +934,6 @@
     syncUrl();
   });
 
-  // the queue: click a row to play it
-  if (queue) {
-    renderQueue();
-  }
-
   /* keyboard: left/right change track, space play/pauses */
   document.addEventListener("keydown", function (e) {
     var tag = e.target && e.target.tagName;
@@ -929,24 +946,18 @@
     }
   });
 
-  /* Play All / Shuffle and Play arrive here as an explicit request: the
-     server rendered this folder's tracks (they carry a durations endpoint),
-     so it takes over any playlist that was running and opens maximized - a
-     click on those buttons always resets the player. Any other page - a
-     folder reached by walking around, a reload, the next launch - restores
-     the saved playlist, minimized, right where it was left. */
-  var explicit = !!(window.MUSIC_NAV && window.MUSIC_NAV.tracks
-                    && window.MUSIC_NAV.tracks.length
-                    && window.MUSIC_NAV.durations);
-  var urlSeed = numParam("seed");
-  var urlAt = numParam("i");
-  var saved = readState();
-  if (!explicit && saved && saved.tracks && saved.tracks.length) {
+  /* A playlist already running (a previous launch, a folder you walked back
+     to) continues where it left off, minimized, instead of restarting. */
+  function restoreSaved(saved) {
     dismissed = false;
     tracks = saved.tracks;
     folderArt = saved.folderArt || null;
     loopMode = saved.loop || 0;
     origin = saved.origin || null;
+    /* a restore happens on a page that had no music request of its own, so
+       this is the playlist riding along, not a single song on its page */
+    solo = false;
+    applySolo();
     shuffleSeed = (saved.seed == null ? null : saved.seed);
     if (saved.shuffled) {
       if (shuffleSeed == null) shuffleSeed = newSeed();
@@ -967,10 +978,25 @@
     /* Walking to this folder minimizes the player, so the list folds away and
        only the now-playing bar rides along until it is restored by hand. */
     setMinimized(true);
-  } else {
+  }
+
+  /* Play All / Shuffle and Play arrive as an explicit request: the server
+     rendered this folder's tracks, so it takes over any playlist that was
+     running and opens maximized - a click on those buttons always resets the
+     player. A shuffled queue takes its seed from the URL (or rolls a fresh
+     one) and its position is the URL's i. */
+  function freshBoot() {
+    nav = window.MUSIC_NAV;
+    tracks = (nav && nav.tracks) ? nav.tracks.slice() : [];
+    folderArt = (nav && nav.folderArt) || null;
+    durationsUrl = (nav && nav.durations) || null;
+    solo = !!(nav && nav.solo);
+    applySolo();
     dismissed = false;
     origin = location.pathname;       // this folder owns the playlist
-    if (window.MUSIC_NAV && window.MUSIC_NAV.shuffle) {
+    var urlSeed = numParam("seed");
+    var urlAt = numParam("i");
+    if (nav && nav.shuffle) {
       shuffleSeed = (urlSeed == null ? newSeed() : urlSeed);
       order = seededShuffle(folderOrder(), shuffleSeed);
       shuffleBtn && shuffleBtn.classList.add("on");
@@ -978,6 +1004,8 @@
     } else {
       order = folderOrder();
       shuffleSeed = null;
+      shuffleBtn && shuffleBtn.classList.remove("on");
+      shuffleBtn && (shuffleBtn.title = "Shuffle the queue");
     }
     renderQueue();        // rows first: mark() highlights and scrolls them
     showTotal();
@@ -992,51 +1020,52 @@
        list, never minimized */
     setMinimized(false);
   }
-  showLoop();
-  /* the seed and the position are now folded back into this folder's link */
-  syncUrl();
 
-  /* The header buttons reload the folder page to open the popup - but a click
-     on a link to the very same URL does not reload, so after closing the
-     popup the buttons would do nothing. Reopen and replace the playlist by
-     hand, which is also how a folder with music of its own takes over the
-     playlist that was playing before. */
-  ["play-all-btn", "play-shuffle-btn"].forEach(function (id) {
-    var btn = document.getElementById(id);
-    if (!btn) return;
-    btn.addEventListener("click", function (e) {
-      var here = location.pathname + location.search;
-      var there = new URL(btn.getAttribute("href"), location.href);
-      if (there.pathname !== location.pathname
-          || (there.search || "") !== (location.search || "")) {
-        return;                       // a different folder: let it navigate
-      }
-      e.preventDefault();
-      dismissed = false;         // a fresh Play All can be saved again
-      if (pop) pop.hidden = false;
-      /* A playlist already running is replaced, not added to: the new folder
-         becomes the queue, the shuffle state follows this click, and the
-         measured durations of the old playlist are gone. */
-      if (window.MUSIC_NAV && window.MUSIC_NAV.tracks) {
-        tracks = window.MUSIC_NAV.tracks.slice();
-        folderArt = window.MUSIC_NAV.folderArt || null;
-        durationsUrl = window.MUSIC_NAV.durations || null;
-        order = tracks.map(function (_t, i) { return i; });
-        at = 0;
-        playing = false;
-        if (id === "play-shuffle-btn" && !shuffleBtn.classList.contains("on")) {
-          shuffleBtn.click();
-        }
-        if (id === "play-all-btn" && shuffleBtn.classList.contains("on")) {
-          shuffleBtn.click();
-        }
-        setMinimized(false);
-        renderQueue();
-        showTotal();
-        fetchDurations(durationsUrl);
-      }
-      if (overlay && closeBtn) overlay.hidden = false;
-      load(0, true);
-    });
-  });
+  /* Decide what opens on a cold load: a playlist already running continues
+     where it left off; a link to a folder's music (or a single song) starts
+     that one fresh; with neither, the player stays hidden until one does. */
+  function start() {
+    var explicit = !!(window.MUSIC_NAV && window.MUSIC_NAV.tracks
+                      && window.MUSIC_NAV.tracks.length
+                      && window.MUSIC_NAV.durations);
+    var saved = readState();
+    if (!explicit && saved && saved.tracks && saved.tracks.length) {
+      restoreSaved(saved);
+      showLoop();
+      syncUrl();
+    } else if (window.MUSIC_NAV && window.MUSIC_NAV.tracks
+               && window.MUSIC_NAV.tracks.length) {
+      freshBoot();
+      showLoop();
+      syncUrl();
+    } else {
+      if (pop) pop.hidden = true;      // nothing to play yet
+      if (overlay) overlay.hidden = true;
+      showLoop();
+    }
+  }
+  start();
+
+  /* The single-page router calls this after every navigation. A page that
+     carries a music request (Play All / Shuffle, or a song) starts that queue
+     fresh; any other page leaves the playlist playing and merely docks it out
+     of the way, unless the player is still on the very folder that owns it.
+     The Play All / Shuffle buttons in the header are ordinary links now, so
+     the router navigates to their ?play=1 URL and lands here - no hand-rolled
+     same-page reset is needed any more. */
+  function onNav() {
+    var n = window.MUSIC_NAV;
+    if (n && n.tracks && n.tracks.length) {
+      freshBoot();
+      return;
+    }
+    if (origin && decodeURI(location.pathname) !== decodeURI(origin)
+        && pop && !pop.hidden && !pop.classList.contains("minimized")) {
+      // left the page the playlist belongs to: a single song riding along
+      // becomes a normal (restorable) bar again
+      if (solo) { solo = false; applySolo(); }
+      setMinimized(true);
+    }
+  }
+  window.MUSICPOP = { onNav: onNav };
 })();

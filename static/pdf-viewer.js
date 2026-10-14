@@ -2,25 +2,23 @@
    window.PDF_URL must point at the raw PDF (served with Range support).
 
    Fluid view: every page is laid out in one scrolling column and only the
-   pages near the viewport are rendered, so long documents stay light. */
+   pages near the viewport are rendered, so long documents stay light.
+
+   Single-page view component: mount() opens the document against a freshly
+   swapped stage and binds the toolbar; the document key listener and the
+   window resize listener are bound once and no-op while it is not active. */
 (function () {
   "use strict";
 
-  var stage = document.getElementById("pdf-stage");
-  var canvas = document.getElementById("pdf-canvas");
-  var fallback = document.getElementById("pdf-fallback");
-  var pageInput = document.getElementById("pdf-page");
-  var totalLabel = document.getElementById("pdf-total");
-  var zoomLabel = document.getElementById("pdf-zoom-label");
-  var loading = document.getElementById("pdf-loading");
-  var pdfUrl = window.PDF_URL;
-
+  var mounted = false;
+  var stage, pageInput, totalLabel, zoomLabel, loading;
   var pagesWrap = null;
   var state = { pdf: null, page: 1, total: 0, zoom: 1.2, fitWidth: false,
                 pages: [], scale: 1, building: false, rafPending: false };
 
   function fail() {
     if (stage) stage.hidden = true;
+    var fallback = document.getElementById("pdf-fallback");
     if (fallback) fallback.hidden = false;
     var bar = document.querySelector(".pdf-toolbar");
     if (bar) bar.hidden = true;
@@ -35,8 +33,6 @@
     if (el) el.addEventListener("click", fn);
   }
 
-  /* ---- layout ------------------------------------------------------- */
-
   function stageWidth() {
     return (stage.clientWidth || 800) - 24;
   }
@@ -47,13 +43,11 @@
   function fitScaleFor(p) {
     return Math.max(0.05, stageWidth() / p.base.width);
   }
-
   function fitScale() {
     return state.pages.length ? fitScaleFor(state.pages[0]) : 1;
   }
-
   function applyScale() {
-    if (!state.pages.length) return;
+    if (!mounted || !state.pages.length) return;
     var cap = fitScale();
     var scale = state.fitWidth ? cap : Math.min(state.zoom, cap);
     for (var i = 0; i < state.pages.length; i++) {
@@ -76,14 +70,12 @@
       p.canvas.height = 1;
     }
   }
-
   function release(p) {
     p.rendered = false;
     p.released = true;
     if (p.pending) return;    // shrink once the in-flight render finishes
     shrink(p);
   }
-
   function ensure(p) {
     if (p.rendered || p.pending) return;
     p.released = false;
@@ -95,7 +87,6 @@
       if (p.released) shrink(p);
     });
   }
-
   function render(p) {
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var v = p.viewport;
@@ -116,7 +107,7 @@
   /* ---- continuous view --------------------------------------------- */
 
   function updateVisible() {
-    if (!state.pages.length) return;
+    if (!mounted || !state.pages.length) return;
     var rect = stage.getBoundingClientRect();
     var top = rect.top, bottom = rect.bottom;
     for (var i = 0; i < state.pages.length; i++) {
@@ -131,7 +122,7 @@
   }
 
   function updateCurrent() {
-    if (!state.pages.length) return;
+    if (!mounted || !state.pages.length) return;
     var rect = stage.getBoundingClientRect();
     var line = rect.top + Math.min(80, rect.height / 4);
     var current = 1;
@@ -190,8 +181,12 @@
     on("pdf-zoom-in", function () { setZoom((state.zoom || 1) * 1.2); });
     on("pdf-zoom-out", function () { setZoom((state.zoom || 1) / 1.2); });
     on("pdf-fit", fitWidth);
-    on("pdf-native", function () { window.open(pdfUrl, "_blank", "noopener"); });
-    on("pdf-download", function () { window.location.href = pdfUrl; });
+    on("pdf-native", function () {
+      window.open(window.PDF_URL, "_blank", "noopener");
+    });
+    on("pdf-download", function () {
+      window.location.href = window.PDF_URL;
+    });
 
     if (pageInput) {
       pageInput.addEventListener("change", function () { gotoPage(pageInput.value); });
@@ -200,24 +195,7 @@
       });
     }
 
-    document.addEventListener("keydown", function (e) {
-      var t = e.target;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-      if (e.key === "ArrowLeft" || e.key === "PageUp") { scrollPages(-0.85); e.preventDefault(); }
-      else if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { scrollPages(0.85); e.preventDefault(); }
-      else if (e.key === "ArrowUp") { scrollPages(-0.12); e.preventDefault(); }
-      else if (e.key === "ArrowDown") { scrollPages(0.12); e.preventDefault(); }
-      else if (e.key === "Home") { stage.scrollTop = 0; e.preventDefault(); }
-      else if (e.key === "End") { stage.scrollTop = stage.scrollHeight; e.preventDefault(); }
-      else if (e.key === "+" || e.key === "=") { setZoom((state.zoom || 1) * 1.2); }
-      else if (e.key === "-") { setZoom((state.zoom || 1) / 1.2); }
-      else if (e.key === "0") { fitWidth(); }
-    });
-
     stage.addEventListener("scroll", refresh, { passive: true });
-    window.addEventListener("resize", function () {
-      if (state.fitWidth) applyScale(); else refresh();
-    });
   }
 
   /* ---- boot --------------------------------------------------------- */
@@ -247,24 +225,38 @@
     return chain;
   }
 
-  async function init() {
-    if (!pdfUrl || !stage) return;
+  async function mount() {
+    stage = document.getElementById("pdf-stage");
+    pageInput = document.getElementById("pdf-page");
+    totalLabel = document.getElementById("pdf-total");
+    zoomLabel = document.getElementById("pdf-zoom-label");
+    loading = document.getElementById("pdf-loading");
+    var pdfUrl = window.PDF_URL;
+    if (!pdfUrl || !stage) { mounted = false; return; }
+    mounted = true;
+    state = { pdf: null, page: 1, total: 0, zoom: 1.2, fitWidth: false,
+              pages: [], scale: 1, building: false, rafPending: false };
+    pagesWrap = null;
+
     var pdfjs;
     try {
       pdfjs = await import("/__static__/pdfjs/pdf.min.mjs");
     } catch (err) {
       return fail();
     }
+    if (!mounted) return;
     if (pdfjs.GlobalWorkerOptions) {
       pdfjs.GlobalWorkerOptions.workerSrc = "/__static__/pdfjs/pdf.worker.min.mjs";
     }
     try {
       var doc = await pdfjs.getDocument({ url: pdfUrl }).promise;
+      if (!mounted) { doc.destroy(); return; }
       state.pdf = doc;
       state.total = doc.numPages;
       if (totalLabel) totalLabel.textContent = String(doc.numPages);
-      if (loading) loading.remove();
+      if (loading && loading.parentNode) loading.parentNode.removeChild(loading);
       await buildPages();
+      if (!mounted) return;
       controls();
       applyScale();
       var hash = parseInt((window.location.hash.match(/page=(\d+)/) || [])[1], 10);
@@ -274,9 +266,43 @@
       }
       refresh();
     } catch (err) {
-      fail();
+      if (mounted) fail();
     }
   }
 
-  init();
+  function unmount() {
+    mounted = false;
+    if (state.pdf) { try { state.pdf.destroy(); } catch (e) {} }
+    state.pdf = null;
+    state.pages = [];
+    if (pagesWrap && pagesWrap.parentNode) {
+      pagesWrap.parentNode.removeChild(pagesWrap);
+    }
+    pagesWrap = null;
+    stage = pageInput = totalLabel = zoomLabel = loading = null;
+  }
+
+  /* ---- global listeners, registered once ----------------------------- */
+
+  document.addEventListener("keydown", function (e) {
+    if (!mounted || !stage) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+    if (e.key === "ArrowLeft" || e.key === "PageUp") { scrollPages(-0.85); e.preventDefault(); }
+    else if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { scrollPages(0.85); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { scrollPages(-0.12); e.preventDefault(); }
+    else if (e.key === "ArrowDown") { scrollPages(0.12); e.preventDefault(); }
+    else if (e.key === "Home") { stage.scrollTop = 0; e.preventDefault(); }
+    else if (e.key === "End") { stage.scrollTop = stage.scrollHeight; e.preventDefault(); }
+    else if (e.key === "+" || e.key === "=") { setZoom((state.zoom || 1) * 1.2); }
+    else if (e.key === "-") { setZoom((state.zoom || 1) / 1.2); }
+    else if (e.key === "0") { fitWidth(); }
+  });
+
+  window.addEventListener("resize", function () {
+    if (!mounted) return;
+    if (state.fitWidth) applyScale(); else refresh();
+  });
+
+  window.MYFTP.registerView("pdf", { mount: mount, unmount: unmount });
 })();
