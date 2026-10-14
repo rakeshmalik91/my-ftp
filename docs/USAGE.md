@@ -189,6 +189,26 @@ Camera raw files (ARW, DNG, CR2, NEF, ...) report the sensor size and the EXIF
 camera settings read from their TIFF IFDs, and their preview comes from the
 small JPEG every raw file embeds.
 
+### Selecting several items
+
+A folder listing can pick more than one file at a time. With a mouse and
+keyboard, **Ctrl/⌘-click** toggles an item in and out and **Shift-click**
+selects everything between it and the last pick; on a touch device there is no
+modifier key, so a **tap that is held** (about half a second) enters that item
+instead. A held item flashes and the phone vibrates once where it can, the
+browser's own long-press menu stands down while the selection is being built,
+and the listing switches to selection mode: a plain tap then **selects another
+item** - in or out - rather than starting a fresh pick. A finger that slides
+across the listing scrolls it as usual and selects nothing, and a short tap is
+always left alone, so opening a file still works exactly as before.
+
+The bar at the bottom counts what is picked and offers **Download** - a `.zip`
+of only those items, with the same size confirmation as every other download -
+and **Clear**. Touch also gets **Done**, which clears the selection and brings
+ordinary taps back; a tap on the folder's blank space does the same, and
+`Esc` clears with the keyboard. The selection is per folder: navigating away
+drops it along with the listing.
+
 ### Images
 
 Images open in a full-bleed viewer that steps through **every image in the

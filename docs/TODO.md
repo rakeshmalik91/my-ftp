@@ -30,6 +30,7 @@ single page architecture
   - [x] load downscaled images for thumbnails and details panel preview
   - [x] reorder hamburger dropdown: Order by, Download, Upload, Share, Details (Rename to "Show/Hide Details Panel"), Logs, About
   - [x] select multiple items with Ctrl or Shift. allow download only selected files
+  - [x] for touch devices, implement multiple item selection by tap and hold (a press held past 400ms starts it, a plain tap then selects another item, and a Done button (plus blank space / Esc) leaves it again - the tap is answered from touchend, since a tile tap's preventDefault keeps some phones from ever synthesizing the click; a sliding finger scrolls instead of selecting; the browser's long-press menu stands down; and BUG fixed: the held first item stayed selected only until the finger lifted, because a phone takes the gesture over mid-press and the cancelled pointer was being read as "that was only a tap" - the hold now outlives its pointer)
   - [x] on Image folders show a Play Slideshow button in header, on left side of search input.
   - [x] BUG: indent the hamburger menu items visually, icon/text spacing is not uniform
   - [x] only for image folder, show video thumbnail. add some icon overlay on the video thumbnail to distinguish. (server grabs a frame at ?raw=1&frame=1; a play badge sits over the frame)

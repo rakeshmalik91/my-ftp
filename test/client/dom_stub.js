@@ -53,6 +53,14 @@ class Node {
     return node;
   }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+  /* as in a real DOM: true when the node is this one or sits below it */
+  contains(node) {
+    while (node) {
+      if (node === this) return true;
+      node = node.parentNode;
+    }
+    return false;
+  }
   setAttribute(name, value) {
     this.attributes[name] = String(value);
     if (name === "class") {
@@ -127,7 +135,11 @@ class Node {
 
 function matches(node, part) {
   if (part.startsWith("#")) return node.getAttribute("id") === part.slice(1);
-  if (part.startsWith(".")) return node.classList.contains(part.slice(1));
+  if (part.startsWith(".")) {
+    /* a compound selector (.tile.checked) needs every class present */
+    return part.slice(1).split(".")
+      .every(cls => node.classList.contains(cls));
+  }
   const dot = part.indexOf(".");
   if (dot > 0) return matches(node, part.slice(0, dot))
                          && matches(node, part.slice(dot));

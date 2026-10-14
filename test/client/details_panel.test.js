@@ -25,11 +25,12 @@ function detailsPage() {
   });
   const doc = stub.document;
   const calls = [];
+  const navigated = [];
   const services = {};
   // the shell provides MYFTP; only the two hooks the pane uses
   stub.window.MYFTP = {
     registerService: function (name, def) { services[name] = def; },
-    navigate: function () {},
+    navigate: function (href) { navigated.push(href); },
     download: function (href, opts) { calls.push({href: href, opts: opts}); },
   };
 
@@ -84,7 +85,7 @@ function detailsPage() {
                               href: "/Downloads/a.bin?sort=name&order=asc"});
   doc.appendChild(grid);
 
-  return {stub: stub, calls: calls, services: services,
+  return {stub: stub, calls: calls, services: services, navigated: navigated,
           downloadBtn: doc.getElementById("dp-download"),
           folder: folder, file: file};
 }
@@ -116,5 +117,21 @@ assert.match(page.calls[1].href, /[\?&]raw=1$/,
              "a file still downloads its raw bytes: " + page.calls[1].href);
 assert.equal(page.calls[1].opts.name, "a.bin");
 console.log("ok 1  a file downloads its raw bytes");
+
+/* while a touch selection is being built, a double tap toggles items instead
+   of opening one (the multiple selection owns the gesture) */
+function doubleTap() {
+  page.stub.document.dispatchEvent(
+      {type: "dblclick", target: page.folder, button: 0,
+       preventDefault: function () {}});
+}
+page.stub.window.MYFTP.touchSelecting = function () { return true; };
+doubleTap();
+assert.equal(page.navigated.length, 0,
+             "a double tap must not navigate while selecting");
+page.stub.window.MYFTP.touchSelecting = function () { return false; };
+doubleTap();
+assert.deepEqual(page.navigated, [page.folder.dataset.href]);
+console.log("ok 1  a double tap opens again once the selection is done");
 
 console.log("\nclient: details pane download - all assertions passed");

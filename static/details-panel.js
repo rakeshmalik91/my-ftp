@@ -323,15 +323,21 @@
     if (isOpen()) select(tile);
   });
 
+  /* While a touch selection is being built, a double tap toggles items
+     instead of opening one (the multiple selection owns the gesture). */
+  function touchSelecting() {
+    return !!(window.MYFTP.touchSelecting && window.MYFTP.touchSelecting());
+  }
+
   /* Desktop: double click opens the tile. */
   document.addEventListener("dblclick", function (e) {
     if (!mounted) return;
-    var tile = e.target.closest ? e.target.closest(".tile") : null;
+    var tile = e.target && e.target.closest ? e.target.closest(".tile") : null;
     if (!tile) return;
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     if (isOpen()) select(tile);
-    openTile(tile);
+    if (!touchSelecting()) openTile(tile);
   });
 
   /* Touch: mobile browsers do not always emit dblclick, so detect a quick
@@ -355,7 +361,7 @@
       lastTap.time = 0;
       lastTap.index = -1;
       if (isOpen()) select(tile);
-      openTile(tile);
+      if (!touchSelecting()) openTile(tile);
       return;
     }
     lastTap.time = now;
