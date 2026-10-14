@@ -116,7 +116,30 @@
            background:#171a21;border:1px solid #2b3240;border-radius:14px;
            box-shadow:0 24px 60px rgba(0,0,0,.55);display:flex;
            flex-direction:column}
- .dlg-card.dlg-wide{width:min(880px,100%)}
+  .dlg-card.dlg-wide{width:min(880px,100%)}
+  /* a hop's wait: some folders answer slowly, and a click that seems to do
+     nothing reads as a broken app. It sits above the content but under the
+     music player, which keeps playing (and keeps its look) while it waits. */
+  #spa-loading{position:fixed;inset:0;z-index:50;display:flex;
+               align-items:center;justify-content:center;padding:16px;
+               background:rgba(5,7,10,.55)}
+  #spa-loading[hidden]{display:none}
+  .spa-loading-card{display:flex;flex-direction:column;align-items:center;
+                    gap:12px;padding:22px 26px;border-radius:14px;
+                    background:#171a21;border:1px solid #2b3240;
+                    box-shadow:0 18px 44px rgba(0,0,0,.55);
+                    max-width:min(420px,calc(100vw - 32px))}
+  .spa-loading-spin{width:26px;height:26px;border-radius:50%;
+                    border:3px solid #2b3240;border-top-color:var(--link);
+                    animation:spa-spin .8s linear infinite}
+  @keyframes spa-spin{to{transform:rotate(360deg)}}
+  .spa-loading-text{margin:0;color:var(--fg);font-size:14px;
+                    font-weight:600}
+  .spa-loading-path{margin:0;color:var(--muted);font-size:12px;
+                    text-align:center;word-break:break-all}
+  @media (prefers-reduced-motion: reduce){
+   .spa-loading-spin{animation:none}
+  }
  .dlg-head{display:flex;align-items:center;gap:10px;padding:12px 16px;
            border-bottom:1px solid #262b36}
  .dlg-head b{flex:1 1 auto;font-size:15px}

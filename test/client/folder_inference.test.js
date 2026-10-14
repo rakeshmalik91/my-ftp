@@ -237,6 +237,48 @@ async function testGroupingSurvivesASecondRegroup() {
   console.log("ok 8  grouping keeps every tile exactly once");
 }
 
+async function testNavigationKillsPendingThumbnails() {
+  const tiles = [];
+  for (let i = 1; i <= 12; i++) tiles.push(dom.tile(`IMG_000${i}.ARW`));
+  const signals = [];
+  const {page, env} = setup({
+    tiles,
+    fetch: (url, opts) => {
+      if (opts && opts.signal) signals.push(opts.signal);
+      return Promise.resolve({ok: true, json: () => Promise.resolve({
+        v: 2, music: false, image: true, art: null})});
+    },
+  });
+  // the router's hook the module registers with
+  const hops = [];
+  env.window.MYFTP = {onHopStart: fn => hops.push(fn)};
+  load();
+  await tick();
+
+  const imgs = page.document.querySelectorAll("img.thumb");
+  const loading = () => imgs.filter(img => img.getAttribute("src"));
+  assert.ok(loading().length > 0, "a batch of thumbnails is in flight");
+  assert.ok(loading().length <= 4,
+            "only a handful run at once, so connections stay free: "
+            + loading().length);
+
+  // the router runs the hooks before its own fetch, which is what used to
+  // queue behind these very requests
+  assert.equal(hops.length, 1, "the module registered one hop hook");
+  hops[0]();
+  assert.equal(loading().length, 0,
+               "every in-flight thumbnail request was dropped");
+  assert.equal(signals[0].aborted, true, "the folder walk was aborted");
+
+  // the next page starts its own background work again
+  window.FolderInference.run();
+  await tick();
+  const fresh = page.document.querySelectorAll("img.thumb")
+    .filter(img => img.getAttribute("src"));
+  assert.ok(fresh.length > 0, "a new page loads its thumbnails anew");
+  console.log("ok 9  a navigation kills the pending thumbnails and walk");
+}
+
 (async () => {
   await testFetchAppliesMusicGrouping();
   await testCachedVerdictIsUsed();
@@ -246,6 +288,7 @@ async function testGroupingSurvivesASecondRegroup() {
   await testVideoTilesCarryAFrameAndBadge();
   await testNeitherKeepsTheListing();
   await testGroupingSurvivesASecondRegroup();
+  await testNavigationKillsPendingThumbnails();
   console.log("\nclient: folder-inference.js - all assertions passed");
 })().catch(error => {
   console.error(error);

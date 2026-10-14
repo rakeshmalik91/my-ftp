@@ -57,11 +57,68 @@
   var view = null;       // #spa-view
   var persist = null;    // #spa-persist
   var navToken = 0;      // drops a navigation another one has overtaken
+  var hopHooks = [];     // background work to kill the moment a hop starts
+  var loadBox = null, loadPath = null, loadTimer = 0;
+
+  /* Some folders answer slowly: a listing of many files to size and group,
+     the first look at a tree of images to classify, a video to convert. A
+     click that seems to do nothing reads as a broken app, so a hop shows what
+     it is waiting for - and hides it the moment the answer lands, or leaves it
+     to the browser while a full load of its own takes over. */
+  function loadingLabel(url) {
+    var path;
+    try {
+      path = decodeURIComponent(new URL(url, location.href).pathname);
+    } catch (err) {
+      return "";
+    }
+    if (path.length > 66) path = path.slice(0, 30) + "\u2026" + path.slice(-30);
+    return path;
+  }
+
+  function showLoading(url) {
+    if (!loadBox) {
+      loadBox = document.createElement("div");
+      loadBox.id = "spa-loading";
+      loadBox.hidden = true;
+      var card = document.createElement("div");
+      card.className = "spa-loading-card";
+      var spin = document.createElement("span");
+      spin.className = "spa-loading-spin";
+      var text = document.createElement("p");
+      text.className = "spa-loading-text";
+      text.textContent = "Loading\u2026";
+      loadPath = document.createElement("p");
+      loadPath.className = "spa-loading-path";
+      card.appendChild(spin);
+      card.appendChild(text);
+      card.appendChild(loadPath);
+      loadBox.appendChild(card);
+      (document.body || document.documentElement).appendChild(loadBox);
+    }
+    loadPath.textContent = loadingLabel(url);
+    loadBox.hidden = false;
+  }
+
+  function hideLoading() {
+    if (loadTimer) { clearTimeout(loadTimer); loadTimer = 0; }
+    if (loadBox) loadBox.hidden = true;
+  }
 
   var api = {
     registerView: function (name, def) { views[name] = def; },
     registerService: function (name, def) { services[name] = def; },
     navigate: function (url, opts) { go(url, opts); },
+    /* the indicator a hop shows while it waits, for whatever else asks the
+       server for something slow (the same look, one place) */
+    loading: { show: showLoading, hide: hideLoading },
+    /* The outgoing page's background work - the thumbnails of a folder being
+       left, its folder walk - is dead weight from the first click, and it sits
+       on the browser's per-host connections until it finishes: a folder of raw
+       images holds every one of them and the navigation fetch queues behind it,
+       so clicking a folder or a crumb does nothing. Registered here, it is
+       killed before that fetch goes out, which frees the connections again. */
+    onHopStart: function (fn) { hopHooks.push(fn); },
     // run/persist are filled in by the router below
   };
   window.MYFTP = api;
@@ -201,6 +258,18 @@
     var url = new URL(rawUrl, location.href);
     if (!interceptable(url)) { window.location.assign(url.href); return; }
     var token = ++navToken;
+    /* Whatever the page on its way out still has running is killed first, so
+       nothing of it can hold the connections this fetch needs. */
+    hopHooks.forEach(function (hook) {
+      try { hook(); } catch (err) {}
+    });
+    /* The indicator comes up only if the wait is worth mentioning: a hop that
+       answers at once must never flash a loader. */
+    if (loadTimer) clearTimeout(loadTimer);
+    loadTimer = setTimeout(function () {
+      loadTimer = 0;
+      showLoading(url.href);
+    }, 150);
     fetch(url.href, { headers: { "X-Requested-With": "spa" },
                       cache: "no-store" })
       .then(function (res) {
@@ -211,6 +280,7 @@
       })
       .then(function (html) {
         if (token !== navToken) return;              // a newer hop won
+        hideLoading();
         var doc = new DOMParser().parseFromString(html, "text/html");
         var finalUrl = new URL(url.href, location.href);
         var parts = extractContent(doc.body);

@@ -10,6 +10,7 @@
   "use strict";
 
   var mounted = false;
+  var closed = false;      // set the moment a hop starts, cleared on mount
   var video, wrap;
   var ui = {};
   var subsUrl, transcodeUrl, src, nativeSrc, startConverted;
@@ -189,6 +190,9 @@
   async function prepareConverted() {
     show("Preparing a playable copy, 0%");
     for (var attempt = 0; attempt < 900; attempt++) {
+      /* a navigation away makes the whole wait pointless: polling the
+         conversion then only holds a connection for nothing */
+      if (closed) return null;
       var info = null;
       try {
         var res = await fetch(transcodeUrl + "&status=1", { cache: "no-store" });
@@ -196,6 +200,7 @@
       } catch (err) {
         info = null;
       }
+      if (closed) return null;
       if (info && info.error) {
         show(info.error);
         return null;
@@ -212,6 +217,7 @@
 
   async function startConvertedPlayback() {
     var ok = await prepareConverted();
+    if (closed) return;                     // the page is gone by now
     if (ok) {
       transcoding = false;                 // a normal, seekable file now
       wrap.classList.remove("transcoding");
@@ -264,6 +270,7 @@
     wrap = document.getElementById("vplayer");
     if (!video || !wrap) { mounted = false; return; }
     mounted = true;
+    closed = false;                     // this page is the current one again
 
     subsUrl = window.VP_SUBS || null;
     transcodeUrl = window.VP_TRANSCODE || null;
@@ -525,4 +532,11 @@
   }
 
   window.MYFTP.registerView("video", { mount: mount, unmount: unmount });
+
+  /* A navigation makes a conversion wait pointless: the poll stops the moment
+     a hop starts, before the navigation's own fetch, so it cannot hold a
+     connection that fetch needs. */
+  if (window.MYFTP.onHopStart) {
+    window.MYFTP.onHopStart(function () { closed = true; });
+  }
 })();

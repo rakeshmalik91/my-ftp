@@ -132,7 +132,11 @@ overlaid at the bottom of each card, folders stay ordinary rows, and the
 thumbnails load as you scroll. The count bar is the lower of the two because a
 phone backup holds its pictures next to a good third as many videos - those
 pictures are still mostly images. The verdict is computed once per folder per
-hour and cached in the browser, the same way the music folder check is.
+hour and cached in the browser, the same way the music folder check is. The
+thumbnails are produced on demand (a raw file's embedded preview, a video's
+first frame) and arrive a few at a time, so a folder of hundreds of them keeps
+filling in while the rest of the app stays responsive - and leaving the page
+drops them rather than letting them hold up the navigation behind them.
 
 **About** and **Logs** open as popups over the current page, so the folder you
 were browsing stays put (both also work as full pages at `?about` and `?logs`).
@@ -447,6 +451,14 @@ port is busy instead of silently stealing it (`--force` to override).
 - HTTP range requests are supported, so video seeking and PDF scrolling work.
 - HTML pages are served with `Cache-Control: no-store`, so edits show up on the
   next reload.
+- Navigation never reloads the page: the audio player keeps playing, the address
+  bar stays truthful, and Back/Forward work. Some folders take a moment to
+  answer - a long listing to size and group, the first look at a tree of images
+  to classify - so a folder that does not answer straight away shows a loading
+  overlay naming the folder it is waiting for. It comes up only when the wait is
+  real, goes the moment the page arrives, and leaves the music player playing
+  underneath. A hop that cannot be swapped falls back to a normal full load,
+  with the overlay covering it until the browser has the new page.
 - PDF.js, the video player and the share dialog are served from
   `/__static__/` (static assets, with their own cache headers).
 

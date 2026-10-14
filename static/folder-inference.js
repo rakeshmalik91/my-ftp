@@ -15,7 +15,34 @@
   var KEY = "myftp.infer.";
   var TTL = 60 * 60 * 1000;                 // one hour
 
+  /* Thumbnails still in flight, and the folder walk behind them. Both are
+     dropped when a navigation starts: see stopWork. */
+  var thumbJobs = [];
+  var thumbsStopped = false;
+  var inferAbort = null;
+
+  /* A navigation makes every request of the outgoing page dead weight, and it
+     is worse than wasted: with the browser's per-host connection cap, a folder
+     of raw images holds every connection while it converts, so the navigation
+     fetch queues behind it and clicking a folder or a crumb does nothing.
+     Killing the work frees the connections, and the browser drops an in-flight
+     image request the moment its src is taken away. */
+  function stopWork() {
+    thumbsStopped = true;
+    thumbJobs.forEach(function (job) {
+      if (job.done) return;                  // its pixels already arrived
+      job.art.onload = job.art.onerror = null;
+      job.art.src = "";                     // aborts the request in flight
+    });
+    thumbJobs = [];
+    if (inferAbort) { inferAbort.abort(); inferAbort = null; }
+  }
+
   function run() {
+    /* a fresh page starts its own background work: a hop that arrived while
+       this one was loading killed the previous page's, not this one's */
+    thumbsStopped = false;
+    thumbJobs = [];
     /* the page carries the version of the rules that produced its answers;
        a cached verdict from different rules is refetched, not trusted */
     var rules = (document.body.getAttribute("data-infer-version") || "") + "";
@@ -194,42 +221,52 @@
          tile.appendChild(badge);
        }
      });
-     /* Load the thumbnails a whole batch at a time. A folder of hundreds of
-        images used to open as many connections as there are tiles, which, with
-        the browser's per-host connection cap, starved the app's own navigation
-        fetch (clicking a folder or a crumb did nothing). Loading 100 at a time
-        bounds how many run together and starts the next batch only once this
-        one is done, so thrashing still fills in quickly. */
-     var BATCH = 100, at = 0;
-     host.setAttribute("data-thumbs", "loading");
-     function loadBatch() {
-       if (at >= jobs.length) {
-         host.removeAttribute("data-thumbs");
-         var leftover = host.querySelectorAll(".tile.pending");
-         for (var i = 0; i < leftover.length; i++)
-           leftover[i].classList.remove("pending");
-         return;
-       }
-       var end = Math.min(at + BATCH, jobs.length);
-       var remaining = end - at;
-       var start = at;
-       at = end;                         // advance; the next batch waits below
-       for (var k = start; k < end; k++) {
-         (function (job) {
-           job.art.onload = function () {
-             job.art.hidden = false;
-             job.tile.classList.remove("pending");
-             if (--remaining === 0) loadBatch();
-           };
-           job.art.onerror = function () {
-             job.art.hidden = true;
-             job.tile.classList.remove("pending");
-             if (--remaining === 0) loadBatch();
-           };
-           job.art.src = job.src;
-         }(jobs[k]));
-       }
-     }
+      /* Load the thumbnails a few at a time. A folder of hundreds of images
+         used to open as many connections as there are tiles, which, with the
+         browser's per-host connection cap, starved the app's own navigation
+         fetch (clicking a folder or a crumb did nothing). A handful at a time
+         bounds how many run together and starts the next once this one is
+         done: the listing still fills in steadily, while the connections the
+         rest of the app asks for - a hop, a duration probe, a details fetch -
+         stay free instead of queueing behind a whole folder's thumbnails. */
+      var BATCH = 4, at = 0;
+      host.setAttribute("data-thumbs", "loading");
+      function loadBatch() {
+        if (thumbsStopped) return;          // navigated away: nothing to load
+        if (at >= jobs.length) {
+          host.removeAttribute("data-thumbs");
+          var leftover = host.querySelectorAll(".tile.pending");
+          for (var i = 0; i < leftover.length; i++)
+            leftover[i].classList.remove("pending");
+          thumbJobs = [];
+          return;
+        }
+        var end = Math.min(at + BATCH, jobs.length);
+        var remaining = end - at;
+        var start = at;
+        at = end;                         // advance; the next batch waits below
+        for (var k = start; k < end; k++) {
+          (function (job) {
+            thumbJobs.push(job);
+            job.done = false;
+            job.art.onload = function () {
+              if (thumbsStopped) return;
+              job.done = true;
+              job.art.hidden = false;
+              job.tile.classList.remove("pending");
+              if (--remaining === 0) loadBatch();
+            };
+            job.art.onerror = function () {
+              if (thumbsStopped) return;
+              job.done = true;
+              job.art.hidden = true;
+              job.tile.classList.remove("pending");
+              if (--remaining === 0) loadBatch();
+            };
+            job.art.src = job.src;
+          }(jobs[k]));
+        }
+      }
      loadBatch();
      document.dispatchEvent(new CustomEvent("folder-thumbed"));
      }
@@ -242,7 +279,10 @@
     }
     var url = location.pathname
       + (location.search ? location.search + "&" : "?") + "infer=1";
-    fetch(url).then(function (res) {
+    /* the walk can take a while on a big tree, and a navigation makes it
+       worthless - one connection held for nothing */
+    inferAbort = new AbortController();
+    fetch(url, {signal: inferAbort.signal}).then(function (res) {
       return res.ok ? res.json() : null;
     }).then(function (data) {
       if (!data || typeof data.music !== "boolean"
@@ -252,6 +292,8 @@
     }).catch(function () {});
   }
 
-  window.FolderInference = { run: run };
+  window.FolderInference = { run: run, stop: stopWork };
+  /* the router kills this page's background work before it navigates */
+  if (window.MYFTP && window.MYFTP.onHopStart) window.MYFTP.onHopStart(stopWork);
   run();
 })();
