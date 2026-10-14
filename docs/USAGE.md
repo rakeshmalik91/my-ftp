@@ -108,7 +108,8 @@ used so the iOS toolbar cannot change the layout height.
 ### Listing
 
 Files are grouped by modification date - **Today**, **Yesterday**, **Last 7
-Days**, **Last 30 Days**, **Last 90 Days**, **Older** - newest group first, each
+Days**, **Last 30 Days**, **Last 90 Days**, **Last 365 Days**, **Last 730
+Days**, **Older** - newest group first, each
 one collapsible (click the header; the state is not remembered between visits).
 Inside a group folders are listed first, then files, ordered by the sort control
 in the header (the choice is remembered in `assets\view-config.json`).
@@ -140,8 +141,8 @@ file as it grows, and offers Raw and Download views.
 ### Listing
 
 - Files are grouped by modification date (Today / Yesterday / Last 7 Days /
-  Last 30 Days / Last 90 Days / Older), each group collapsible, with folders
-  listed above files inside a group.
+  Last 30 Days / Last 90 Days / Last 365 Days / Last 730 Days / Older), each
+  group collapsible, with folders listed above files inside a group.
 - The header's sort control picks Name, Size or Date and reverses the order; the
   choice is kept in the browser's `localStorage` (per device, per browser) and
   re-applied on the next visit, with the server-side `assets\view-config.json`
@@ -167,7 +168,8 @@ listing that shows the selected file's name, type, size, created/modified
 dates, path and a preview. Under it sit the **Open** and **Download** buttons,
 plus **Save as JPG** for camera raw, HEIC and TIFF files only - the button is
 not there at all for anything else (including folders and images the browser
-already shows).
+already shows). Download hands a file its raw bytes and a folder its `.zip`
+(the same archive the header's zip button builds).
 The preview draws images, video with controls, audio, and the **first page of a
 PDF** (rendered with the bundled PDF.js, with the page count listed alongside
 the metadata). One small `?meta=1` JSON request per file adds the media
@@ -252,7 +254,8 @@ restarting playback, and the queue below it with the playing track highlighted
 tracks advance by themselves when one ends (stopping at the last one unless
 looping), and `Left`/`Right` plus `Space` work like the buttons. On a phone the
 popup becomes a nearly full-screen sheet; a single song opened from the file
-page plays in the very same popup.
+page plays in the very same popup - with no backdrop and no close button, since
+it is not a modal window over anything.
 
 **Cover art** - when the folder an album lives in has a picture in it, that
 picture is used as the art: the player shows it next to the current track (it

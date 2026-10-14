@@ -361,6 +361,8 @@ DATE_GROUPS = (
     ("week", "Last 7 Days"),
     ("month", "Last 30 Days"),
     ("quarter", "Last 90 Days"),
+    ("days365", "Last 365 Days"),
+    ("days730", "Last 730 Days"),
     ("older", "Older"),
 )
 
@@ -381,6 +383,10 @@ def date_group(mtime):
         return "month"
     if age <= 90:
         return "quarter"
+    if age <= 365:
+        return "days365"
+    if age <= 730:
+        return "days730"
     return "older"
 
 

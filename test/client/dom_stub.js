@@ -95,6 +95,10 @@ class Node {
                                     top: 0, left: 0, bottom: 0, right: 0}; }
   get firstChild() { return this.childNodes[0] || null; }
   get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
+  /* element children only, as .children is in a real DOM */
+  get children() {
+    return this.childNodes.filter(n => n.tagName !== "#text");
+  }
   /* .id is the id attribute, as it is in a real DOM */
   get id() { return this.getAttribute("id") || ""; }
   set id(value) { this.setAttribute("id", value); }
@@ -205,6 +209,8 @@ function install(globals) {
   };
   Object.assign(globalThis, {
     document, window, location, media,
+    // the browser exposes history as a global of its own, not only on window
+    history: window.history,
     localStorage: new Storage(),
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},

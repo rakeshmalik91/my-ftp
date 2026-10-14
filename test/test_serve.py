@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "scripts"))
@@ -502,6 +503,48 @@ class ThumbSourceTests(unittest.TestCase):
         self.assertEqual(by["ISO"], "800")
         self.assertIn("9504", by["Dimensions"])
         self.assertEqual(by["Focal length"], "200 mm")
+
+
+class DateGroupTests(unittest.TestCase):
+    """The folder listing's date buckets, by modification time."""
+
+    def mtime_days_ago(self, days):
+        # noon keeps the calendar-day difference exact whatever the timezone
+        noon = datetime.now().replace(hour=12, minute=0, second=0,
+                                      microsecond=0)
+        return (noon - timedelta(days=days)).timestamp()
+
+    def check(self, days, expected):
+        self.assertEqual(serve.date_group(self.mtime_days_ago(days)),
+                         expected, "%s days old" % days)
+
+    def test_every_bucket(self):
+        self.check(0, "today")
+        self.check(1, "yesterday")
+        self.check(2, "week")
+        self.check(7, "week")
+        self.check(8, "month")
+        self.check(30, "month")
+        self.check(31, "quarter")
+        self.check(90, "quarter")
+        self.check(91, "days365")
+        self.check(365, "days365")
+        self.check(366, "days730")
+        self.check(730, "days730")
+        self.check(731, "older")
+        self.check(4000, "older")
+
+    def test_groups_are_newest_first(self):
+        keys = [key for key, _ in serve.DATE_GROUPS]
+        self.assertEqual(keys, ["today", "yesterday", "week", "month",
+                                "quarter", "days365", "days730", "older"])
+
+    def test_labels_carry_the_day_window(self):
+        labels = dict(serve.DATE_GROUPS)
+        self.assertEqual(labels["days365"], "Last 365 Days")
+        self.assertEqual(labels["days730"], "Last 730 Days")
+        self.assertEqual(labels["quarter"], "Last 90 Days")
+        self.assertEqual(labels["older"], "Older")
 
 
 class VideoThumbTests(unittest.TestCase):

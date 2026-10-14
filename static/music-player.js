@@ -461,11 +461,13 @@
   /* A single song is opened on a dedicated page, so the player has nothing
      to get out of the way of: it is not modal, never minimizes (not via the
      button, not by clicking outside) and has no close/min controls. It only
-     goes away when you leave the page. */
+     goes away when you leave the page. Not being modal also means no dim
+     backdrop: there is nothing behind it to dim. */
   function applySolo() {
     if (pop) pop.classList.toggle("solo", solo);
     if (closeBtn) closeBtn.hidden = solo;
     if (minBtn) minBtn.hidden = solo;
+    if (overlay) overlay.hidden = solo;
   }
 
   function setMinimized(minimized) {
@@ -480,9 +482,10 @@
       minBtn.setAttribute("aria-label", minBtn.title);
     }
     /* A maximized player dims whatever is behind it; the docked minimized
-       bar shows no backdrop. This is set on both directions so a
-       minimize-then-restore brings the dim back with the queue. */
-    if (overlay) overlay.hidden = minimized;
+       bar shows no backdrop, and neither does a single song. This is set on
+       both directions so a minimize-then-restore brings the dim back with
+       the queue. */
+    if (overlay) overlay.hidden = minimized || solo;
     /* drop any drag anchoring so the stylesheet places the window: docked to
        the corner when minimized, centered when maximized */
     if (isWide()) {
@@ -1000,7 +1003,9 @@
     renderQueue();
     showTotal();
     if (pop) pop.hidden = false;
-    if (overlay && closeBtn) overlay.hidden = false;
+    /* the backdrop is only there where closing is possible: a single song has
+       nothing behind it to dim */
+    if (overlay && !solo) overlay.hidden = false;
     load(saved.at || 0, !!saved.playing);
     fetchDurations(durationsUrl);
     /* Walking to this folder minimizes the player, so the list folds away and
@@ -1049,7 +1054,7 @@
     if (pop) pop.hidden = false;
     /* the backdrop is only there where closing is possible: a single song has
        nothing behind it to dim */
-    if (overlay && closeBtn) overlay.hidden = false;
+    if (overlay && !solo) overlay.hidden = false;
     setBigPlay(false);
     load(urlAt == null ? 0 : urlAt, true);
     fetchDurations(durationsUrl);

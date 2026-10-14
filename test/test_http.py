@@ -15,6 +15,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "scripts"))
@@ -159,6 +160,60 @@ class ListingTests(HttpCase):
     def test_traversal_outside_a_share_is_forbidden(self):
         status, _, _ = self.get("/Downloads/..%2f..%2f..%2fwindows/")
         self.assertEqual(status, 403)
+
+
+class DateGroupPageTests(unittest.TestCase):
+    """A folder listing groups its entries by modification time."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-groups-")
+        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP))
+        self.base, self.stop = start_server({"Stuff": self.root})
+
+    def tearDown(self):
+        self.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+        shares, lookup = self._saved
+        serve.SHARES.clear(); serve.SHARES.update(shares)
+        serve.SHARE_LOOKUP.clear(); serve.SHARE_LOOKUP.update(lookup)
+
+    def get(self, url):
+        with urllib.request.urlopen(self.base + url, timeout=30) as res:
+            return res.status, res.read()
+
+    def age(self, name, days):
+        """A file whose modification time is a whole number of days back."""
+        path = os.path.join(self.root, name)
+        with open(path, "wb") as fh:
+            fh.write(b"x")
+        noon = datetime.now().replace(hour=12, minute=0, second=0,
+                                      microsecond=0)
+        stamp = (noon - timedelta(days=days)).timestamp()
+        os.utime(path, (stamp, stamp))
+
+    def group_labels(self):
+        _, body = self.get("/Stuff/")
+        return re.findall(r'<span class="gname">([^<]+)</span>',
+                          body.decode("utf-8"))
+
+    def test_older_than_a_quarter_gets_its_own_group(self):
+        self.age("recent.bin", 300)
+        self.age("mid.bin", 500)
+        self.age("ancient.bin", 900)
+        labels = self.group_labels()
+        self.assertEqual(labels, ["Last 365 Days", "Last 730 Days", "Older"])
+        # the tile of each file sits inside its own group's grid
+        _, body = self.get("/Stuff/")
+        html = body.decode("utf-8")
+        self.assertIn("recent.bin", html)
+        self.assertIn("mid.bin", html)
+        self.assertIn("ancient.bin", html)
+
+    def test_younger_files_keep_the_older_buckets(self):
+        self.age("fresh.bin", 3)
+        self.age("stale.bin", 120)
+        self.assertEqual(self.group_labels(), ["Last 7 Days", "Last 365 Days"])
+        self.assertNotIn("Older", self.group_labels())
 
 
 class MetaTests(HttpCase):

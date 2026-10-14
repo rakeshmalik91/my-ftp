@@ -9,6 +9,7 @@ single page architecture
   - [x] verify if we use inbuilt subtitle (no: own SRT/VTT parser + cue overlay, styled, toggleable - documented in USAGE.md)
 
 - audio player
+  - [x] on solo track audio player no need to add background overlay (a single song is not a modal window: the backdrop is now tied to the solo flag as well as to minimized, so a song page never dims and a playlist still does - a solo player that rides along to another folder becomes an ordinary playlist again and dims once restored)
   - [x] BUG: on ipad chrome, while song is playing, minimized and came back, song is playing but no sound. pause/resume not working. (fixed: the playing element is no longer routed through Web Audio, so no context state can silence it - verify on device)
   - [x] BUG: on ios, visualizer stops when i move to other tab or minimize browser, it never resumes again (fixed: meter now runs on a silent twin element + a second-by-second watchdog that resumes its context, so screen dim / lock also recover - verify on device)
   - [x] show total playlist runtime
@@ -23,6 +24,9 @@ single page architecture
   - [x] limit 1000 songs in a playlist, starting shuffle play from root folder takes forever (MUSIC_TRACK_LIMIT=1000; durations probed off-page via ?durations=1 so opening stays instant)
 
 - folder view & common
+  - [x] add a group last 365 days (DATE_GROUPS gains "Last 365 Days" between "Last 90 Days" and "Older")
+  - [x] add a group last 730 days (DATE_GROUPS gains "Last 730 Days" between "Last 365 Days" and "Older")
+  - [x] BUG: for folder, download button in details panel was downloading an html (a folder has no raw route: the pane asks for ?zip=1 now, the same archive the header button and the selection bar build)
   - [x] load downscaled images for thumbnails and details panel preview
   - [x] reorder hamburger dropdown: Order by, Download, Upload, Share, Details (Rename to "Show/Hide Details Panel"), Logs, About
   - [x] select multiple items with Ctrl or Shift. allow download only selected files

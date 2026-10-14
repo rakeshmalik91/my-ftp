@@ -415,7 +415,12 @@
 
     if (openBtn) openBtn.onclick = openSelected;
     if (downloadBtn) downloadBtn.onclick = function () {
-      if (selected) window.MYFTP.download(fileUrl("raw=1"),
+      if (!selected) return;
+      /* A file hands out its raw bytes; a folder has none, so it downloads as
+         its zip - the same ?zip=1 the header button and the selection bar
+         use, which would otherwise serve the folder's HTML listing. */
+      var isDir = selected.dataset.dir === "1";
+      window.MYFTP.download(fileUrl(isDir ? "zip=1" : "raw=1"),
         { name: selected.getAttribute("data-name") });
     };
     if (jpgBtn) jpgBtn.onclick = function () {
