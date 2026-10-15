@@ -105,19 +105,36 @@ class Node {
   getElementById(id) { return queryAll(this, "#" + id)[0] || null; }
   getBoundingClientRect() { return {x: 0, y: 0, width: 0, height: 0,
                                     top: 0, left: 0, bottom: 0, right: 0}; }
-  get firstChild() { return this.childNodes[0] || null; }
-  get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
-  /* as in a browser: a node the page does not render - it is hidden, or one of
-     its ancestors is - has no offset parent, which is what "is this shown?"
-     means to the app's scripts */
-  get offsetParent() {
-    let node = this;
-    while (node) {
-      if (node.hidden || node.hasAttribute("hidden")) return null;
-      node = node.parentNode;
-    }
-    return OFFSET_PARENT;
-  }
+   get firstChild() { return this.childNodes[0] || null; }
+   get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
+   /* as in a browser: a node the page does not render - it is hidden, or one of
+      its ancestors is - has no offset parent, which is what "is this shown?"
+      means to the app's scripts */
+   get offsetParent() {
+     let node = this;
+     while (node) {
+       if (node.hidden || node.hasAttribute("hidden")) return null;
+       node = node.parentNode;
+     }
+     return OFFSET_PARENT;
+   }
+   /* A real element's rect reflects its layout; the stub has none, so a box
+      drawn by script (the selection marquee) is read straight out of its
+      inline style, and every other node falls back to a per-node rect the
+      test assigns - which is what the sweep tests against. */
+   getBoundingClientRect() {
+     var l = parseFloat(this.style.left) || 0;
+     var t = parseFloat(this.style.top) || 0;
+     var w = parseFloat(this.style.width) || 0;
+     var h = parseFloat(this.style.height) || 0;
+     if (w || h || l || t) {
+       return {left: l, top: t, right: l + w, bottom: t + h,
+               width: w, height: h};
+     }
+     return this._rect || {left: 0, top: 0, right: 0, bottom: 0,
+                            width: 0, height: 0};
+   }
+   setBoundingClientRect(rect) { this._rect = rect; }
   /* element children only, as .children is in a real DOM */
   get children() {
     return this.childNodes.filter(n => n.tagName !== "#text");
@@ -181,26 +198,49 @@ function queryAll(root, selector) {
 }
 
 class Document extends Node {
-  constructor() {
-    super("body");
-    this.body = this;
-    this.documentElement = this;
-  }
-  createElement(tag) { return new Node(tag); }
-  createTextNode(text) {
-    const node = new Node("#text");
-    node.textContent = text;
-    return node;
-  }
-  querySelector(selector) { return queryAll(this, selector)[0] || null; }
-  querySelectorAll(selector) { return queryAll(this, selector); }
-  getElementById(id) { return queryAll(this, "#" + id)[0] || null; }
-  /* textContent reading collects the whole subtree, as in a real DOM */
-  get textContent_() { return ""; }
-  dispatchEvent(event) {
-    (this._listeners[event.type] || []).slice().forEach(fn => fn(event));
-    return true;
-  }
+   constructor() {
+     super("body");
+     this.body = this;
+     this.documentElement = this;
+   }
+   createElement(tag) { return new Node(tag); }
+   createTextNode(text) {
+     const node = new Node("#text");
+     node.textContent = text;
+     return node;
+   }
+   querySelector(selector) { return queryAll(this, selector)[0] || null; }
+   querySelectorAll(selector) { return queryAll(this, selector); }
+   getElementById(id) { return queryAll(this, "#" + id)[0] || null; }
+   /* textContent reading collects the whole subtree, as in a real DOM */
+   get textContent_() { return ""; }
+   dispatchEvent(event) {
+     (this._listeners[event.type] || []).slice().forEach(fn => fn(event));
+     return true;
+   }
+    /* elementFromPoint hit-tests the point the way a browser does: the
+       deepest node whose box holds it wins, a hidden subtree is never hit and
+       a box with pointer-events:none is not a target at all. The tests give
+       tiles their boxes with setBoundingClientRect; a node the stub was given
+       no box at all is walked through, exactly as a container always is at
+       least as large as what it holds. */
+    elementFromPoint(x, y) {
+      let hit = null;
+      const walk = n => {
+        if (n.tagName === "#text" || n.hidden) return;
+        if (n.style && n.style.pointerEvents === "none") return;
+        if (typeof n.getBoundingClientRect !== "function") return;
+        const r = n.getBoundingClientRect();
+        const boxed = !!(r.left || r.top || r.right || r.bottom);
+        if (!boxed || (x >= r.left && x <= r.right
+                       && y >= r.top && y <= r.bottom)) {
+          if (boxed) hit = n;
+          n.childNodes.forEach(walk);
+        }
+      };
+      this.childNodes.forEach(walk);
+      return hit;
+    }
 }
 
 class Storage {

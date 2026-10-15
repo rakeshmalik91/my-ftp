@@ -110,8 +110,14 @@ body{margin:0;background:var(--bg);color:var(--fg);
   .tile.unavailable .ticon{filter:grayscale(1)}
   .tile.unavailable .tname{color:var(--muted)}
   .tile.selected .tsize,.tile.selected:hover{color:#e6e6e6}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
-        gap:2px 8px;padding:6px 10px 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+         gap:2px 8px;padding:6px 10px 12px}
+   /* While a touch selection is being built, a drag that starts on a tile
+      belongs to the marquee, not to the page: touch-action:none is how the
+      browser is told not to pan, and it does not disturb the touch stream the
+      way preventDefault on touchmove does. The folder's blank space keeps its
+      scroll, which is the only drag that still pans. */
+   body.touchmode .tile{touch-action:none}
  .tile{display:flex;align-items:center;gap:8px;padding:5px 7px;
        border-radius:6px;text-decoration:none;color:var(--fg);min-width:0;
        touch-action:manipulation;-webkit-tap-highlight-color:transparent;

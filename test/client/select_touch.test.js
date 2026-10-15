@@ -83,14 +83,23 @@ function listingPage() {
 /* A touch tap arrives as pointerdown, then touchend, then pointerup and - on
    some phones, where the details pane's preventDefault does not suppress it -
    the synthesized click. All are dispatched, exactly as a phone does. */
-function press(doc, tile) {
+function press(doc, tile) { pressAt(doc, tile, 10, 10); }
+function pressAt(doc, tile, x, y) {
   doc.dispatchEvent({type: "pointerdown", target: tile, button: 0,
-                     clientX: 10, clientY: 10,
+                     clientX: x, clientY: y,
                      preventDefault: function () {}});
 }
-function slide(doc, tile) {
-  doc.dispatchEvent({type: "pointermove", target: tile, clientX: 200,
-                     clientY: 200, preventDefault: function () {}});
+function slide(doc, tile) { slideAt(doc, tile, 200, 200); }
+function slideAt(doc, tile, x, y) {
+  /* a touch never retargets: the move keeps arriving at the tile the press
+     started on, and the finger's place is hit tested instead - the stub does
+     that from the boxes layout() lays out. A touch event carries its
+     coordinates on the touch itself, as in a browser. */
+  doc.dispatchEvent({type: "pointermove", target: tile, clientX: x,
+                     clientY: y, preventDefault: function () {}});
+  doc.dispatchEvent({type: "touchmove", target: tile,
+                     touches: [{clientX: x, clientY: y}],
+                     preventDefault: function () {}});
 }
 function release(doc, tile) {
   doc.dispatchEvent({type: "touchend", target: tile,
@@ -101,6 +110,14 @@ function release(doc, tile) {
                      preventDefault: function () {}});
   doc.dispatchEvent({type: "click", target: tile, button: 0,
                      preventDefault: function () {}});
+}
+/* the click a browser may still synthesize once a gesture is over: what the
+   app did with it decides whether the tile's link is followed */
+function clickOn(doc, tile) {
+  const seen = {prevented: false};
+  doc.dispatchEvent({type: "click", target: tile, button: 0,
+                     preventDefault: function () { seen.prevented = true; }});
+  return seen.prevented;
 }
 function tap(doc, tile) {
   press(doc, tile);
@@ -181,24 +198,97 @@ assert.equal(checked(page.c), true);
 release(doc, page.c);
 console.log("ok 1  a plain tap selects another item in or out");
 
-/* a finger that slides across the listing scrolls it: nothing is selected */
+/* a finger that slides across the listing scrolls it: nothing is selected.
+   Outside touch mode a drag on a tile is the browser's, so the hold it would
+   have started is dropped and the page pans - which is how you get back to
+   the rest of a long listing. */
 barButton(bar, "Done").onclick();       // leave the selection and clear it
-press(doc, page.a);
-page.timers.advance(500);               // a hold starts it again
-assert.equal(checked(page.a), true);
-press(doc, page.c);
-slide(doc, page.c);
-page.timers.advance(500);
+press(doc, page.c);                     // no hold: the mode stays off
+slide(doc, page.c);                     // a slide is a scroll, not a sweep
+page.timers.advance(500);               // and the hold it would have started is gone
 release(doc, page.c);
 assert.equal(checked(page.c), false);
+assert.equal(doc.body.classList.contains("touchmode"), false);
 console.log("ok 1  a finger that slides away is a scroll, not a hold");
 
-/* Done leaves the touch selection: a tap starts over again */
+/* A phone lays the listing out in one column, so the sweep has boxes to hit
+   test: a, b and c, stacked. The stub is coordinate-free until now. */
+function layout() {
+  page.a.setBoundingClientRect({left: 10, top: 10, right: 80, bottom: 40});
+  page.b.setBoundingClientRect({left: 10, top: 50, right: 80, bottom: 80});
+  page.c.setBoundingClientRect({left: 10, top: 90, right: 80, bottom: 120});
+}
+layout();
+
+/* Once selection mode is on, a drag draws a marquee over the grid and every
+   tile between the one the press started on and the one the finger is over
+   joins the selection - the whole range, not the two ends of it. */
+barButton(bar, "Done").onclick();
+press(doc, page.a);
+page.timers.advance(500);               // hold: a enters, mode is on
+assert.equal(checked(page.a), true);
+assert.equal(doc.body.classList.contains("touchmode"), true,
+            "touch mode hands the tiles to the selection: they stop panning");
+slideAt(doc, page.a, 45, 105);          // sweep from a down to c
+assert.equal(checked(page.a), true);
+assert.equal(checked(page.b), true);
+assert.equal(checked(page.c), true);
+console.log("ok 1  a drag takes the whole range from its start to its end");
+
+/* dragging back the other way walks the range back with it */
+slideAt(doc, page.a, 45, 65);           // the finger is over b again
+assert.equal(checked(page.a), true);
+assert.equal(checked(page.b), true);
+assert.equal(checked(page.c), false);
+slideAt(doc, page.a, 45, 25);           // and back to a
+assert.equal(checked(page.a), true);
+assert.equal(checked(page.b), false);
+assert.equal(checked(page.c), false);
+release(doc, page.a);
+console.log("ok 1  a drag back walks the range back with it");
+
+/* the lift of a hold or a sweep is no tap: whatever the phone synthesizes
+   afterwards must not open the tile the gesture grew out of */
+press(doc, page.b);
+page.timers.advance(500);               // hold b: the mode adds it
+assert.equal(clickOn(doc, page.b), true,
+            "the click a hold leaves behind must not open the tile");
+assert.equal(checked(page.b), true, "and it must not toggle it off either");
+assert.equal(checked(page.a), true);
+console.log("ok 1  the click a hold grows out of is swallowed, not followed");
+
+/* in touch mode every drag on a tile is a sweep, held or not: the tiles no
+   longer scroll, so there is no scroll left for a quick flick to be */
+release(doc, page.b);
+pressAt(doc, page.b, 45, 65);           // a quick press, no hold this time
+slideAt(doc, page.b, 45, 105);          // straight into a drag
+assert.equal(checked(page.a), true);
+assert.equal(checked(page.b), true);
+assert.equal(checked(page.c), true);
+release(doc, page.b);
+console.log("ok 1  in touch mode a quick drag on a tile sweeps too");
+
+/* and the drag must never be handed back to the browser as a scroll: the
+   touchmove that paints the box is held back */
+let moved = {defaultPrevented: false};
+pressAt(doc, page.b, 45, 65);
+doc.dispatchEvent({type: "touchmove", target: page.b,
+                   touches: [{clientX: 45, clientY: 105}],
+                   preventDefault: function () { moved.defaultPrevented = true; }});
+assert.equal(moved.defaultPrevented, true,
+            "the sweep's touchmove must not let the page pan");
+release(doc, page.b);
+console.log("ok 1  the sweep holds the page still while it is dragged");
+
+/* Done leaves the touch selection: the tiles scroll again, and a tap starts
+   over again */
 press(doc, page.c);
 page.timers.advance(500);               // hold: c joins a and b
 barButton(bar, "Done").onclick();
 assert.equal(bar.hidden, true);
 assert.equal(page.stub.window.MYFTP.touchSelecting(), false);
+assert.equal(doc.body.classList.contains("touchmode"), false,
+            "leaving the selection gives the tiles their scroll back");
 console.log("ok 1  Done leaves the multiple selection");
 
 /* the download bar hands the server only the held items */
@@ -210,6 +300,30 @@ assert.equal(page.calls[0].url, "/Downloads/?zip=1&p=Downloads%2Fc.bin");
 assert.equal(page.calls[0].opts.name, "1 item");
 console.log("ok 1  the bar downloads a zip of the held items");
 
+/* a mouse builds the same selection with no holding at all: Ctrl-click adds,
+   Shift-click takes the range, and a plain pick starts over */
+function click(doc, tile, mods) {
+  const seen = {prevented: false};
+  doc.dispatchEvent({type: "click", target: tile, button: 0,
+                     ctrlKey: !!(mods && mods.ctrl),
+                     shiftKey: !!(mods && mods.shift),
+                     preventDefault: function () { seen.prevented = true; }});
+  return seen.prevented;
+}
+barButton(bar, "Done").onclick();       // a mouse never holds, so leave the mode
+press(doc, page.a);                     // a mouse press clears the hold's tap
+assert.equal(click(doc, page.a, {ctrl: true}), true,
+            "a Ctrl-click is answered here, not by the tile's link");
+assert.equal(checked(page.a), true);
+click(doc, page.b, {ctrl: true});
+assert.equal(checked(page.a) && checked(page.b), true);
+click(doc, page.c, {shift: true});      // the range from the anchor to c
+assert.equal(checked(page.a) && checked(page.b) && checked(page.c), true);
+click(doc, page.a);                     // a plain pick starts over
+assert.equal(checked(page.a) || checked(page.b) || checked(page.c), false);
+assert.equal(page.stub.window.MYFTP.touchSelecting(), false,
+            "a mouse never enters touch mode");
+console.log("ok 1  a mouse picks and ranges without any holding");
 /* a tap on the folder's blank space clears and leaves touch mode */
 release(doc, page.c);                   // the finger lifts off the held tile
 doc.dispatchEvent({type: "click", target: page.listing, button: 0,
@@ -217,6 +331,7 @@ doc.dispatchEvent({type: "click", target: page.listing, button: 0,
 assert.equal(bar.hidden, true);
 assert.equal(checked(page.c), false);
 assert.equal(page.stub.window.MYFTP.touchSelecting(), false);
+assert.equal(doc.body.classList.contains("touchmode"), false);
 assert.equal(page.detailsClears() > 0, true);
 console.log("ok 1  a tap on blank space clears the selection");
 
