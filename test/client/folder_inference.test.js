@@ -64,7 +64,7 @@ async function testFetchAppliesMusicGrouping() {
   assert.deepEqual(ids, ["play-all-btn", "play-shuffle-btn",
                          "folder-search"]);
   assert.equal(page.document.body.getAttribute("data-music"), "1");
-  console.log("ok 2  fetch applies music grouping and header buttons");
+  console.log("ok 1  fetch applies music grouping and header buttons");
 }
 
 async function testCachedVerdictIsUsed() {
@@ -85,7 +85,7 @@ async function testCachedVerdictIsUsed() {
   const labels = page.document.querySelectorAll(".group .gname")
     .map(node => node.textContent);
   assert.deepEqual(labels, ["Music"]);
-  console.log("ok 3  cached verdict is used without a request");
+  console.log("ok 2  cached verdict is used without a request");
 }
 
 async function testStaleRulesAreRefetched() {
@@ -112,7 +112,7 @@ async function testStaleRulesAreRefetched() {
   assert.equal(stored.v, 2);
   assert.equal(stored.music, true);
   assert.ok(page.document.getElementById("play-all-btn"));
-  console.log("ok 4  a verdict from older rules is refetched");
+  console.log("ok 3  a verdict from older rules is refetched");
 }
 
 async function testExpiredVerdictIsRefetched() {
@@ -130,7 +130,7 @@ async function testExpiredVerdictIsRefetched() {
   load();
   await tick();
   assert.equal(asked, true, "an hour-old verdict is asked again");
-  console.log("ok 5  an expired verdict is refetched");
+  console.log("ok 4  an expired verdict is refetched");
 }
 
 async function testImageFolderBecomesThumbnails() {
@@ -167,7 +167,7 @@ async function testImageFolderBecomesThumbnails() {
     assert.ok(node.classList.contains("folder"));
     assert.equal(node.querySelectorAll("img").length, 0);
   });
-  console.log("ok 6  image folders show thumbnails, folders stay icon tiles");
+  console.log("ok 5  image folders show thumbnails, folders stay icon tiles");
 }
 
 async function testVideoTilesCarryAFrameAndBadge() {
@@ -199,7 +199,7 @@ async function testVideoTilesCarryAFrameAndBadge() {
   // a folder stays an icon tile with neither image nor badge
   assert.equal(tiles[2].querySelectorAll("img").length, 0);
   assert.equal(tiles[2].querySelector(".vbadge"), null);
-  console.log("ok 6b video tiles fetch a frame and wear a play badge");
+  console.log("ok 6b  video tiles fetch a frame and wear a play badge");
 }
 
 async function testNeitherKeepsTheListing() {

@@ -1,0 +1,788 @@
+"""Unit tests for tray.pyw, the Windows tray app.
+
+tray.pyw imports a Qt binding at module level, so a fake one is installed
+before it is loaded: that keeps the pure logic - the config, the folder names,
+the startup shortcut and the server control state - testable on any machine,
+without a display and without PySide6 being installed at all.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+TRAY_PATH = os.path.join(REPO, "tray.pyw")
+
+FAKE_BINDING = "PySide6"
+
+
+class _AnyMeta(type):
+    """Any attribute the code reaches for is a value it can call or ignore."""
+
+    def __getattr__(cls, name):
+        return _ANY
+
+
+def _any(name):
+    """A stand-in widget class: instantiable, every method a no-op."""
+    return _AnyMeta(name, (), {
+        "__getattr__": lambda self, attr: _ANY_METHOD,
+    })
+
+
+def _ANY(*args, **kwargs):
+    return None
+
+
+_ANY_METHOD = _ANY
+
+
+def install_fake_qt():
+    """Put a working-enough Qt binding in sys.modules for load_qt() to find."""
+    if "PySide6.QtWidgets" in sys.modules:
+        return
+    qt_core = types.ModuleType("PySide6.QtCore")
+    qt_gui = types.ModuleType("PySide6.QtGui")
+    qt_widgets = types.ModuleType("PySide6.QtWidgets")
+
+    class Qt:
+        transparent = "transparent"
+        NoPen = "nopen"
+        AlignCenter = "aligncenter"
+        Antialiasing = "antialias"
+
+    class QUrl:
+        def __init__(self, url=""):
+            self.url = url
+
+        @staticmethod
+        def fromLocalFile(path):
+            return QUrl("file://" + path)
+
+    class QSystemTrayIcon(_any("QSystemTrayIcon")):
+        Trigger = "trigger"
+        DoubleClick = "doubleclick"
+        Information = "information"
+        Warning = "warning"
+
+    class QDialog(_any("QDialog")):
+        Accepted = "accepted"
+        Rejected = "rejected"
+
+    class QDialogButtonBox(_any("QDialogButtonBox")):
+        Ok = "ok"
+        Cancel = "cancel"
+
+    qt_core.Qt = Qt
+    qt_core.QUrl = QUrl
+    qt_core.QTimer = _any("QTimer")
+    qt_gui.QAction = _any("QAction")
+    qt_gui.QColor = _any("QColor")
+    qt_gui.QIcon = _any("QIcon")
+    qt_gui.QPainter = _any("QPainter")
+    qt_gui.QPixmap = _any("QPixmap")
+    qt_gui.QFont = _any("QFont")
+    qt_widgets.QSystemTrayIcon = QSystemTrayIcon
+    qt_widgets.QDialog = QDialog
+    qt_widgets.QDialogButtonBox = QDialogButtonBox
+    for name in ("QApplication", "QCheckBox", "QFileDialog", "QFormLayout",
+                 "QHBoxLayout", "QLabel", "QLineEdit", "QMenu", "QMessageBox",
+                 "QPushButton", "QScrollArea", "QSpinBox", "QVBoxLayout",
+                 "QWidget", "QFrame"):
+        setattr(qt_widgets, name, _any(name))
+
+    binding = types.ModuleType(FAKE_BINDING)
+    binding.QtWidgets = qt_widgets
+    binding.QtCore = qt_core
+    binding.QtGui = qt_gui
+    sys.modules[FAKE_BINDING] = binding
+    sys.modules[FAKE_BINDING + ".QtWidgets"] = qt_widgets
+    sys.modules[FAKE_BINDING + ".QtCore"] = qt_core
+    sys.modules[FAKE_BINDING + ".QtGui"] = qt_gui
+
+
+class FakeProc:
+    """A server process the tray app can start, wait on and kill."""
+
+    def __init__(self, running=True, kill=False):
+        self.running = running
+        self.kill_needed = kill
+        self.terminated = False
+        self.killed = False
+        self.waits = []
+
+    def poll(self):
+        return None if self.running else 1
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        if self.kill_needed and not self.killed:
+            raise subprocess.TimeoutExpired(cmd="serve.py", timeout=timeout)
+        self.running = False
+        return 0
+
+    def kill(self):
+        self.killed = True
+        self.running = False
+
+
+def load_tray():
+    """Load tray.pyw with the fake binding in place."""
+    install_fake_qt()
+    loader = importlib.machinery.SourceFileLoader("tray", TRAY_PATH)
+    spec = importlib.util.spec_from_file_location("tray", TRAY_PATH,
+                                                  loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["tray"] = module
+    loader.exec_module(module)
+    return module
+
+
+tray = load_tray()
+
+# log_error() writes into the repo's logs/ folder, which no test should ever
+# touch; the messages are recorded here instead so the tests can read them
+tray_errors = []
+tray.log_error = lambda message, *args: tray_errors.append(message % args
+                                                          if args else message)
+
+
+class FakeEdit:
+    def __init__(self, text=""):
+        self._text = text
+
+    def text(self):
+        return self._text
+
+    def setText(self, value):
+        self._text = value
+
+    def setStyleSheet(self, value):
+        pass
+
+    def setFocus(self):
+        pass
+
+
+class FakeSpin:
+    def __init__(self, value):
+        self._value = value
+
+    def value(self):
+        return self._value
+
+
+class FakeCheck:
+    def __init__(self, checked):
+        self._checked = checked
+
+    def isChecked(self):
+        return self._checked
+
+
+def app(config=None):
+    """A TrayApp with only its state, no Qt object behind it."""
+    instance = tray.TrayApp.__new__(tray.TrayApp)
+    defaults = {"shares": [], "port": 8999, "host": "0.0.0.0"}
+    if config:
+        defaults.update(config)
+    instance.config = defaults
+    instance.proc = None
+    instance._last_running = False
+    instance.act_stop = types.SimpleNamespace(
+        setEnabled=lambda value: None)
+    instance.notified = []
+    instance.notify = lambda text, warning=False: instance.notified.append(
+        (text, warning))
+    return instance
+
+
+class NormalizeSharesTests(unittest.TestCase):
+    def test_a_plain_list_of_shares(self):
+        self.assertEqual(
+            tray.normalize_shares([{"name": "Games", "path": "D:\\Games"}]),
+            [{"name": "Games", "path": "D:\\Games"}])
+
+    def test_whitespace_and_quotes_are_stripped(self):
+        self.assertEqual(
+            tray.normalize_shares([{"name": " Games ", "path": '  "D:\\G" '}]),
+            [{"name": "Games", "path": "D:\\G"}])
+
+    def test_a_name_comes_from_the_path_when_missing(self):
+        self.assertEqual(
+            tray.normalize_shares([{"path": "D:\\Music\\Hindi"}]),
+            [{"name": "Hindi", "path": "D:\\Music\\Hindi"}])
+
+    def test_a_drive_root_gets_a_plain_name(self):
+        self.assertEqual(
+            tray.normalize_shares([{"path": "D:\\"}]),
+            [{"name": "folder", "path": "D:\\"}])
+
+    def test_trailing_separators_do_not_break_the_name(self):
+        self.assertEqual(
+            tray.normalize_shares([{"path": "D:\\Photos\\\\"}]),
+            [{"name": "Photos", "path": "D:\\Photos\\\\"}])
+
+    def test_names_are_unique_case_insensitively(self):
+        out = tray.normalize_shares([{"name": "Games", "path": "D:\\G"},
+                                      {"name": "games", "path": "D:\\g"},
+                                      {"name": "GAMES", "path": "D:\\x"}])
+        self.assertEqual([s["name"] for s in out], ["Games", "games2", "GAMES3"])
+
+    def test_the_name_of_path_form(self):
+        self.assertEqual(
+            tray.normalize_shares(["Games=D:\\Games"]),
+            [{"name": "Games", "path": "D:\\Games"}])
+
+    def test_a_bare_path_is_a_share_named_after_itself(self):
+        self.assertEqual(
+            tray.normalize_shares(["D:\\Books"]),
+            [{"name": "Books", "path": "D:\\Books"}])
+
+    def test_a_path_holding_an_equals_sign_is_split(self):
+        # a bare path string is the old "PATH" form: the first "=" wins, so a
+        # path that contains one has to be given as a {name, path} pair (which
+        # is what --share produces, and what the preferences dialog writes)
+        self.assertEqual(
+            tray.normalize_shares(["D:\\weird=name"]),
+            [{"name": "D:\\weird", "path": "name"}])
+        self.assertEqual(
+            tray.normalize_shares([{"name": "Odd", "path": "D:\\weird=name"}]),
+            [{"name": "Odd", "path": "D:\\weird=name"}])
+
+    def test_an_empty_path_is_dropped(self):
+        self.assertEqual(tray.normalize_shares([{"name": "x", "path": ""},
+                                                 {"path": "  "},
+                                                 None]), [])
+
+    def test_nothing_at_all(self):
+        self.assertEqual(tray.normalize_shares(None), [])
+        self.assertEqual(tray.normalize_shares([]), [])
+
+    def test_a_fallback_is_used_only_when_nothing_survived(self):
+        fallback = "D:\\Downloads"
+        self.assertEqual(
+            tray.normalize_shares([], fallback),
+            [{"name": "Downloads", "path": fallback}])
+        self.assertEqual(
+            [s["name"] for s in tray.normalize_shares(
+                [{"path": "D:\\Music"}], fallback)],
+            ["Music"])
+        self.assertEqual(tray.normalize_shares([], None), [])
+
+    def test_a_fallback_to_a_drive_root_is_still_named(self):
+        self.assertEqual(
+            tray.normalize_shares([], "D:\\"),
+            [{"name": "folder", "path": "D:\\"}])
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-tray-")
+        self.saved = tray.CONFIG_PATH
+        tray.CONFIG_PATH = os.path.join(self.root, "tray-config.json")
+
+    def tearDown(self):
+        tray.CONFIG_PATH = self.saved
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def write_config(self, payload):
+        with open(tray.CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+
+    def test_defaults_when_no_file_is_there(self):
+        cfg = tray.load_config()
+        self.assertEqual(cfg["port"], 8999)
+        self.assertEqual(cfg["host"], "0.0.0.0")
+        self.assertFalse(cfg["autostart"])
+        self.assertFalse(cfg["openOnStart"])
+        self.assertIsNone(cfg["folder"])
+        self.assertIsNone(cfg["upload_folder"])
+        self.assertEqual(cfg["shares"],
+                         [{"name": "Downloads", "path": "D:\\Downloads"}])
+
+    def test_a_missing_config_falls_back_to_the_default_folder(self):
+        # the tray has always defaulted to D:\Downloads, so a fresh install
+        # behaves the same way it always has
+        cfg = tray.load_config()
+        self.assertEqual(cfg["shares"],
+                         [{"name": "Downloads", "path": "D:\\Downloads"}])
+
+    def test_stored_values_win(self):
+        self.write_config({"port": 9123, "host": "127.0.0.1",
+                           "autostart": True, "openOnStart": True,
+                           "upload_folder": "D:\\Up"})
+        cfg = tray.load_config()
+        self.assertEqual(cfg["port"], 9123)
+        self.assertEqual(cfg["host"], "127.0.0.1")
+        self.assertTrue(cfg["autostart"])
+        self.assertTrue(cfg["openOnStart"])
+        self.assertEqual(cfg["upload_folder"], "D:\\Up")
+
+    def test_a_null_value_does_not_clobber_the_default(self):
+        self.write_config({"port": None, "host": None})
+        cfg = tray.load_config()
+        self.assertEqual(cfg["port"], 8999)
+        self.assertEqual(cfg["host"], "0.0.0.0")
+
+    def test_a_broken_file_falls_back_to_defaults(self):
+        with open(tray.CONFIG_PATH, "w", encoding="utf-8") as f:
+            f.write("{not json at all")
+        self.assertEqual(tray.load_config()["port"], 8999)
+
+    def test_an_unknown_key_is_ignored(self):
+        self.write_config({"port": 9000, "nonsense": {"deep": 1}})
+        self.assertEqual(tray.load_config()["port"], 9000)
+        self.assertNotIn("nonsense", tray.load_config())
+
+    def test_shares_are_normalized_on_the_way_in(self):
+        self.write_config({"shares": [{"path": "D:\\Photos"},
+                                       "Docs=D:\\Docs"]})
+        self.assertEqual(tray.load_config()["shares"],
+                         [{"name": "Photos", "path": "D:\\Photos"},
+                          {"name": "Docs", "path": "D:\\Docs"}])
+
+    def test_a_port_that_is_not_a_number_falls_back(self):
+        self.write_config({"port": "not a port"})
+        self.assertEqual(tray.load_config()["port"], 8999)
+
+    def test_a_port_given_as_a_string_is_kept(self):
+        self.write_config({"port": "8080"})
+        self.assertEqual(tray.load_config()["port"], 8080)
+
+    def test_save_round_trips(self):
+        cfg = {"shares": [{"name": "G", "path": "D:\\G"}], "port": 7000,
+               "upload_folder": "", "autostart": False}
+        self.assertTrue(tray.save_config(cfg))
+        with open(tray.CONFIG_PATH, "r", encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["port"], 7000)
+
+    def test_a_save_to_an_unreachable_place_fails_softly(self):
+        tray.CONFIG_PATH = os.path.join(self.root, "a-directory")
+        os.makedirs(tray.CONFIG_PATH)
+        self.assertFalse(tray.save_config({"port": 1}))
+
+
+class UploadFolderTests(unittest.TestCase):
+    def test_it_defaults_to_the_first_share(self):
+        cfg = {"shares": [{"path": "D:\\Music"},
+                          {"path": "D:\\Other"}]}
+        self.assertEqual(tray.default_upload_folder(cfg),
+                         os.path.join("D:\\Music", "UPLOADS"))
+
+    def test_a_trailing_separator_does_not_break_it(self):
+        self.assertEqual(tray.default_upload_folder(
+            {"shares": [{"path": "D:\\Music\\"}]}),
+            os.path.join("D:\\Music", "UPLOADS"))
+
+    def test_no_shares_no_uploads_folder(self):
+        self.assertIsNone(tray.default_upload_folder({"shares": []}))
+        self.assertIsNone(tray.default_upload_folder({}))
+
+    def test_a_blank_share_path_is_skipped(self):
+        cfg = {"shares": [{"path": ""}, {"path": "D:\\Music"}]}
+        self.assertEqual(tray.default_upload_folder(cfg),
+                         os.path.join("D:\\Music", "UPLOADS"))
+
+    def test_the_preference_wins(self):
+        cfg = {"shares": [{"path": "D:\\Music"}], "upload_folder": "D:\\Drop"}
+        self.assertEqual(tray.upload_folder(cfg), "D:\\Drop")
+
+    def test_a_blank_preference_falls_back(self):
+        cfg = {"shares": [{"path": "D:\\Music"}], "upload_folder": "   "}
+        self.assertEqual(tray.upload_folder(cfg),
+                         os.path.join("D:\\Music", "UPLOADS"))
+        cfg = {"shares": [{"path": "D:\\Music"}]}
+        self.assertEqual(tray.upload_folder(cfg),
+                         os.path.join("D:\\Music", "UPLOADS"))
+
+
+class StartupShortcutTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-lnk-")
+        self.saved_appdata = os.environ.get("APPDATA")
+        self.saved = (tray.startup_lnk, tray.run_hidden, tray.warn)
+        os.environ["APPDATA"] = self.root
+
+    def tearDown(self):
+        (tray.startup_lnk, tray.run_hidden, tray.warn) = self.saved
+        if self.saved_appdata is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = self.saved_appdata
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_it_lives_in_the_startup_folder(self):
+        lnk = tray.startup_lnk()
+        self.assertTrue(lnk.replace("/", "\\").endswith(
+            "Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+            "\\my-ftp-tray.lnk"))
+
+    def test_enabling_writes_the_shortcut_through_powershell(self):
+        calls = []
+        tray.run_hidden = lambda cmd, timeout=60: calls.append((cmd, timeout))
+        config = {"shares": [{"name": "Games", "path": "D:\\Games"}],
+                  "host": "0.0.0.0", "port": 8999}
+        self.assertTrue(tray.set_autostart(True, config))
+        self.assertEqual(len(calls), 1)
+        cmd, timeout = calls[0]
+        self.assertEqual(cmd[:2], ["powershell", "-NoProfile"])
+        self.assertEqual(timeout, 60)
+        script = cmd[-1]
+        self.assertIn("WScript.Shell", script)
+        self.assertIn("CreateShortcut", script)
+        self.assertIn("my-ftp-tray.lnk", script)
+        self.assertIn("--share", script)
+        self.assertIn('"Games=D:\\Games"', script)
+        self.assertIn("--host 0.0.0.0", script)
+        self.assertIn("--port 8999", script)
+
+    def test_disabling_removes_the_file_and_runs_nothing(self):
+        lnk = os.path.join(self.root, "my-ftp-tray.lnk")
+        tray.startup_lnk = lambda: lnk
+        with open(lnk, "w", encoding="utf-8") as f:
+            f.write("x")
+        calls = []
+        tray.run_hidden = lambda cmd, timeout=60: calls.append(cmd)
+        self.assertTrue(tray.set_autostart(False, {"shares": []}))
+        self.assertFalse(os.path.exists(lnk))
+        self.assertEqual(calls, [])
+
+    def test_disabling_when_there_is_no_shortcut_is_fine(self):
+        lnk = os.path.join(self.root, "my-ftp-tray.lnk")
+        tray.startup_lnk = lambda: lnk
+        calls = []
+        tray.run_hidden = lambda cmd, timeout=60: calls.append(cmd)
+        self.assertTrue(tray.set_autostart(False, {"shares": []}))
+        self.assertEqual(calls, [])
+
+    def test_a_shortcut_that_cannot_be_removed_is_reported(self):
+        lnk = os.path.join(self.root, "my-ftp-tray.lnk")
+        os.makedirs(lnk)                  # a directory cannot be os.remove'd
+        tray.startup_lnk = lambda: lnk
+        warnings = []
+        tray.warn = lambda parent, text, title="my-ftp": warnings.append(text)
+        self.assertFalse(tray.set_autostart(False, {"shares": []}))
+        self.assertEqual(len(warnings), 1)
+
+    def test_a_failed_powershell_run_is_reported(self):
+        tray.warn = lambda parent, text, title="my-ftp": None
+
+        def boom(cmd, timeout=60):
+            raise OSError("no powershell")
+
+        tray.run_hidden = boom
+        self.assertFalse(tray.set_autostart(
+            True, {"shares": [], "host": "0.0.0.0", "port": 8999}))
+
+    def test_every_share_is_passed_on_the_command_line(self):
+        script = {}
+
+        def capture(cmd, timeout=60):
+            script["cmd"] = cmd[-1]
+            return subprocess.CompletedProcess(cmd, 0)
+
+        tray.run_hidden = capture
+        tray.set_autostart(True, {"shares": [
+            {"name": "A", "path": "D:\\A"}, {"name": "B", "path": "D:\\B"}],
+            "host": "0.0.0.0", "port": 1234})
+        self.assertIn('"A=D:\\A"', script["cmd"])
+        self.assertIn('"B=D:\\B"', script["cmd"])
+
+
+class PreferencesValuesTests(unittest.TestCase):
+    """The dialog's values(), read back without building any widget."""
+
+    def dialog(self, rows, port=8999, upload="", autostart=False):
+        instance = tray.PreferencesDialog.__new__(tray.PreferencesDialog)
+        instance.rows = rows
+        instance.port_spin = FakeSpin(port)
+        instance.upload_edit = FakeEdit(upload)
+        instance.autostart_box = FakeCheck(autostart)
+        return instance
+
+    def row(self, name, path):
+        # (layout, name edit, path edit, state label), as _share_row stores them
+        return (None, FakeEdit(name), FakeEdit(path), None)
+
+    def test_a_row_needs_both_a_name_and_a_path(self):
+        dialog = self.dialog([self.row("Games", "D:\\G")])
+        self.assertEqual(dialog.values(),
+                         {"shares": [{"name": "Games", "path": "D:\\G"}],
+                          "port": 8999, "upload_folder": "",
+                          "autostart": False})
+
+    def test_an_incomplete_row_is_left_out(self):
+        dialog = self.dialog([self.row("", "D:\\G"),
+                              self.row("Named", "   "),
+                              self.row("Both", "D:\\B")])
+        self.assertEqual(dialog.values()["shares"],
+                         [{"name": "Both", "path": "D:\\B"}])
+
+    def test_fields_are_stripped(self):
+        dialog = self.dialog([self.row("  Games  ", "  D:\\G  ")],
+                             upload="  D:\\Up  ")
+        values = dialog.values()
+        self.assertEqual(values["shares"],
+                         [{"name": "Games", "path": "D:\\G"}])
+        self.assertEqual(values["upload_folder"], "D:\\Up")
+
+    def test_the_rest_of_the_form(self):
+        dialog = self.dialog([self.row("G", "D:\\G")], port=7000,
+                             upload="D:\\Up", autostart=True)
+        self.assertEqual(dialog.values(),
+                         {"shares": [{"name": "G", "path": "D:\\G"}],
+                          "port": 7000, "upload_folder": "D:\\Up",
+                          "autostart": True})
+
+
+class FolderNameTests(unittest.TestCase):
+    def test_the_folder_own_name(self):
+        self.assertEqual(
+            tray.PreferencesDialog.folder_name("D:\\Games\\Halo"), "Halo")
+
+    def test_quotes_and_spaces_and_separators(self):
+        self.assertEqual(tray.PreferencesDialog.folder_name(
+            '  "D:\\Photos"  '), "Photos")
+        self.assertEqual(tray.PreferencesDialog.folder_name("D:\\Photos\\\\"),
+                         "Photos")
+
+    def test_a_bare_word_stays(self):
+        self.assertEqual(tray.PreferencesDialog.folder_name("folder"), "folder")
+        self.assertEqual(tray.PreferencesDialog.folder_name(""), "")
+
+
+class TrayStateTests(unittest.TestCase):
+    def test_nothing_running_with_no_process(self):
+        self.assertFalse(app().running)
+
+    def test_a_live_process_is_running(self):
+        instance = app()
+        instance.proc = FakeProc(running=True)
+        self.assertTrue(instance.running)
+
+    def test_an_exited_process_is_not(self):
+        instance = app()
+        instance.proc = FakeProc(running=False)
+        self.assertFalse(instance.running)
+
+    def test_the_tooltip_reads_the_state_and_the_port(self):
+        instance = app({"shares": [{"name": "Games"}], "port": 8999})
+        self.assertIn("my-ftp", instance._tip())
+        self.assertIn("8999", instance._tip())
+        self.assertIn("Games", instance._tip())
+        self.assertIn("stopped", instance._tip())
+        instance.proc = FakeProc(running=True)
+        self.assertIn("running", instance._tip())
+
+    def test_a_tooltip_with_no_folders(self):
+        self.assertIn("(no folders)", app({})._tip())
+
+    def test_no_shares_no_server(self):
+        instance = app({"shares": []})
+        self.assertFalse(instance.start_server(announce=False))
+        self.assertEqual(len(instance.notified), 1)
+        self.assertTrue(instance.notified[0][1])
+
+    def test_a_missing_serve_py_is_reported(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}]})
+        saved = tray.SERVE_PY
+        tray.SERVE_PY = os.path.join(saved, "no-such-serve.py")
+        try:
+            self.assertFalse(instance.start_server(announce=False))
+        finally:
+            tray.SERVE_PY = saved
+        self.assertTrue(instance.notified[0][1])
+
+    def test_the_command_line_the_server_is_started_with(self):
+        instance = app({"shares": [{"name": "Games", "path": "D:\\Games"}],
+                        "host": "127.0.0.1", "port": 9123,
+                        "upload_folder": "D:\\Up"})
+        saved = (tray.subprocess.Popen, tray.SERVE_PY)
+        tray.SERVE_PY = __file__          # a file that certainly exists
+        started = {}
+
+        def popen(cmd, **kwargs):
+            started["cmd"] = cmd
+            started["kwargs"] = kwargs
+            return FakeProc()
+
+        tray.subprocess.Popen = popen
+        try:
+            self.assertTrue(instance.start_server(announce=False))
+        finally:
+            (tray.subprocess.Popen, tray.SERVE_PY) = saved
+        cmd = started["cmd"]
+        self.assertEqual(cmd[0], sys.executable)
+        self.assertEqual(cmd[2], "--share")
+        self.assertEqual(cmd[3], "Games=D:\\Games")
+        self.assertIn("--upload", cmd)
+        self.assertIn("D:\\Up", cmd)
+        self.assertIn("--host", cmd)
+        self.assertIn("127.0.0.1", cmd)
+        self.assertIn("--port", cmd)
+        self.assertIn("9123", cmd)
+
+    def test_starting_twice_keeps_the_one_server(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}]})
+        instance.proc = FakeProc(running=True)
+        saved = (tray.subprocess.Popen, tray.SERVE_PY)
+        tray.SERVE_PY = __file__
+        calls = []
+
+        def popen(cmd, **kwargs):
+            calls.append(cmd)
+            return FakeProc()
+
+        tray.subprocess.Popen = popen
+        try:
+            self.assertTrue(instance.start_server(announce=False))
+        finally:
+            (tray.subprocess.Popen, tray.SERVE_PY) = saved
+        self.assertEqual(calls, [])
+
+    def test_a_start_that_cannot_spawn_is_reported(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}]})
+        saved = (tray.subprocess.Popen, tray.SERVE_PY)
+        tray.SERVE_PY = __file__
+
+        def popen(cmd, **kwargs):
+            raise OSError("no such file")
+
+        tray.subprocess.Popen = popen
+        try:
+            self.assertFalse(instance.start_server(announce=False))
+        finally:
+            (tray.subprocess.Popen, tray.SERVE_PY) = saved
+        self.assertIsNone(instance.proc)
+        self.assertTrue(instance.notified[-1][1])
+
+    def test_stopping_terminates_and_waits(self):
+        instance = app()
+        proc = FakeProc(running=True)
+        instance.proc = proc
+        instance._after_state_change = lambda: None
+        self.assertTrue(instance.stop_server(announce=False))
+        self.assertTrue(proc.terminated)
+        self.assertEqual(proc.waits, [5])
+        self.assertIsNone(instance.proc)
+
+    def test_stopping_a_stubborn_server_kills_it(self):
+        instance = app()
+        proc = FakeProc(running=True, kill=True)
+        instance.proc = proc
+        instance._after_state_change = lambda: None
+        self.assertTrue(instance.stop_server(announce=False))
+        self.assertTrue(proc.killed)
+        self.assertEqual(proc.waits, [5, 5])
+
+    def test_stopping_when_nothing_runs_is_harmless(self):
+        instance = app()
+        instance._after_state_change = lambda: None
+        self.assertTrue(instance.stop_server(announce=False))
+        self.assertEqual(instance.notified, [])
+
+    def test_a_terminate_that_fails_does_not_raise(self):
+        class Refusing(FakeProc):
+            def terminate(self):
+                raise OSError("access denied")
+
+        instance = app()
+        instance.proc = Refusing(running=True)
+        instance._after_state_change = lambda: None
+        self.assertTrue(instance.stop_server(announce=False))
+
+    def test_the_port_check_sees_a_free_port(self):
+        import socket
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        instance = app({"port": free})
+        self.assertFalse(instance.port_busy())
+
+    def test_the_port_check_sees_a_taken_port(self):
+        import socket
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        try:
+            taken = server.getsockname()[1]
+            instance = app({"port": taken})
+            self.assertTrue(instance.port_busy())
+        finally:
+            server.close()
+
+    def test_restarting_relaunches_the_tray_and_stops_the_server(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "host": "0.0.0.0", "port": 8999})
+        started = {}
+        saved = tray.subprocess.Popen
+
+        def popen(cmd, **kwargs):
+            started["cmd"] = cmd
+            return FakeProc()
+
+        tray.subprocess.Popen = popen
+        quit_calls = []
+        saved_quit = tray.QApplication
+        tray.QApplication = _any("QApplication")
+        tray.QApplication.quit = staticmethod(lambda: quit_calls.append(1))
+        try:
+            instance.restart_app()
+        finally:
+            tray.subprocess.Popen = saved
+            tray.QApplication = saved_quit
+        self.assertIn("--port", started["cmd"])
+        self.assertIn("8999", started["cmd"])
+        self.assertIn("--host", started["cmd"])
+        self.assertEqual(quit_calls, [1])
+
+    def test_a_state_change_moves_the_tooltip_and_the_actions(self):
+        instance = app()
+        tips, others = [], []
+        instance.setToolTip = lambda tip: tips.append(tip)
+        instance._refresh_actions = lambda: others.append("actions")
+        instance._after_state_change()
+        self.assertEqual(tips, [instance._tip()])
+        self.assertEqual(others, ["actions"])
+        self.assertEqual(instance._last_running, False)
+
+    def test_the_actions_follow_the_running_state(self):
+        instance = app()
+        states = []
+        instance.act_stop = types.SimpleNamespace(
+            setEnabled=lambda value: states.append(value))
+        instance._refresh_actions()
+        self.assertEqual(states, [False])
+        instance.proc = FakeProc(running=True)
+        instance._refresh_actions()
+        self.assertEqual(states, [False, True])
+
+
+class RunHiddenTests(unittest.TestCase):
+    def test_it_runs_with_no_window_and_captures_output(self):
+        result = tray.run_hidden([sys.executable, "-c", "print('hi')"])
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), b"hi")
+        self.assertEqual(result.stderr, b"")
+
+    def test_the_timeout_is_honoured(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            tray.run_hidden([sys.executable, "-c",
+                             "import time; time.sleep(5)"], timeout=1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

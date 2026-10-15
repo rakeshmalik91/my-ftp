@@ -99,5 +99,8 @@ assert.equal(label.textContent, "/Downloads/music/",
 await new Promise(resolve => setImmediate(resolve));
 assert.equal(box().hidden, true,
              "the indicator goes once the page has arrived");
-console.log("ok 1  a slow hop shows a loader, a fast one shows none");
-})();
+  console.log("ok 1  a slow hop shows a loader, a fast one shows none");
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

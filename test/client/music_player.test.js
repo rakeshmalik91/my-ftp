@@ -19,7 +19,7 @@ console.log("ok 1  a solo track opens without the backdrop");
 const folder = boot(playerPage({solo: false}));
 assert.equal(folder.document.getElementById("mp-overlay").hidden, false,
              "a folder playlist stays a modal window over the listing");
-console.log("ok 1  a folder playlist keeps the backdrop");
+console.log("ok 2  a folder playlist keeps the backdrop");
 
 /* The router hop away from a solo page: the player rides along as an ordinary
    playlist again, so it minimizes - and a minimized bar still dims nothing. */
@@ -32,12 +32,12 @@ const ridedOverlay = riding.document.getElementById("mp-overlay");
 assert.equal(ridedPop.classList.contains("minimized"), true);
 assert.equal(ridedOverlay.hidden, true,
              "a riding-along player is minimized: no backdrop");
-console.log("ok 1  a solo player that rides along dims nothing");
+console.log("ok 3  a solo player that rides along dims nothing");
 
 // restored by hand it is an ordinary playlist once more: the dim comes back
 riding.document.getElementById("music-min").dispatchEvent({type: "click"});
 assert.equal(ridedPop.classList.contains("minimized"), false);
 assert.equal(ridedOverlay.hidden, false);
-console.log("ok 1  a restored ride-along player dims again");
+console.log("ok 4  a restored ride-along player dims again");
 
 console.log("\nclient: music player backdrop - all assertions passed");

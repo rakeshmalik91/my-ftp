@@ -126,6 +126,6 @@ assert.equal(tiles()[0].dataset.href,
              "/Photos/IMG_0001.png?sort=name&order=asc",
              "and clearing the search puts them back");
 assert.equal(tiles()[1].hidden, false);
-console.log("ok 1  clearing the search rewrites them back");
+console.log("ok 2  clearing the search rewrites them back");
 
 console.log("\nclient: search in the tile addresses - all assertions passed");

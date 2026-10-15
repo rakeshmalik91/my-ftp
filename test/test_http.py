@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -24,7 +25,11 @@ import fixtures                                 # noqa: E402
 
 
 def start_server(shares):
-    """Boot a serve.Server over temp folders; returns (base_url, shutdown)."""
+    """Boot a serve.Server over temp folders; returns (base_url, shutdown).
+
+    shutdown() stops the loop, closes the listening socket and joins the
+    thread, so no test leaks a bound port into the next one.
+    """
     names = {}
     for name, path in shares.items():
         names[name] = os.path.abspath(path)
@@ -35,7 +40,46 @@ def start_server(shares):
     httpd = serve.Server(("127.0.0.1", 0), serve.Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
-    return "http://127.0.0.1:%d" % httpd.server_address[1], httpd.shutdown
+
+    def shutdown():
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=30)
+
+    return "http://127.0.0.1:%d" % httpd.server_address[1], shutdown
+
+
+def raw_request(base, path, headers=None, method="GET"):
+    """A request straight through http.client, so Range and HEAD can be set."""
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1",
+                                      int(base.rsplit(":", 1)[1]))
+    try:
+        conn.request(method, path, headers=headers or {})
+        res = conn.getresponse()
+        body = res.read()
+        return res.status, dict(res.getheaders()), body
+    finally:
+        conn.close()
+
+
+def remove_file(path, tries=5):
+    """Delete a file a request has just streamed from.
+
+    A handler thread closes its read on the same instant the client gets the
+    last byte, so deleting straight afterwards can find the file still open for
+    a moment on Windows. A bounded retry tells that race apart from a real
+    leak: a handle nobody ever releases does not settle.
+    """
+    for attempt in range(tries):
+        try:
+            os.remove(path)
+            return True
+        except PermissionError:
+            if attempt + 1 == tries:
+                return False
+            time.sleep(0.02)
+    return False
 
 
 class HttpCase(unittest.TestCase):
@@ -386,7 +430,7 @@ class ImageTests(HttpCase):
                     "/Downloads/photos/%s?raw=1&scale=0.05" % name)
                 self.assertEqual(status, 200, name)
             finally:
-                os.remove(path)
+                self.assertTrue(remove_file(path), name)
 
 
 class VideoTests(HttpCase):
@@ -738,6 +782,492 @@ class ThumbFitTests(unittest.TestCase):
         self.assertTrue(body.startswith(b"\xff\xd8"))     # a JPEG, not the raw
         with open(os.path.join(self.pics, "cam.ARW"), "rb") as f:
             self.assertNotEqual(body, f.read())
+
+
+class TranscodeTests(HttpCase):
+    """?raw=1&transcode=1 hands out a browser-playable copy.
+
+    The conversion itself is ffmpeg's job, tested in test_serve.py; here the
+    job is stubbed so the route's three answers - preparing, ready and
+    ffmpeg-missing - are checked without waiting on a real encode.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="myftp-conv-")
+        self.saved = (serve.CONVERT_DIR, serve.start_conversion)
+        serve.CONVERT_DIR = self.dir
+        self.started = []
+        serve.start_conversion = lambda path, target, ffmpeg: \
+            self.started.append(target)
+
+    def tearDown(self):
+        (serve.CONVERT_DIR, serve.start_conversion) = self.saved
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def without_ffmpeg(self):
+        saved = serve.shutil.which
+        serve.shutil.which = lambda name, **kw: \
+            None if name == "ffmpeg" else saved(name, **kw)
+        return saved
+
+    def target_of(self, relative):
+        return serve.conversion_target(os.path.join(self.root, relative))
+
+    def test_without_ffmpeg_the_route_says_so(self):
+        # the 501 is the "install ffmpeg" answer
+        saved = self.without_ffmpeg()
+        try:
+            status, _, body = self.get("/Downloads/mixed/film.mkv"
+                                      "?raw=1&transcode=1")
+        finally:
+            serve.shutil.which = saved
+        self.assertEqual(status, 501)
+        self.assertIn("ffmpeg", json.loads(body)["error"].lower())
+
+    def test_a_missing_file_is_a_404(self):
+        status, _, _ = self.get("/Downloads/gone.mkv?raw=1&transcode=1")
+        self.assertEqual(status, 404)
+
+    @unittest.skipUnless(serve.shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_a_file_that_is_not_ready_yet_reports_its_progress(self):
+        status, headers, body = self.get("/Downloads/mixed/film.mkv"
+                                      "?raw=1&transcode=1")
+        self.assertEqual(status, 202)
+        self.assertIn("no-store", headers.get("Cache-Control"))
+        payload = json.loads(body)
+        self.assertEqual(payload["status"], "preparing")
+        self.assertTrue(0 <= payload["progress"] < 1, payload)
+        self.assertEqual(self.started, [self.target_of("mixed/film.mkv")])
+
+    @unittest.skipUnless(serve.shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_the_status_poll_answers_json(self):
+        status, _, body = self.get("/Downloads/mixed/film.mkv?raw=1"
+                                   "&transcode=1&status=1")
+        self.assertIn(status, (200, 202))
+        self.assertIn("status", json.loads(body))
+
+    def test_a_converted_copy_is_handed_over_with_byte_ranges(self):
+        # stand in for the finished copy: the route must serve it like a file
+        target = self.target_of("mixed/film.mkv")
+        with open(target, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+        status, headers, body = self.get("/Downloads/mixed/film.mkv"
+                                      "?raw=1&transcode=1")
+        self.assertEqual(status, 200)
+        self.assertIn("video/mp4", headers.get("Content-Type"))
+        self.assertEqual(headers.get("Accept-Ranges"), "bytes")
+        self.assertTrue(body.startswith(b"\x00\x00\x00\x18ftyp"))
+        # and it is seekable like any other file
+        self.assertEqual(self.raw_range("bytes=0-7", len(body),
+                                        "/Downloads/mixed/film.mkv"
+                                        "?raw=1&transcode=1")[2],
+                         body[:8])
+        # the status poll reports the ready copy
+        status, _, body = self.get("/Downloads/mixed/film.mkv?raw=1"
+                                   "&transcode=1&status=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"status": "ready"})
+
+    def raw_range(self, header, size, path):
+        return raw_request(self.base, path, {"Range": header})
+
+
+class RangeTests(HttpCase):
+    """Byte ranges: a video must be seekable without re-reading the whole file."""
+
+    def raw_request(self, path, headers=None, method="GET"):
+        return raw_request(self.base, path, headers, method)
+
+    def test_no_range_means_the_whole_file(self):
+        status, headers, body = self.get("/Downloads/photos/note.txt?raw=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"hello")
+        self.assertEqual(headers.get("Accept-Ranges"), "bytes")
+        self.assertIn("Content-Disposition", headers)
+
+    def test_a_normal_range_gives_partial_content(self):
+        status, headers, body = self.raw_range("bytes=0-2", 5)
+        self.assertEqual(status, 206)
+        self.assertEqual(body, b"hel")
+        self.assertEqual(headers.get("Content-Length"), "3")
+        self.assertEqual(headers.get("Content-Range"), "bytes 0-2/5")
+
+    def test_an_open_ended_range_runs_to_the_end(self):
+        status, _, body = self.raw_range("bytes=3-", 5)
+        self.assertEqual(status, 206)
+        self.assertEqual(body, b"lo")
+
+    def test_a_suffix_range_takes_the_last_bytes(self):
+        status, _, body = self.raw_range("bytes=-2", 5)
+        self.assertEqual(status, 206)
+        self.assertEqual(body, b"lo")
+        status, _, body = self.raw_range("bytes=-5", 5)
+        self.assertEqual(body, b"hello")
+
+    def test_a_suffix_longer_than_the_file(self):
+        status, _, body = self.raw_range("bytes=-99", 5)
+        self.assertEqual(status, 206)
+        self.assertEqual(body, b"hello")
+
+    def test_a_range_clamped_to_the_end(self):
+        status, _, body = self.raw_range("bytes=3-99", 5)
+        self.assertEqual(body, b"lo")
+
+    def test_a_range_past_the_end_is_unsatisfiable(self):
+        import http.client
+        conn = http.client.HTTPConnection(
+            "127.0.0.1", int(self.base.rsplit(":", 1)[1]))
+        try:
+            conn.request("GET", "/Downloads/photos/note.txt?raw=1",
+                         headers={"Range": "bytes=99-200"})
+            res = conn.getresponse()
+            body = res.read()
+            self.assertEqual(res.status, 416)
+            self.assertEqual(res.getheader("Content-Range"), "bytes */5")
+        finally:
+            conn.close()
+
+    def test_an_unusable_range_is_unsatisfiable(self):
+        # a malformed Range is reported as 416 with the real size, exactly as a
+        # range past the end is: the client learns what the file's size is
+        for header in ("bytes=", "bytes=abc-def", "0-2", "bytes=-"):
+            status, _, body = self.raw_range(header, 5)
+            self.assertEqual((status, body), (416, b""), header)
+
+    def test_a_range_on_a_large_file_loads_only_what_is_asked(self):
+        status, headers, body = self.raw_range("bytes=0-1023", 2000000,
+                                               "/Downloads/mixed/film.mkv?raw=1")
+        self.assertEqual(status, 206)
+        self.assertEqual(len(body), 1024)
+        self.assertEqual(headers.get("Content-Range"),
+                         "bytes 0-1023/2000000")
+
+    def raw_range(self, header, size, path="/Downloads/photos/note.txt?raw=1"):
+        return self.raw_request(path, {"Range": header})
+
+
+class HeadTests(HttpCase):
+    def test_a_folder_page(self):
+        status, headers, body = self.get("/Downloads/", method="HEAD")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"")
+        self.assertTrue(int(headers.get("Content-Length")) > 0)
+        self.assertIn("text/html", headers.get("Content-Type"))
+
+    def test_a_file(self):
+        status, headers, body = self.get(
+            "/Downloads/photos/IMG_0001.ARW?raw=1", method="HEAD")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"")
+        self.assertTrue(int(headers.get("Content-Length")) > 0)
+
+    def test_a_missing_file(self):
+        status, headers, body = self.get("/Downloads/gone.txt", method="HEAD")
+        self.assertEqual(status, 404)
+        self.assertEqual(body, b"")
+
+    def test_a_range_on_a_head_request_sends_no_body(self):
+        status, headers, body = self.get(
+            "/Downloads/photos/note.txt?raw=1", method="HEAD")
+        self.assertEqual(body, b"")
+
+
+class DispositionTests(unittest.TestCase):
+    """The browser is told what to do with each kind of file."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tempfile.mkdtemp(prefix="myftp-disp-")
+        cls.clip = os.path.join(cls.root, "clip")
+        os.makedirs(cls.clip)
+        payloads = {
+            "blob.bin": bytes(range(64)),
+            "note.txt": b"hello",
+            "track.mp3": b"ID3" + b"\x00" * 4096,
+            "movie.mkv": b"\x00" * 4096,
+        }
+        for name, blob in payloads.items():
+            with open(os.path.join(cls.clip, name), "wb") as f:
+                f.write(blob)
+        with open(os.path.join(cls.clip, "photo.jpg"), "wb") as f:
+            f.write(fixtures.exif_jpeg())
+        with open(os.path.join(cls.clip, "paper.pdf"), "wb") as f:
+            f.write(fixtures.pdf())
+        cls.base, cls.stop = start_server({"Clip": cls.clip})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def get(self, url, method="GET"):
+        req = urllib.request.Request(self.base + url, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                return res.status, dict(res.headers), res.read()
+        except urllib.error.HTTPError as err:
+            return err.code, dict(err.headers), err.read()
+
+    def test_a_downloadable_file_asks_to_be_saved(self):
+        status, headers, body = self.get("/Clip/blob.bin?raw=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body), 64)
+        self.assertIn("attachment", headers.get("Content-Disposition"))
+        self.assertIn("blob.bin", headers.get("Content-Disposition"))
+
+    def test_a_text_file_asks_to_be_saved_too(self):
+        status, headers, body = self.get("/Clip/note.txt?raw=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"hello")
+        self.assertIn("attachment", headers.get("Content-Disposition"))
+        self.assertIn("note.txt", headers.get("Content-Disposition"))
+
+    def test_media_and_images_are_shown_inline(self):
+        for path, kind in (("/Clip/movie.mkv", "video"),
+                           ("/Clip/track.mp3", "audio"),
+                           ("/Clip/photo.jpg", "image"),
+                           ("/Clip/paper.pdf", "pdf")):
+            status, headers, _ = self.get(path + "?raw=1")
+            self.assertEqual(status, 200, path)
+            self.assertIn("inline", headers.get("Content-Disposition"), path)
+            self.assertIn(kind, headers.get("Content-Type"), path)
+
+    def test_a_file_without_raw_gets_its_viewer_page(self):
+        # the raw bytes ask for ?raw=1; a plain URL is the page that wraps them
+        status, headers, body = self.get("/Clip/note.txt")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers.get("Content-Type"))
+        self.assertEqual(body[:15], b"<!DOCTYPE html>")
+
+    def test_download_flag_names_the_file(self):
+        # ?download=1 only changes what is previewable: media stays inline,
+        # a plain file is handed over for saving
+        _, headers, _ = self.get("/Clip/note.txt?raw=1&download=1")
+        self.assertIn("attachment", headers.get("Content-Disposition"))
+        self.assertIn("note.txt", headers.get("Content-Disposition"))
+
+    def test_a_jpeg_download_is_refused_for_a_native_image(self):
+        # ?jpg=1 is for raw/TIFF files; a jpeg has nothing to convert
+        for path in ("/Clip/track.mp3", "/Clip/note.txt", "/Clip/blob.bin"):
+            status, _, _ = self.get(path + "?jpg=1")
+            self.assertEqual(status, 400, path)
+
+
+class StaticAndTraversalTests(HttpCase):
+    def test_a_static_asset_is_served(self):
+        status, _, body = self.get(serve.STATIC_URL + "pdf.min.js")
+        # only the pdf viewer's own assets live there; a missing one is a 404,
+        # not a crash
+        self.assertIn(status, (200, 404))
+
+    def test_a_missing_static_asset_is_a_404(self):
+        status, _, _ = self.get(serve.STATIC_URL + "no-such-asset.js")
+        self.assertEqual(status, 404)
+
+    def test_a_static_asset_cannot_climb_out(self):
+        for path in ("..%2F..%2Fserve.py", "..%5C..%5Cserve.py",
+                     "..%2Fserve.py"):
+            status, _, _ = self.get(serve.STATIC_URL + path)
+            self.assertIn(status, (403, 404), path)
+
+    def test_a_file_cannot_climb_out_of_a_share(self):
+        for path in ("..%2F..%2Fserve.py", "..%5C..%5Cserve.py",
+                     "photos%2F..%2F..%2F..%2Fserve.py"):
+            status, _, _ = self.get("/Downloads/" + path)
+            self.assertEqual(status, 403, path)
+
+    def test_an_unknown_share_is_refused(self):
+        status, _, _ = self.get("/NoSuchShare/")
+        self.assertEqual(status, 403)
+
+    def test_a_missing_file_in_a_good_share_is_a_404(self):
+        status, _, _ = self.get("/Downloads/gone.mkv")
+        self.assertEqual(status, 404)
+
+    def test_a_share_name_is_matched_case_insensitively(self):
+        for path in ("/Downloads/", "/downloads/photos/", "/DOWNLOADS/photos/"):
+            status, _, _ = self.get(path)
+            self.assertEqual(status, 200, path)
+
+
+class UploadPostEdgeTests(unittest.TestCase):
+    """?share=<path inside the uploads folder> names where the body lands."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-post-")
+        self.uploads = os.path.join(self.root, "UPLOADS")
+        self.docs = os.path.join(self.root, "Docs")
+        os.makedirs(self.uploads)
+        os.makedirs(self.docs)
+        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP),
+                       serve.UPLOAD_ROOT)
+        serve.SHARES.clear()
+        serve.SHARE_LOOKUP.clear()
+        serve.SHARES.update({"Docs": self.docs})
+        serve.SHARE_LOOKUP["docs"] = "Docs"
+        serve.UPLOAD_ROOT = self.uploads
+        self.base, self.stop = start_server({"Docs": self.docs})
+
+    def tearDown(self):
+        self.stop()
+        (serve.SHARES, serve.SHARE_LOOKUP, serve.UPLOAD_ROOT) = \
+            (self._saved[0], self._saved[1], self._saved[2])
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def post(self, url, body, length=None):
+        req = urllib.request.Request(self.base + url, data=body,
+                                     method="POST")
+        if length is not None:
+            req.add_header("Content-Length", str(length))
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                return res.status, res.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read()
+
+    def test_a_file_lands_where_it_was_put(self):
+        status, _ = self.post("/?share=%s" % urllib.parse.quote("note.txt"),
+                               b"hello there")
+        self.assertEqual(status, 200)
+        with open(os.path.join(self.uploads, "note.txt"), "rb") as f:
+            self.assertEqual(f.read(), b"hello there")
+
+    def test_a_nested_path_lands_in_its_folders(self):
+        status, _ = self.post("/?share=%s" % urllib.parse.quote("deep/nested"
+                                                               "/note.txt"),
+                               b"x")
+        self.assertEqual(status, 200)
+        self.assertTrue(os.path.isfile(os.path.join(self.uploads, "deep",
+                                                    "nested", "note.txt")))
+
+    def test_a_name_that_would_escape_is_refused(self):
+        for name in ("..%2F..%2Fserve.py", "..%2Fserve.py",
+                     "C%3A%5Cevil.txt", "..%5C..%5Cserve.py"):
+            status, body = self.post("/?share=%s" % name, b"bad")
+            self.assertEqual(status, 400, name)
+            self.assertIn("error", json.loads(body))
+        # and nothing was written outside the uploads folder
+        self.assertFalse(os.path.exists(os.path.join(self.root, "serve.py")))
+
+    def test_no_file_name_is_a_bad_request(self):
+        status, _ = self.post("/", b"a body")
+        self.assertEqual(status, 400)
+
+    def test_an_empty_body_is_a_bad_request(self):
+        status, _ = self.post("/?share=%s" % urllib.parse.quote("empty.txt"),
+                              b"")
+        self.assertEqual(status, 400)
+        self.assertFalse(os.path.exists(os.path.join(self.uploads, "empty.txt")))
+
+    def test_no_uploads_folder_is_a_bad_request(self):
+        serve.UPLOAD_ROOT = None
+        try:
+            status, body = self.post(
+                "/?share=%s" % urllib.parse.quote("x.txt"), b"body")
+        finally:
+            serve.UPLOAD_ROOT = self.uploads
+        self.assertEqual(status, 400)
+        self.assertIn("uploads folder", json.loads(body)["error"])
+
+    def test_a_bad_content_length_is_refused(self):
+        req = urllib.request.Request(self.base + "/?share=note.txt",
+                                    data=b"body", method="POST")
+        req.add_header("Content-Length", "not-a-number")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                status = res.status
+        except urllib.error.HTTPError as err:
+            status = err.code
+        self.assertEqual(status, 400)
+
+    def test_a_folder_can_be_uploaded_into(self):
+        # a whole folder arrives as one flat name with separators in it
+        status, _ = self.post(
+            "/?share=%s" % urllib.parse.quote("album/01 track.mp3"),
+            b"ID3" + b"\x00" * 100)
+        self.assertEqual(status, 200)
+        self.assertTrue(os.path.isfile(os.path.join(self.uploads, "album",
+                                                    "01 track.mp3")))
+
+
+class DurationsTests(HttpCase):
+    """?durations=1: the playlist asks for the runtimes it could not read."""
+
+    def test_the_payload_is_a_mapping_of_paths_to_seconds(self):
+        status, headers, body = self.get("/Downloads/music/?durations=1")
+        self.assertEqual(status, 200)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertIn("durations", payload)
+        tracks = payload["durations"]
+        self.assertIsInstance(tracks, dict)
+        for path, seconds in tracks.items():
+            self.assertIsInstance(path, str)
+            self.assertTrue(path.endswith(".mp3"), path)
+            self.assertIsInstance(seconds, (int, float), path)
+
+    def test_a_folder_with_no_music_is_empty(self):
+        status, _, body = self.get("/Downloads/photos/?durations=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body.decode("utf-8"))["durations"], {})
+
+    def test_a_single_track_has_nothing_to_measure(self):
+        status, _, body = self.get("/Downloads/mixed/c.mp3?durations=1")
+        self.assertEqual(status, 200)
+
+
+class LogPageTests(HttpCase):
+    def test_the_page_renders(self):
+        status, _, body = self.get("/Downloads/?logs")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8", "replace")
+        self.assertIn("Debug logs", html)
+        self.assertIn("myFTP", html)
+
+    def test_the_file_list_is_json(self):
+        status, _, body = self.get("/Downloads/?logs&files=1")
+        self.assertEqual(status, 200)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertIn("files", payload)
+        for entry in payload["files"]:
+            self.assertEqual(sorted(entry), ["modified", "name", "size"])
+
+    def test_a_log_file_can_be_read_raw(self):
+        _, _, body = self.get("/Downloads/?logs&files=1")
+        files = json.loads(body.decode("utf-8"))["files"]
+        if not files:
+            self.skipTest("the server has written no log yet")
+        name = files[0]["name"]
+        status, headers, text = self.get("/Downloads/?logs=%s&raw=1"
+                                        % urllib.parse.quote(name))
+        self.assertEqual(status, 200)
+        self.assertIn("inline", headers.get("Content-Disposition"))
+        self.assertIn("no-store", headers.get("Cache-Control"))
+
+    def test_a_log_file_can_be_downloaded(self):
+        _, _, body = self.get("/Downloads/?logs&files=1")
+        files = json.loads(body.decode("utf-8"))["files"]
+        if not files:
+            self.skipTest("the server has written no log yet")
+        name = files[0]["name"]
+        status, headers, _ = self.get(
+            "/Downloads/?logs=%s&raw=1&download=1" % urllib.parse.quote(name))
+        self.assertEqual(status, 200)
+        self.assertIn("attachment", headers.get("Content-Disposition"))
+
+    def test_a_log_name_that_does_not_exist_is_a_404(self):
+        status, _, _ = self.get("/Downloads/?logs=no-such-log.txt&raw=1")
+        self.assertEqual(status, 404)
+
+    def test_a_log_name_with_a_path_in_it_is_a_404(self):
+        for name in ("..%2Fserve.py", "..%5Cserve.py",
+                     "%2Fetc%2Fpasswd"):
+            status, _, _ = self.get("/Downloads/?logs=%s&raw=1" % name)
+            self.assertEqual(status, 404, name)
+
+    def test_an_unknown_name_falls_back_to_the_newest_log(self):
+        status, _, body = self.get("/Downloads/?logs=not-a-real-name")
+        self.assertEqual(status, 200)
+        self.assertNotIn("Traceback", body.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

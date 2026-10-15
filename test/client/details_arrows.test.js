@@ -129,20 +129,20 @@ assert.equal(selectedName(), "charlie.bin",
              + selectedName());
 assert.equal(doc.getElementById("dp-name").textContent, "charlie.bin",
              "the pane describes the tile on screen, not a hidden one");
-console.log("ok 1  the right arrow skips a filtered-out tile");
+console.log("ok 2  the right arrow skips a filtered-out tile");
 
 /* the last shown tile is the end of the walk: the tile in the group the
    search emptied is not the next stop */
 key("ArrowRight");
 assert.equal(selectedName(), "charlie.bin",
              "a tile inside a hidden group is not a stop either");
-console.log("ok 1  a hidden group's tiles are not a stop");
+console.log("ok 3  a hidden group's tiles are not a stop");
 
 /* left walks back over the same gap */
 key("ArrowLeft");
 assert.equal(selectedName(), "alpha.bin",
              "the left arrow must skip the filtered-out tile too");
-console.log("ok 1  the left arrow skips a filtered-out tile");
+console.log("ok 4  the left arrow skips a filtered-out tile");
 
 /* when the search takes the selected tile away, the pane clears and the
    arrows start again from the first tile still shown */
@@ -156,6 +156,6 @@ key("ArrowRight");
 assert.equal(selectedName(), "alpha.bin",
              "with nothing selected the right arrow picks the first shown "
              + "tile, never a filtered-out one");
-console.log("ok 1  a hidden selection is dropped and the walk restarts");
+console.log("ok 5  a hidden selection is dropped and the walk restarts");
 
 console.log("\nclient: details pane arrows under a search - all assertions passed");

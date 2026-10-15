@@ -37,7 +37,7 @@ Object.keys(hooks).forEach(name => {
   hooks[name].forEach(hook => {
     assert.ok(html.includes(hook), name + " is missing #" + hook);
   });
-  console.log("ok 1  " + name + " keeps its hooks");
+  console.log("ok 2  " + name + " keeps its hooks");
 });
 
 /* a few control ids are rendered into placeholders by serve.py (the search
@@ -48,7 +48,7 @@ const serve = fs.readFileSync(path.join(root, "scripts", "serve.py"), "utf8");
 ["folder-search", "sort-key", "sort-dir"].forEach(id => {
   assert.ok(serve.includes(id),
             "serve.py no longer renders the #" + id + " control");
-  console.log("ok 1  serve.py still renders #" + id);
+  console.log("ok 3  serve.py still renders #" + id);
 });
 
 console.log("\nclient: static scripts and templates - all assertions passed");

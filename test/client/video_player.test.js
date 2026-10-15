@@ -100,7 +100,7 @@ assert.deepEqual(seen.opens[seen.opens.length - 1].url,
 seen.doc.getElementById("vp-arrow-prev").onclick();
 assert.deepEqual(seen.opens[seen.opens.length - 1].url,
                  "/Videos/clip_a.mp4?" + SORTED + "&q=clip");
-console.log("ok 1  a filtered listing keeps the search in the player");
+console.log("ok 2  a filtered listing keeps the search in the player");
 
 /* one video in the folder: no arrows to show */
 const alone = boot("?" + SORTED, {index: 0,
@@ -110,6 +110,6 @@ const alone = boot("?" + SORTED, {index: 0,
 alone.view.mount();
 assert.equal(alone.doc.getElementById("vp-arrow-next").hidden, true,
              "a single video has nowhere to go");
-console.log("ok 1  a lone video shows no arrows");
+console.log("ok 3  a lone video shows no arrows");
 
 console.log("\nclient: video player arrows - all assertions passed");

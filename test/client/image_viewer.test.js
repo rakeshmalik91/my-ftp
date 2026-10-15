@@ -128,7 +128,7 @@ assert.equal(seen.doc.getElementById("img-main").getAttribute("src"),
              "/Photos/B_01.JPG?raw=1&scale=1920");
 assert.equal(seen.doc.getElementById("img-count").textContent, "1 / 3",
              "the counter counts the matches, not the folder");
-console.log("ok 1  a filtered listing keeps the search in the viewer");
+console.log("ok 2  a filtered listing keeps the search in the viewer");
 
 /* Escape leaves the viewer for the folder the image came from, with the
    listing's query still in hand */
@@ -139,6 +139,6 @@ back.doc.dispatchEvent({type: "keydown", key: "Escape", target: back.doc,
 assert.deepEqual(back.opens.map(function (o) { return o.url; }),
                  ["/Photos/?sort=name&order=asc&q=b_"],
                  "Escape opens the parent folder with the search it had");
-console.log("ok 1  Escape goes back to the folder, search and all");
+console.log("ok 3  Escape goes back to the folder, search and all");
 
 console.log("\nclient: image viewer arrows and Escape - all assertions passed");

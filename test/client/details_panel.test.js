@@ -116,7 +116,7 @@ assert.equal(page.calls.length, 2);
 assert.match(page.calls[1].href, /[\?&]raw=1$/,
              "a file still downloads its raw bytes: " + page.calls[1].href);
 assert.equal(page.calls[1].opts.name, "a.bin");
-console.log("ok 1  a file downloads its raw bytes");
+console.log("ok 2  a file downloads its raw bytes");
 
 /* while a touch selection is being built, a double tap toggles items instead
    of opening one (the multiple selection owns the gesture) */
@@ -132,6 +132,6 @@ assert.equal(page.navigated.length, 0,
 page.stub.window.MYFTP.touchSelecting = function () { return false; };
 doubleTap();
 assert.deepEqual(page.navigated, [page.folder.dataset.href]);
-console.log("ok 1  a double tap opens again once the selection is done");
+console.log("ok 3  a double tap opens again once the selection is done");
 
 console.log("\nclient: details pane download - all assertions passed");

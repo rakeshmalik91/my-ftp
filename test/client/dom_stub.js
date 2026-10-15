@@ -6,6 +6,14 @@
    test it against null */
 const OFFSET_PARENT = {stub: true};
 
+/* A DOMRect, built the way a browser builds one, so a test reading .right or
+   .bottom sees the same numbers a real layout would give. */
+function rectOf(left, top, width, height) {
+  return {x: left, y: top, left: left, top: top,
+          width: width, height: height,
+          right: left + width, bottom: top + height};
+}
+
 class ClassList {
   constructor(node) { this._node = node; this._set = new Set(); }
   add(...names) { names.forEach(n => this._set.add(n)); this._sync(); }
@@ -65,6 +73,17 @@ class Node {
     }
     return false;
   }
+  /* A browser parses markup into nodes, which the stub cannot do; what it can
+     do honestly is that setting it to "" empties the node, which is what every
+     script that rebuilds a list relies on. */
+  get innerHTML() { return this._html || ""; }
+  set innerHTML(markup) {
+    this._html = String(markup == null ? "" : markup);
+    if (!this._html) {
+      this.childNodes.splice(0, this.childNodes.length).forEach(
+          node => { node.parentNode = null; });
+    }
+  }
   setAttribute(name, value) {
     this.attributes[name] = String(value);
     if (name === "class") {
@@ -103,9 +122,7 @@ class Node {
   querySelector(selector) { return queryAll(this, selector)[0] || null; }
   querySelectorAll(selector) { return queryAll(this, selector); }
   getElementById(id) { return queryAll(this, "#" + id)[0] || null; }
-  getBoundingClientRect() { return {x: 0, y: 0, width: 0, height: 0,
-                                    top: 0, left: 0, bottom: 0, right: 0}; }
-   get firstChild() { return this.childNodes[0] || null; }
+  get firstChild() { return this.childNodes[0] || null; }
    get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
    /* as in a browser: a node the page does not render - it is hidden, or one of
       its ancestors is - has no offset parent, which is what "is this shown?"
@@ -122,19 +139,17 @@ class Node {
       drawn by script (the selection marquee) is read straight out of its
       inline style, and every other node falls back to a per-node rect the
       test assigns - which is what the sweep tests against. */
-   getBoundingClientRect() {
-     var l = parseFloat(this.style.left) || 0;
-     var t = parseFloat(this.style.top) || 0;
-     var w = parseFloat(this.style.width) || 0;
-     var h = parseFloat(this.style.height) || 0;
-     if (w || h || l || t) {
-       return {left: l, top: t, right: l + w, bottom: t + h,
-               width: w, height: h};
-     }
-     return this._rect || {left: 0, top: 0, right: 0, bottom: 0,
-                            width: 0, height: 0};
-   }
-   setBoundingClientRect(rect) { this._rect = rect; }
+    getBoundingClientRect() {
+      var l = parseFloat(this.style.left) || 0;
+      var t = parseFloat(this.style.top) || 0;
+      var w = parseFloat(this.style.width) || 0;
+      var h = parseFloat(this.style.height) || 0;
+      if (w || h || l || t) {
+        return rectOf(l, t, w, h);
+      }
+      return this._rect || rectOf(0, 0, 0, 0);
+    }
+    setBoundingClientRect(rect) { this._rect = rect; }
   /* element children only, as .children is in a real DOM */
   get children() {
     return this.childNodes.filter(n => n.tagName !== "#text");
@@ -251,6 +266,7 @@ class Storage {
 }
 
 function install(globals) {
+  const {navigator: stubNavigator, ...rest} = globals || {};
   const document = new Document();
   const location = {pathname: "/", search: "", href: "/"};
   const window = {
@@ -292,11 +308,13 @@ function install(globals) {
     HTMLElement: Node,
     Element: Node,
     HTMLMediaElement: {prototype: {play: () => Promise.resolve()}},
-  }, globals || {});
-  /* navigator is a read-only global in node, so it is defined, not assigned */
+  }, rest);
+  /* navigator is a read-only global in node, so it is defined, not assigned -
+     and a test that needs a clipboard (or its absence) supplies its own */
+  const navigator = stubNavigator || {userAgent: "node", platform: "linux",
+                                     maxTouchPoints: 0};
   Object.defineProperty(globalThis, "navigator", {
-    value: {userAgent: "node", platform: "linux",
-            maxTouchPoints: 0},
+    value: navigator,
     configurable: true,
   });
   return {document, location, window};

@@ -102,7 +102,7 @@ env.window.MYFTP.navigate("/searchtest/pics/");
 await page_load();
 assert.ok(asked[1].indexOf("q=") === -1,
           "a folder hop keeps no search of its own: " + asked[1]);
-console.log("ok 1  a folder hop starts fresh");
+console.log("ok 2  a folder hop starts fresh");
 
 /* the slideshow, on the other hand, plays this very listing: it is the folder's
    own URL with a flag on the end, so the search in force stays in force for
@@ -112,7 +112,7 @@ env.window.MYFTP.navigate("/searchtest/pics/?slideshow=1");
 await page_load();
 assert.ok(asked[2].indexOf("q=img_000") !== -1,
           "the same listing's slideshow keeps it: " + asked[2]);
-console.log("ok 1  a slideshow of the same listing keeps the search");
+console.log("ok 3  a slideshow of the same listing keeps the search");
 
 /* a file that already carries a term keeps its own */
 env.window.MYFTP.navigate(
@@ -121,7 +121,10 @@ await page_load();
 assert.ok(asked[3].indexOf("q=other") !== -1, "its own term wins");
 assert.ok(asked[3].indexOf("img_000") === -1,
           "and the old one is not piled on top: " + asked[3]);
-console.log("ok 1  a file's own term wins");
+console.log("ok 4  a file's own term wins");
 
 console.log("\nclient: search carried into a file - all assertions passed");
-})();
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

@@ -3303,8 +3303,6 @@ class Handler(BaseHTTPRequestHandler):
         if url_path == STATIC_URL or url_path.startswith(STATIC_URL):
             return self.send_static(url_path[len(STATIC_URL):])
 
-        # ?about=1 and ?logs[=name][&raw=1] are served from anywhere, so they
-        # cannot collide with a real file or folder name.
         # ?about and ?logs work anywhere and accept an empty value, so they
         # cannot collide with a real file or folder name.
         flags = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query,
@@ -3508,6 +3506,29 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def drain_request(self):
+        """Read and throw away the request body.
+
+        An error answered with the body still unread closes the connection
+        with data pending in it, and Windows turns that into a reset: the
+        client loses the very response it was sent, and a refused upload
+        reads as a failed one rather than as the JSON error.
+        """
+        try:
+            left = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        while left > 0:
+            chunk = self.rfile.read(min(256 * 1024, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+
+    def refuse(self, code, message):
+        """Answer an upload error, once the body has been read past."""
+        self.drain_request()
+        return self.send_json(code, {"error": message})
+
     def _do_post(self):
         """Upload a file into the uploads folder (UPLOAD_ROOT), preserving the
         relative path the file was dropped with, so a whole folder keeps its
@@ -3516,24 +3537,24 @@ class Handler(BaseHTTPRequestHandler):
         """
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         if not (query.get("share") or [""])[0]:
-            return self.send_json(400, {"error": "missing ?share=<path>"})
+            return self.refuse(400, "missing ?share=<path>")
         if not UPLOAD_ROOT:
-            return self.send_json(400, {"error": "no uploads folder is set"})
+            return self.refuse(400, "no uploads folder is set")
 
         dest = safe_upload_path(UPLOAD_ROOT, (query.get("share") or [""])[0])
         if dest is None:
-            return self.send_json(400, {"error": "invalid file name"})
+            return self.refuse(400, "invalid file name")
         try:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
         except OSError as exc:
-            return self.send_json(500, {"error": "cannot create folder: %s" % exc})
+            return self.refuse(500, "cannot create folder: %s" % exc)
 
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            return self.send_json(400, {"error": "bad Content-Length"})
+            return self.refuse(400, "bad Content-Length")
         if length <= 0:
-            return self.send_json(400, {"error": "empty upload"})
+            return self.refuse(400, "empty upload")
 
         written = 0
         try:
@@ -3765,19 +3786,6 @@ def main():
         print("\nStopped.")
     finally:
         server.server_close()
-
-
-# --------------------------------------------------------------------------
-# share dialog (upload files or a folder to <viewed folder>/SHARED/)
-# --------------------------------------------------------------------------
-
-
-
-
-
-
-
-    globals()[_name] = _with_share(globals()[_name])
 
 
 if __name__ == "__main__":

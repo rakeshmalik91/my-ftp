@@ -99,7 +99,7 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(hiMeter.ctx2d.font,
                "500 26px system-ui, -apple-system, Segoe UI, sans-serif",
                "the cue is scaled to the buffer, not squeezed by it");
-  console.log("ok 1  the cue reads the same at a higher pixel ratio");
+  console.log("ok 2  the cue reads the same at a higher pixel ratio");
 
   /* The tap after it: the cue goes as the bars come up. */
   browser.log.length = 0;
@@ -112,7 +112,7 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
                "the bars are wired by that tap");
   assert.equal(browser.log.includes("note:" + WAITING), false,
                "the cue is gone once the bars run");
-  console.log("ok 1  iOS: the next tap starts the meter and drops the cue");
+  console.log("ok 3  iOS: the next tap starts the meter and drops the cue");
 
   /* A graph that is wired but silent - the twin a browser refused to play
      after a refresh leaves the meter blank. The cue stands in for the bars. */
@@ -126,7 +126,7 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
                "the graph is wired all the same");
   assert.equal(browser.log.includes("note:" + WAITING), true,
                "a blank meter still shows the cue");
-  console.log("ok 1  a wired-but-silent meter shows the cue instead of bars");
+  console.log("ok 4  a wired-but-silent meter shows the cue instead of bars");
 
   /* A desktop context runs from the play event itself, so the cue is never
      painted there at all. */
@@ -139,7 +139,7 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
                "a desktop browser wires the meter on its own");
   assert.equal(browser.log.includes("note:" + WAITING), false,
                "no cue is shown where none is needed");
-  console.log("ok 1  elsewhere: the meter starts on its own, with no cue");
+  console.log("ok 5  elsewhere: the meter starts on its own, with no cue");
 
   console.log("\nclient: music player meter cue - all assertions passed");
 })();

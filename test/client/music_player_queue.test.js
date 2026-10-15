@@ -52,7 +52,7 @@ const plain = start({});
 assert.deepEqual(rows(plain.document),
                  ["live one.mp3", "studio one.mp3", "live two.mp3"],
                  "an unfiltered folder keeps every track");
-console.log("ok 1  an unfiltered folder plays the whole folder");
+console.log("ok 2  an unfiltered folder plays the whole folder");
 
 /* a queue saved on another page rides along untouched */
 const saved = start({}, null, function (stub) {
@@ -64,6 +64,6 @@ const saved = start({}, null, function (stub) {
 assert.deepEqual(rows(saved.document),
                  ["live one.mp3", "studio one.mp3", "live two.mp3"],
                  "a saved queue is not re-filtered by a folder's search");
-console.log("ok 1  a queue that rode along is left as it was");
+console.log("ok 3  a queue that rode along is left as it was");
 
 console.log("\nclient: the queue follows the search - all assertions passed");

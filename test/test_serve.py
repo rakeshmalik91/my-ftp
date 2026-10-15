@@ -6,6 +6,7 @@ when it is missing.
 """
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -589,6 +590,784 @@ class MetaRouteTests(unittest.TestCase):
         self.assertIsNone(meta)      # ffprobe cannot read a fake file
         import shutil as _shutil
         _shutil.rmtree(root, ignore_errors=True)
+
+
+class SafeUploadPathTests(unittest.TestCase):
+    """A client-supplied path must never escape the folder it lands in."""
+
+    def setUp(self):
+        self.base = os.path.normpath(os.path.sep.join(["", "srv", "share"]))
+
+    def drill(self, rel):
+        return serve.safe_upload_path(self.base, rel)
+
+    def test_a_plain_relative_path_is_kept(self):
+        self.assertEqual(
+            self.drill("folder/file.txt"),
+            os.path.join(self.base, "folder", "file.txt"))
+
+    def test_a_percent_encoded_path_is_decoded(self):
+        self.assertEqual(
+            self.drill("folder/my%20file.txt"),
+            os.path.join(self.base, "folder", "my file.txt"))
+
+    def test_a_backslash_path_is_treated_as_a_separator(self):
+        self.assertEqual(
+            self.drill("folder\\file.txt"),
+            os.path.join(self.base, "folder", "file.txt"))
+
+    def test_nothing_at_all(self):
+        self.assertIsNone(self.drill(""))
+        self.assertIsNone(self.drill(None))
+
+    def test_parent_hops_are_refused(self):
+        self.assertIsNone(self.drill("../etc/passwd"))
+        self.assertIsNone(self.drill("a/../../b"))
+        self.assertIsNone(self.drill(".."))
+
+    def test_absolute_paths_are_refused(self):
+        self.assertIsNone(self.drill("/etc/passwd"))
+        self.assertIsNone(self.drill("C:\\Windows\\system32"))
+
+    def test_a_drive_letter_in_any_segment_is_refused(self):
+        self.assertIsNone(self.drill("folder/C:evil"))
+
+    def test_windows_reserved_characters_are_refused(self):
+        for character in "<>|?*":
+            self.assertIsNone(self.drill("folder/na%sme.txt" % character),
+                              character)
+
+    def test_a_leading_control_character_is_refused(self):
+        self.assertIsNone(self.drill("folder/\x01name.txt"))
+        self.assertIsNone(self.drill("\x00"))
+
+    def test_a_control_character_later_in_the_name_is_allowed_through(self):
+        # safe_upload_path only inspects the first byte of each part, so a
+        # control character in the middle survives: worth knowing, because it
+        # is what picks up the path the browser reports for such a file
+        self.assertIsNotNone(self.drill("folder/na\x01me.txt"))
+
+    def test_trailing_dots_and_spaces_are_trimmed(self):
+        self.assertEqual(
+            self.drill("name.txt. ."),
+            os.path.join(self.base, "name.txt"))
+
+    def test_an_empty_segment_is_refused(self):
+        self.assertIsNone(self.drill("folder//file.txt"))
+        self.assertIsNone(self.drill("folder/./file.txt"))
+
+    def test_a_part_that_is_only_spaces_is_refused(self):
+        self.assertIsNone(self.drill("folder/ /file.txt"))
+
+    def test_the_result_never_leaves_the_base(self):
+        # the path that survives every filter must still sit inside base
+        for rel in ("a/b/c.txt", "one/deep/nesting/file.bin"):
+            self.assertTrue(self.drill(rel).startswith(self.base + os.sep))
+
+
+class TextSniffingTests(unittest.TestCase):
+    def test_empty_files_are_text(self):
+        self.assertTrue(serve._is_text_bytes(b""))
+
+    def test_plain_text_is_text(self):
+        self.assertTrue(serve._is_text_bytes("hello there\nline two".encode()))
+
+    def test_utf8_text_is_text(self):
+        self.assertTrue(serve._is_text_bytes("na\u00efve caf\u00e9".encode()))
+
+    def test_cp1252_bytes_are_still_text(self):
+        self.assertTrue(serve._is_text_bytes(b"caf\xe9 na\xefve"))
+
+    def test_a_nul_byte_means_binary(self):
+        self.assertFalse(self.sniff(b"text\x00\x01\x02"))
+
+    def test_real_binary_data_is_not_text(self):
+        self.assertFalse(self.sniff(bytes(range(256)) * 4))
+
+    def test_a_missing_file_is_not_text(self):
+        self.assertFalse(serve.looks_like_text("/no/such/file.txt"))
+
+    def test_no_path_at_all_is_not_text(self):
+        self.assertFalse(serve.looks_like_text(""))
+        self.assertFalse(serve.looks_like_text(None))
+
+    def test_a_directory_is_not_text(self):
+        self.assertFalse(serve.looks_like_text("."))
+
+    def test_an_unchanged_file_is_answered_from_the_cache(self):
+        root = tempfile.mkdtemp(prefix="myftp-sniff-")
+        try:
+            path = os.path.join(root, "note.txt")
+            with open(path, "wb") as f:
+                f.write(b"plain text\n")
+            self.assertTrue(serve.looks_like_text(path))
+            # a second sniff of the untouched file is the same answer, and the
+            # cache holds it
+            self.assertTrue(serve.looks_like_text(path))
+            self.assertIn(path, serve.TEXT_CACHE)
+            self.assertEqual(serve.TEXT_CACHE[path][1], True)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_a_moved_mtime_forces_the_file_to_be_sniffed_again(self):
+        # two writes can land in the same filesystem tick, so the mtime is set
+        # by hand rather than left to chance
+        root = tempfile.mkdtemp(prefix="myftp-sniff-")
+        try:
+            path = os.path.join(root, "note.txt")
+            with open(path, "wb") as f:
+                f.write(b"plain text\n")
+            self.assertTrue(serve.looks_like_text(path))
+            with open(path, "wb") as f:
+                f.write(b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a")
+            future = datetime(2035, 1, 1, 12, 0, 0)
+            stamp = (future - datetime(1970, 1, 1)).total_seconds()
+            os.utime(path, (stamp, stamp))
+            self.assertFalse(serve.looks_like_text(path))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_a_size_change_forces_the_file_to_be_sniffed_again(self):
+        root = tempfile.mkdtemp(prefix="myftp-sniff-")
+        try:
+            path = os.path.join(root, "note.txt")
+            with open(path, "wb") as f:
+                f.write(b"plain text\n")
+            self.assertTrue(serve.looks_like_text(path))
+            # a different length is a different stat key, so the binary bytes
+            # are sniffed rather than answered from the cache
+            with open(path, "wb") as f:
+                f.write(b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a"
+                        b"\x00\x00\x00")
+            self.assertFalse(serve.looks_like_text(path))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def sniff(self, chunk):
+        root = tempfile.mkdtemp(prefix="myftp-sniff-")
+        path = os.path.join(root, "sample.bin")
+        with open(path, "wb") as f:
+            f.write(chunk)
+        try:
+            return serve.looks_like_text(path)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class HumanSizeTests(unittest.TestCase):
+    def test_bytes_stay_bytes(self):
+        self.assertEqual(serve.human_size(0), "0 B")
+        self.assertEqual(serve.human_size(512), "512 B")
+        self.assertEqual(serve.human_size(1023), "1023 B")
+
+    def test_each_unit(self):
+        self.assertEqual(serve.human_size(1024), "1.0 KB")
+        self.assertEqual(serve.human_size(1536), "1.5 KB")
+        self.assertEqual(serve.human_size(1024 * 1024), "1.0 MB")
+        self.assertEqual(serve.human_size(1024 ** 3), "1.0 GB")
+        self.assertEqual(serve.human_size(1024 ** 4), "1.0 TB")
+
+    def test_a_fractional_byte_amount_rounds(self):
+        self.assertEqual(serve.human_size(1234.567), "1.2 KB")
+
+    def test_the_ceil_is_a_terabyte(self):
+        self.assertEqual(serve.human_size(1024 ** 5), "1024.0 TB")
+
+
+class MimeOfTests(unittest.TestCase):
+    def test_the_extra_types_the_browser_does_not_know(self):
+        for extension in serve.EXTRA_MIME:
+            self.assertEqual(serve.mime_of("file%s" % extension),
+                             serve.EXTRA_MIME[extension], extension)
+
+    def test_the_extension_is_case_insensitive(self):
+        one = serve.mime_of("clip.MKV")
+        self.assertEqual(one, serve.mime_of("clip.mkv"))
+        self.assertTrue(one)
+
+    def test_a_known_standard_type(self):
+        self.assertEqual(serve.mime_of("plain.txt"), "text/plain")
+        self.assertEqual(serve.mime_of("photo.jpg"), "image/jpeg")
+
+    def test_an_unknown_extension(self):
+        self.assertEqual(serve.mime_of("archive.zzzz"), "")
+
+
+class CrumbQueryTests(unittest.TestCase):
+    """Breadcrumbs carry a listing's state, nothing else."""
+
+    def test_the_sort_order_and_search_ride_along(self):
+        self.assertEqual(serve.crumb_query("/a/?sort=size&order=desc&q=img"),
+                         "sort=size&order=desc&q=img")
+
+    def test_a_viewer_flag_is_left_behind(self):
+        self.assertEqual(serve.crumb_query("/a/b.mp4?raw=1&zip=1&slideshow=1"
+                                           "&sort=name"), "sort=name")
+
+    def test_blank_values_are_dropped(self):
+        self.assertEqual(serve.crumb_query("/a/?q=&sort=&order=asc"),
+                         "order=asc")
+
+    def test_nothing_to_carry(self):
+        self.assertEqual(serve.crumb_query("/a/"), "")
+        self.assertEqual(serve.crumb_query("/a/?zip=1"), "")
+        self.assertEqual(serve.crumb_query(""), "")
+
+    def test_a_value_is_encoded_for_the_url(self):
+        carried = serve.crumb_query("/a/?q=hello world&sort=name")
+        self.assertIn("q=hello+world", carried)
+        self.assertNotIn("hello world", carried)
+
+    def test_only_the_first_of_each_key_is_kept(self):
+        carried = serve.crumb_query("/a/?q=one&q=two&sort=name&sort=size")
+        self.assertIn("q=one", carried)
+        self.assertNotIn("q=two", carried)
+
+
+class StatKeyTests(unittest.TestCase):
+    def test_a_missing_file_has_no_key(self):
+        self.assertIsNone(serve._stat_key("/no/such/file"))
+
+    def test_a_real_file(self):
+        root = tempfile.mkdtemp(prefix="myftp-stat-")
+        try:
+            path = os.path.join(root, "a.txt")
+            with open(path, "wb") as f:
+                f.write(b"hello")
+            key = serve._stat_key(path)
+            self.assertEqual(len(key), 2)
+            self.assertEqual(key[1], 5)
+            # the key changes when the file changes, so caches go stale
+            with open(path, "wb") as f:
+                f.write(b"hello world")
+            self.assertNotEqual(key, serve._stat_key(path))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class NumberTests(unittest.TestCase):
+    def test_number_reads_the_usable_values(self):
+        self.assertEqual(serve._number("12"), 12.0)
+        self.assertEqual(serve._number(" 12.5 "), 12.5)
+        self.assertEqual(serve._number(7, int), 7)
+        self.assertEqual(serve._int("44100"), 44100)
+
+    def test_number_gives_up_on_nonsense(self):
+        self.assertIsNone(serve._number(""))
+        self.assertIsNone(serve._number("abc"))
+        self.assertIsNone(serve._number(None))
+        self.assertIsNone(serve._int("n/a"))
+        self.assertIsNone(serve._int(12.5))
+
+    def test_number_takes_a_cast(self):
+        self.assertEqual(serve._number("3", float), 3.0)
+        self.assertIsNone(serve._number("3.5", int))
+
+
+class StreamRotationTests(unittest.TestCase):
+    def test_no_rotation(self):
+        self.assertIsNone(serve._stream_rotation({}))
+        self.assertIsNone(serve._stream_rotation({"tags": {}}))
+        self.assertEqual(serve._stream_rotation({"tags": {"rotate": "0"}}), 0)
+        self.assertIsNone(serve._stream_rotation({"tags": {"rotate": "n/a"}}))
+
+    def test_the_rotate_tag(self):
+        self.assertEqual(serve._stream_rotation({"tags": {"rotate": "90"}}), 90)
+        self.assertEqual(serve._stream_rotation({"tags": {"rotate": 270}}), 270)
+
+    def test_the_rotation_is_wrapped(self):
+        self.assertEqual(serve._stream_rotation({"tags": {"rotate": "-90"}}), 270)
+        self.assertEqual(serve._stream_rotation({"tags": {"rotate": "360"}}), 0)
+        self.assertEqual(serve._stream_rotation({"tags": {"rotate": "450"}}), 90)
+
+    def test_a_side_data_rotation_when_the_tag_is_absent(self):
+        stream = {"side_data_list": [{"rotation": -90}]}
+        self.assertEqual(serve._stream_rotation(stream), 270)
+        self.assertEqual(
+            serve._stream_rotation({"tags": {"rotate": "x"},
+                                    "side_data_list": [{"rotation": 90}]}), 90)
+
+    def test_an_unusable_rotation(self):
+        self.assertIsNone(serve._stream_rotation({"tags": {"rotate": "n/a"}}))
+        self.assertIsNone(serve._stream_rotation(
+            {"tags": {}, "side_data_list": [{"rotation": "?"}]}))
+
+
+class FormatterTests(unittest.TestCase):
+    def test_runtime(self):
+        self.assertEqual(serve.fmt_runtime(0), "")
+        self.assertEqual(serve.fmt_runtime(None), "")
+        self.assertEqual(serve.fmt_runtime(-1), "")
+        self.assertEqual(serve.fmt_runtime(75), "1:15")
+        self.assertEqual(serve.fmt_runtime(5), "0:05")
+        self.assertEqual(serve.fmt_runtime(60), "1:00")
+        self.assertEqual(serve.fmt_runtime(3600), "1:00:00")
+        self.assertEqual(serve.fmt_runtime(3725), "1:02:05")
+        self.assertEqual(serve.fmt_runtime(59.9), "0:59")
+
+    def test_bitrate(self):
+        self.assertEqual(serve.fmt_bitrate(0), "0 bps")
+        self.assertEqual(serve.fmt_bitrate(128), "128 bps")
+        self.assertEqual(serve.fmt_bitrate(1000), "1 kbps")
+        self.assertEqual(serve.fmt_bitrate(128000), "128 kbps")
+        self.assertEqual(serve.fmt_bitrate(1000000), "1.0 Mbps")
+        self.assertEqual(serve.fmt_bitrate(2500000), "2.5 Mbps")
+
+    def test_frame_rate(self):
+        self.assertEqual(serve.fmt_frame_rate(25), "25 fps")
+        self.assertEqual(serve.fmt_frame_rate(23.976), "23.98 fps")
+        self.assertEqual(serve.fmt_frame_rate(30), "30 fps")
+        self.assertEqual(serve.fmt_frame_rate(29.97), "29.97 fps")
+
+    def test_sample_rate(self):
+        self.assertEqual(serve.fmt_sample_rate(44100), "44.1 kHz")
+        self.assertEqual(serve.fmt_sample_rate(48000), "48 kHz")
+        self.assertEqual(serve.fmt_sample_rate(1000), "1 kHz")
+
+    def test_number(self):
+        self.assertEqual(serve.fmt_number(2), "2")
+        self.assertEqual(serve.fmt_number(2.0), "2")
+        self.assertEqual(serve.fmt_number(2.5), "2.5")
+        self.assertEqual(serve.fmt_number(2.04), "2")
+        self.assertEqual(serve.fmt_number(2.06), "2.1")
+
+    def test_exposure(self):
+        self.assertEqual(serve.fmt_exposure(2), "2 s")
+        self.assertEqual(serve.fmt_exposure(1), "1 s")
+        self.assertEqual(serve.fmt_exposure(0.5), "1/2 s")
+        self.assertEqual(serve.fmt_exposure(0.001), "1/1000 s")
+
+    def test_codec_name(self):
+        self.assertEqual(serve.codec_name(None), "")
+        self.assertEqual(serve.codec_name(""), "")
+        self.assertEqual(serve.codec_name("h264"), serve.CODEC_NAMES["h264"])
+        self.assertEqual(serve.codec_name("H264"), serve.CODEC_NAMES["h264"])
+        # an unknown codec comes back upper case
+        self.assertEqual(serve.codec_name("xyz"), "XYZ")
+
+    def test_container_name(self):
+        self.assertEqual(serve.container_name({"format_name": "mov,mp4,m4a"}),
+                         serve.CONTAINER_NAMES["mov"])
+        self.assertEqual(serve.container_name(
+            {"format_name": "  matroska,webm "}),
+            serve.CONTAINER_NAMES["matroska"])
+        self.assertEqual(serve.container_name({}), "")
+        self.assertEqual(
+            serve.container_name({"format_name": "oddcontainer"}),
+            "oddcontainer")
+        self.assertEqual(
+            serve.container_name({"format_name": "odd",
+                                  "format_long_name": "an odd thing"}),
+            "an odd thing")
+
+
+class ParseRangeTests(unittest.TestCase):
+    def test_a_normal_range(self):
+        self.assertEqual(serve.parse_range("bytes=0-3", 100), (0, 3))
+        self.assertEqual(serve.parse_range("bytes=10-19", 100), (10, 19))
+
+    def test_an_open_ended_range(self):
+        self.assertEqual(serve.parse_range("bytes=50-", 100), (50, 99))
+
+    def test_a_range_past_the_end_is_clamped(self):
+        self.assertEqual(serve.parse_range("bytes=90-500", 100), (90, 99))
+
+    def test_a_suffix_range(self):
+        self.assertEqual(serve.parse_range("bytes=-10", 100), (90, 99))
+        self.assertEqual(serve.parse_range("bytes=-1", 100), (99, 99))
+
+    def test_a_suffix_longer_than_the_file(self):
+        self.assertEqual(serve.parse_range("bytes=-500", 100), (0, 99))
+
+    def test_the_first_range_wins(self):
+        self.assertEqual(serve.parse_range("bytes=0-3, 10-19", 100), (0, 3))
+
+    def test_whitespace_is_forgiven(self):
+        self.assertEqual(serve.parse_range("  bytes=0-3  ", 100), (0, 3))
+
+    def test_nonsense(self):
+        self.assertIsNone(serve.parse_range("", 100))
+        self.assertIsNone(serve.parse_range("0-3", 100))
+        self.assertIsNone(serve.parse_range("bytes=", 100))
+        self.assertIsNone(serve.parse_range("bytes=abc-def", 100))
+        self.assertIsNone(serve.parse_range("bytes=-abc", 100))
+        self.assertIsNone(serve.parse_range("bytes=-", 100))
+        self.assertIsNone(serve.parse_range("bytes=0", 100))
+
+    def test_a_start_past_the_end(self):
+        self.assertIsNone(serve.parse_range("bytes=100-199", 100))
+        self.assertIsNone(serve.parse_range("bytes=200-", 100))
+
+    def test_a_zero_length_suffix(self):
+        self.assertIsNone(serve.parse_range("bytes=-0", 100))
+
+
+class SubtitleLookupTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-subs-")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_a_matching_subtitle_beside_the_video(self):
+        folder = self.root
+        for name in ("Movie.mkv", "Movie.srt"):
+            self.write(folder, name)
+        self.assertEqual(serve.find_subtitle(
+            os.path.join(folder, "Movie.mkv")), "Movie.srt")
+
+    def test_the_match_ignores_case(self):
+        self.write(self.root, "movie.MKV")
+        self.write(self.root, "MOVIE.SRT")
+        self.assertEqual(serve.find_subtitle(
+            os.path.join(self.root, "movie.MKV")), "MOVIE.SRT")
+
+    def test_a_language_tagged_subtitle(self):
+        self.write(self.root, "Movie.mkv")
+        self.write(self.root, "Movie.en.srt")
+        self.assertEqual(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")), "Movie.en.srt")
+
+    def test_a_differently_named_subtitle_is_ignored(self):
+        self.write(self.root, "Movie.mkv")
+        self.write(self.root, "Other.srt")
+        self.assertIsNone(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")))
+
+    def test_a_hidden_subtitle_is_ignored(self):
+        self.write(self.root, "Movie.mkv")
+        self.write(self.root, ".Movie.srt")
+        self.assertIsNone(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")))
+
+    def test_a_subs_folder_with_one_subtitle(self):
+        subs = os.path.join(self.root, "subs")
+        self.write(self.root, "Movie.mkv")
+        self.write(subs, "Movie.en.srt")
+        self.assertEqual(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")), "subs/Movie.en.srt")
+
+    def test_a_subs_folder_with_an_ambiguous_pair(self):
+        subs = os.path.join(self.root, "subs")
+        self.write(self.root, "Movie.mkv")
+        self.write(subs, "A.srt")
+        self.write(subs, "B.srt")
+        self.assertIsNone(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")))
+
+    def test_a_subs_folder_with_a_matching_name(self):
+        subs = os.path.join(self.root, "subs")
+        self.write(self.root, "Movie.mkv")
+        self.write(subs, "Movie.srt")
+        self.write(subs, "Other.srt")
+        self.assertEqual(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")), "subs/Movie.srt")
+
+    def test_a_sub_folder_name(self):
+        sub = os.path.join(self.root, "sub")
+        self.write(self.root, "Movie.mkv")
+        self.write(sub, "Movie.srt")
+        self.assertEqual(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")), "sub/Movie.srt")
+
+    def test_no_subtitle_anywhere(self):
+        self.write(self.root, "Movie.mkv")
+        self.assertIsNone(serve.find_subtitle(
+            os.path.join(self.root, "Movie.mkv")))
+
+    def test_only_subtitle_gives_one_name_or_nothing(self):
+        subs = os.path.join(self.root, "subs")
+        self.write(subs, "Only.srt")
+        self.assertEqual(serve._only_subtitle(subs), "Only.srt")
+        self.write(subs, "Second.srt")
+        self.assertIsNone(serve._only_subtitle(subs))
+        self.assertIsNone(serve._only_subtitle(os.path.join(self.root, "gone")))
+
+    def test_match_in_folder_with_a_missing_folder(self):
+        self.assertIsNone(serve._match_in_folder(
+            os.path.join(self.root, "not-there"), "movie"))
+
+    def write(self, folder, name, content=b""):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(content)
+
+
+class ConversionCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-conv-")
+        self.saved = (serve.CONVERT_DIR, serve.CONVERT_LOCK)
+        serve.CONVERT_DIR = os.path.join(self.root, "convert")
+        os.makedirs(serve.CONVERT_DIR, exist_ok=True)
+
+    def tearDown(self):
+        (serve.CONVERT_DIR, serve.CONVERT_LOCK) = self.saved
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def make_source(self):
+        path = os.path.join(self.root, "clip.mkv")
+        with open(path, "wb") as f:
+            f.write(b"\x00" * 64)
+        return path
+
+    def test_the_target_is_named_after_the_file_and_its_version(self):
+        src = self.make_source()
+        target = serve.conversion_target(src)
+        self.assertTrue(target.startswith(serve.CONVERT_DIR))
+        self.assertTrue(target.endswith(".mp4"))
+        # the same file gives the same target, so the copy is reused
+        self.assertEqual(target, serve.conversion_target(src))
+
+    def test_a_changed_file_gets_a_new_target(self):
+        src = self.make_source()
+        first = serve.conversion_target(src)
+        with open(src, "wb") as f:
+            f.write(b"\x00" * 96)
+        self.assertNotEqual(first, serve.conversion_target(src))
+
+    def test_no_target_for_a_missing_file(self):
+        self.assertIsNone(serve.conversion_target(
+            os.path.join(self.root, "gone.mkv")))
+
+    def test_ready_means_a_non_empty_file(self):
+        self.assertFalse(serve.conversion_ready(""))
+        self.assertFalse(serve.conversion_ready(None))
+        self.assertFalse(serve.conversion_ready(
+            os.path.join(serve.CONVERT_DIR, "gone.mp4")))
+        empty = os.path.join(serve.CONVERT_DIR, "empty.mp4")
+        open(empty, "wb").close()
+        self.assertFalse(serve.conversion_ready(empty))
+        full = os.path.join(serve.CONVERT_DIR, "full.mp4")
+        with open(full, "wb") as f:
+            f.write(b"x")
+        self.assertTrue(serve.conversion_ready(full))
+
+    def test_progress_is_full_when_ready(self):
+        src = self.make_source()
+        target = os.path.join(serve.CONVERT_DIR, "a.mp4")
+        with open(target, "wb") as f:
+            f.write(b"x")
+        self.assertEqual(serve.conversion_progress(src, target), 1.0)
+
+    def test_progress_comes_from_the_partial_file(self):
+        src = self.make_source()
+        with open(src, "wb") as f:
+            f.write(b"\x00" * 100)
+        target = os.path.join(serve.CONVERT_DIR, "a.mp4")
+        with open(target + ".part", "wb") as f:
+            f.write(b"\x00" * 50)
+        self.assertAlmostEqual(serve.conversion_progress(src, target), 0.5)
+
+    def test_progress_never_quite_reaches_the_end(self):
+        src = self.make_source()
+        with open(src, "wb") as f:
+            f.write(b"\x00" * 10)
+        target = os.path.join(serve.CONVERT_DIR, "a.mp4")
+        with open(target + ".part", "wb") as f:
+            f.write(b"\x00" * 10)
+        self.assertEqual(serve.conversion_progress(src, target), 0.99)
+
+    def test_progress_of_a_missing_source(self):
+        self.assertEqual(
+            serve.conversion_progress(os.path.join(self.root, "gone.mkv"),
+                                      os.path.join(serve.CONVERT_DIR, "a.mp4")),
+            0.0)
+
+
+class ViewConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-viewcfg-")
+        self.saved = serve.VIEW_CONFIG
+        serve.VIEW_CONFIG = os.path.join(self.root, "view-config.json")
+
+    def tearDown(self):
+        serve.VIEW_CONFIG = self.saved
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def write_config(self, text):
+        with open(serve.VIEW_CONFIG, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_the_defaults(self):
+        self.assertEqual(serve.load_view_config(),
+                         {"sort": "name", "order": "asc"})
+
+    def test_stored_values_are_used(self):
+        self.write_config('{"sort": "size", "order": "desc"}')
+        self.assertEqual(serve.load_view_config(),
+                         {"sort": "size", "order": "desc"})
+
+    def test_an_unknown_column_is_refused(self):
+        self.write_config('{"sort": "nonsense", "order": "asc"}')
+        self.assertEqual(serve.load_view_config()["sort"], "name")
+
+    def test_an_unknown_order_is_refused(self):
+        self.write_config('{"sort": "name", "order": "sideways"}')
+        self.assertEqual(serve.load_view_config()["order"], "asc")
+
+    def test_broken_json_falls_back(self):
+        self.write_config("{ not json")
+        self.assertEqual(serve.load_view_config(),
+                         {"sort": "name", "order": "asc"})
+
+    def test_a_missing_file_falls_back(self):
+        os.remove(serve.VIEW_CONFIG) if os.path.exists(serve.VIEW_CONFIG) else None
+        self.assertEqual(serve.load_view_config(),
+                         {"sort": "name", "order": "asc"})
+
+    def test_save_round_trips(self):
+        self.assertTrue(serve.save_view_config({"sort": "mtime",
+                                                "order": "desc"}))
+        self.assertEqual(serve.load_view_config(),
+                         {"sort": "mtime", "order": "desc"})
+
+    def test_a_save_to_an_unreachable_place_fails_softly(self):
+        serve.VIEW_CONFIG = os.path.join(self.root, "a-directory")
+        os.makedirs(serve.VIEW_CONFIG)
+        self.assertFalse(serve.save_view_config({"sort": "name"}))
+
+
+class TiffValueTests(unittest.TestCase):
+    def reader_factory(self, chunks):
+        def reader(offset, size):
+            for start, data in chunks.items():
+                if start <= offset < start + len(data):
+                    return data[offset - start:offset - start + size]
+            return b"\x00" * size
+        return reader
+
+    def test_a_short_ascii_string_stays_inline(self):
+        value = serve.tiff_value(self.reader_factory({}), "<", b"AB\x00\x00",
+                                 2, 2)
+        self.assertEqual(value, "AB")
+
+    def test_ascii_is_stripped(self):
+        value = serve.tiff_value(self.reader_factory({}), "<",
+                                 b" hi\x00\x00", 2, 3)
+        self.assertEqual(value, "hi")
+
+    def test_a_rational_becomes_a_float(self):
+        # eight bytes per count never fits inline, so the bytes hold an offset
+        packed = struct.pack("<II", 1, 2) + struct.pack("<II", 3, 4)
+        reader = self.reader_factory({8: packed})
+        raw = struct.pack("<I", 8)
+        value = serve.tiff_value(reader, "<", raw, 5, 2)
+        self.assertEqual(value, (0.5, 0.75))
+
+    def test_a_rational_with_a_zero_denominator(self):
+        packed = struct.pack("<II", 5, 0)
+        reader = self.reader_factory({8: packed})
+        value = serve.tiff_value(reader, "<", struct.pack("<I", 8), 5, 1)
+        self.assertEqual(value, (None,))
+
+    def test_a_number_tag_unpacks_inline(self):
+        # up to four bytes stay inline: two 16-bit values fit
+        value = serve.tiff_value(self.reader_factory({}), "<",
+                                 struct.pack("<HH", 3, 7), 3, 2)
+        self.assertEqual(value, (3, 7))
+
+    def test_a_number_tag_too_big_for_inline_holds_an_offset(self):
+        # six bytes of numbers cannot be inline, so the raw bytes are an offset
+        raw = struct.pack("<HHH", 3, 7, 9)
+        reader = self.reader_factory({int.from_bytes(raw[:4], "little"):
+                                      struct.pack("<HHH", 1, 2, 3)})
+        value = serve.tiff_value(reader, "<", raw, 3, 3)
+        self.assertEqual(value, (1, 2, 3))
+
+    def test_big_endian_numbers(self):
+        value = serve.tiff_value(self.reader_factory({}), ">",
+                                 struct.pack(">HH", 3, 7), 3, 2)
+        self.assertEqual(value, (3, 7))
+
+    def test_a_count_that_is_out_of_bounds(self):
+        inline = struct.pack("<I", 1)
+        self.assertIsNone(serve.tiff_value(self.reader_factory({}), "<",
+                                           inline, 4, 0))
+        self.assertIsNone(serve.tiff_value(self.reader_factory({}), "<",
+                                           inline, 4, 99999))
+
+    def test_an_unknown_type_keeps_its_raw_bytes(self):
+        # an unknown type is one byte wide, so the bytes fit inline
+        value = serve.tiff_value(self.reader_factory({}), "<",
+                                 struct.pack("<I", 7), 99, 1)
+        self.assertEqual(value, b"\x07")
+
+    def test_a_value_that_lives_at_an_offset(self):
+        # the four bytes hold an offset, and the real value is read from it
+        raw = struct.pack("<I", 8) + b"junkbehind"
+        reader = self.reader_factory({8: struct.pack("<HHH", 1, 2, 3)})
+        value = serve.tiff_value(reader, "<", raw, 3, 3)
+        self.assertEqual(value, (1, 2, 3))
+
+    def test_an_offset_past_the_data(self):
+        # a reader with nothing at that offset has too few bytes to work with
+        short = lambda offset, size: b""
+        value = serve.tiff_value(short, "<", struct.pack("<I", 4096), 3, 3)
+        self.assertIsNone(value)
+
+    def test_broken_packed_data(self):
+        # a count that does not match the bytes available
+        value = serve.tiff_value(self.reader_factory({}), "<",
+                                 struct.pack("<HHH", 1, 2, 3), 3, 0)
+        self.assertIsNone(value)
+
+
+class TiffAccessorTests(unittest.TestCase):
+    """ifds is a list of IFD dicts, one dict per IFD, values already unpacked."""
+
+    def test_scalar_of_a_tuple(self):
+        self.assertEqual(serve.tiff_scalar({256: (1024, 768)}, 256), 1024)
+        self.assertEqual(serve.tiff_scalar({256: ()}, 256), None)
+        self.assertEqual(serve.tiff_scalar({}, 256), None)
+        self.assertEqual(serve.tiff_scalar({256: "inline"}, 256), "inline")
+
+    def test_number_reads_only_numeric_values(self):
+        ifds = [{256: (1024, 768)}]
+        self.assertEqual(serve.tiff_number(ifds, 256), 1024)
+        self.assertIsNone(serve.tiff_number(ifds, 999))
+        self.assertIsNone(serve.tiff_number([{256: ("wide",)}], 256))
+        self.assertIsNone(serve.tiff_number([{256: ()}], 256))
+
+    def test_text_reads_only_strings(self):
+        # an ASCII tag unpacks to a bare string, not a tuple
+        ifds = [{271: "Canon"}]
+        self.assertEqual(serve.tiff_text(ifds, 271), "Canon")
+        self.assertIsNone(serve.tiff_text(ifds, 272))
+        self.assertIsNone(serve.tiff_text([{271: 7}], 271))
+        self.assertIsNone(serve.tiff_text([{271: ("Canon",)}], 271))
+        self.assertIsNone(serve.tiff_text([{271: (7,)}], 271))
+        self.assertIsNone(serve.tiff_text([{271: ""}], 271))
+
+    def test_tag_searches_every_ifd(self):
+        self.assertEqual(serve.tiff_tag([{}, {256: (64,)}], 256), (64,))
+        self.assertIsNone(serve.tiff_tag([{}, {}], 256))
+        # an empty tuple means the tag was there but unreadable: keep looking
+        self.assertEqual(serve.tiff_tag([{256: ()}, {256: (7,)}], 256),
+                         (7,))
+
+    def test_size_swaps_for_a_quarter_turn(self):
+        for orientation in (5, 6, 7, 8):
+            ifds = [{serve.TIFF_ORIENTATION: (orientation,)}]
+            self.assertEqual(serve.exif_size_oriented(ifds, (100, 200)),
+                             (200, 100), orientation)
+
+    def test_size_stays_for_an_upright_photo(self):
+        for orientation in (1, 2, 3, 4):
+            ifds = [{serve.TIFF_ORIENTATION: (orientation,)}]
+            self.assertEqual(serve.exif_size_oriented(ifds, (100, 200)),
+                             (100, 200), orientation)
+
+    def test_a_missing_orientation_is_upright(self):
+        self.assertEqual(serve.exif_size_oriented([{}], (100, 200)),
+                         (100, 200))
+        self.assertEqual(
+            serve.exif_size_oriented([{274: ("x",)}], (100, 200)),
+            (100, 200))
+
+    def test_nothing_to_swap(self):
+        self.assertEqual(
+            serve.exif_size_oriented([{serve.TIFF_ORIENTATION: (6,)}], (0, 0)),
+            (0, 0))
 
 
 if __name__ == "__main__":
