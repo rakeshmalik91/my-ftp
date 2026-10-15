@@ -4,7 +4,9 @@ FFmpeg-based video transcoding for unsupported formats.
 
 ## Overview
 
-When a video's container/codecs aren't universally browser-playable, the server transcodes to MP4 (H.264 + AAC) on-the-fly and streams the result.
+When a video's container or codecs aren't universally browser-playable (e.g. MKV, AVI, WMV, FLV, HEVC/H.265, AC3, DTS), the server transcodes the video to an MP4 with `+faststart` (moov atom at the front) and caches it on disk.
+
+Because browsers (such as iOS/WebKit and modern Chromium) require seekable byte-range requests for smooth playback, conversions are written to a cache file in `%TEMP%\myftp-converted\` rather than piped as fragmented streams. The player polls `?status=1` while the background worker converts the file, and once ready, streams it with full byte-range (`Accept-Ranges: bytes`) seek support.
 
 ## When Transcoding Triggers
 
@@ -14,124 +16,82 @@ When a video's container/codecs aren't universally browser-playable, the server 
 - Audio: AAC, MP3, Opus, Vorbis, FLAC
 
 **Transcoded:**
-- HEVC/H.265 (common in .mp4/.mkv from phones)
-- MKV, AVI, WMV, FLV, MOV (non-MP4 containers)
-- Other video codecs (MPEG-2, DivX, XviD, etc.)
-- Other audio codecs (AC3, DTS, etc.)
+- HEVC/H.265 (common in 4K/HDR phone recordings and modern rips)
+- Non-MP4 containers (MKV, AVI, WMV, FLV, MOV, TS)
+- Legacy or unsupported video codecs (MPEG-2, DivX, XviD, VC-1)
+- Unsupported audio codecs (AC3, E-AC3, DTS, TrueHD)
 
-Detection via `ffprobe` on first request.
+Detection is performed automatically via `ffprobe` when the video is requested.
 
-## FFmpeg Command
+## FFmpeg Command Generation
 
-```bash
-ffmpeg -i <input> \
-  -c:v libx264 -profile:v high -pix_fmt yuv420p \
-  -c:a aac \
-  -movflags frag_keyframe+empty_moov+default_base_moof \
-  -f mp4 pipe:1
+The server inspects audio and video streams with `ffprobe` (`probe_codecs(src)`). If a stream's codec is already web-safe, ffmpeg stream-copies it (`-c copy`) without re-encoding to preserve original quality and save CPU:
+
+```python
+# Video: stream-copy if web-safe, otherwise ultrafast H.264
+if video_codec in WEB_SAFE_VIDEO_CODECS:
+    cmd += ["-c:v", "copy"]
+else:
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+            "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p"]
+
+# Audio: stream-copy if web-safe, otherwise 160k AAC
+if audio_codec in WEB_SAFE_AUDIO_CODECS:
+    cmd += ["-c:a", "copy"]
+else:
+    cmd += ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+
+# +faststart places moov atom first for instant seeking
+cmd += ["-movflags", "+faststart", "-f", "mp4", target + ".part"]
 ```
 
-| Flag | Purpose |
-|------|---------|
-| `-c:v libx264` | H.264 video encoder |
-| `-profile:v high` | High profile (wide compatibility) |
-| `-pix_fmt yuv420p` | 4:2:0 chroma (required for hardware decode) |
-| `-c:a aac` | AAC audio encoder |
-| `-movflags frag_keyframe` | Fragmented MP4 (streamable) |
-| `-movflags empty_moov` | MOOV at start (fast start) |
-| `-movflags default_base_moof` | Base MOOF for fragments |
-| `-f mp4 pipe:1` | MP4 to stdout |
+## Caching & Lifecycle
 
-## Streaming Behavior
+### Cache Storage
+- **Location:** `%TEMP%\myftp-converted\` (`CONVERT_DIR`)
+- **Key:** SHA-256 digest (first 20 hex characters) of:
+  `abspath|mtime_ns|size` + `.mp4`
+- **Cache Limit:** 8 GB (`CONVERT_CACHE_LIMIT = 8 * 1024 * 1024 * 1024`).
+- **Atomic Renaming:** Files are written to `<target>.part` and atomically renamed to `<target>` on completion.
+- **Eviction (`prune_convert_cache`):** When total size exceeds 8 GB, oldest files by access time (`st_atime`) are deleted until the cache is under the threshold.
 
-- **Chunked transfer** (`Accept-Ranges: none`)
-- **Playback starts immediately** (first fragments arrive)
-- **Seeking restarts** conversion from new position
-- **No caching** of transcoded output (stateless)
+### Background Conversion & Polling
+1. Request arrives at `/share/path/video.mkv`.
+2. Handler checks `conversion_ready(target)`. If ready, serves the file immediately via `send_file` with standard HTTP range requests (`206 Partial Content`).
+3. If conversion is not ready, `start_conversion` spawns a background daemon thread tracked in `CONVERT_JOBS`.
+4. The client video player polls `?status=1`:
+   - `{"status": "ready"}` when finished.
+   - `{"status": "converting", "progress": 0.45}` while in progress (estimated from partial file size vs source size).
+   - `{"status": "error", "error": "..."}` if conversion failed.
+5. Once ready, the player loads the transcoded stream with full seekbar seeking.
 
 ## Fallback
 
-If transcoding fails:
-1. Player falls back to original file
-2. Error logged in `serve-debug.log`
-3. "Convert with ffmpeg" button shown (legacy, may be removed)
+If transcoding fails (e.g. ffmpeg not found, corrupt input):
+1. Error is logged in `serve-debug.log`.
+2. Player falls back to attempting direct native playback of the original file.
 
 ## Requirements
 
-- `ffmpeg` in server's `PATH`
-- `ffprobe` in `PATH` (for detection)
-- Tested with FFmpeg 4.x, 5.x, 6.x, 7.x
+- `ffmpeg` in server's `PATH`.
+- `ffprobe` in `PATH` (for detection).
+- Tested with FFmpeg 4.x, 5.x, 6.x, 7.x.
 
 ## Implementation
 
 | File | Role |
 |------|------|
-| `scripts/myftp/transcode.py` | Transcode process management |
-| `scripts/myftp/media.py` | ffprobe detection |
-| `scripts/myftp/handler.py` | Route to transcode vs direct |
-| `scripts/myftp/kinds.py` | Video type detection |
+| `scripts/myftp/transcode.py` | Process management, background threads, caching, LRU pruning |
+| `scripts/myftp/media.py` | `ffprobe` detection, codec probing, web-safe codec sets |
+| `scripts/myftp/handler.py` | Route handling (`send_transcode`), status polling, range streaming |
+| `static/video-player.js` | Client-side polling UI, progress bar, fallback logic |
 
 ## Server Endpoints
 
-| Endpoint | Behavior |
-|----------|----------|
-| `/share/path/video.mkv` | Probes → transcodes if needed → streams |
-| `?raw=1` | Always raw file (no transcode) |
-| `?meta=1` | ffprobe JSON (triggers probe) |
-
-## Error Handling
-
-| Error | Handling |
-|-------|----------|
-| ffmpeg not found | JSON error, fallback to raw, logged |
-| ffmpeg crash | Fallback to raw, logged |
-| Conversion stall | Timeout (30s), fallback, logged |
-| Invalid input | Fallback to raw, logged |
-
-## Performance
-
-- **No caching** - each request starts fresh
-- **Seeking = restart** - no resume capability
-- **CPU intensive** - consider hardware acceleration (not implemented)
-- **Memory** - streaming, low memory footprint
-
-## Hardware Acceleration (Not Implemented)
-
-Could add via `-hwaccel` flags:
-```bash
-# NVIDIA (NVENC)
--hwaccel cuda -c:v h264_nvenc
-
-# Intel (QSV)
--hwaccel qsv -c:v h264_qsv
-
-# AMD (AMF)
--hwaccel amf -c:v h264_amf
-
-# Apple (VideoToolbox)
--hwaccel videotoolbox -c:v h264_videotoolbox
-```
-
-Would require detection and config option.
-
-## Testing
-
-```bash
-# Test transcoding manually
-ffmpeg -i input.mkv -c:v libx264 -profile:v high -pix_fmt yuv420p -c:a aac -f mp4 - | mpv -
-```
-
-## Monitoring
-
-Check `serve-debug.log` for:
-- `Transcoding started` - ffmpeg spawned
-- `Transcoding failed` - error details
-- `Falling back to original` - fallback triggered
-
-## Limitations
-
-- No resume/pause of transcode
-- No quality selection (fixed H.264 High @ CRF default)
-- No audio track selection (first audio track)
-- No subtitle burn-in (subtitles handled separately in player)
-- Single-threaded per request
+| Endpoint | Method | Behavior |
+|----------|--------|----------|
+| `/share/path/video.mkv` | GET | Probes codecs → serves direct or renders player page |
+| `?transcode=1` | GET | Serves converted MP4 from `%TEMP%\myftp-converted\` with byte ranges |
+| `?transcode=1&status=1` | GET | Returns JSON conversion status (`ready`, `converting`, `error`) |
+| `?raw=1` | GET | Always downloads/serves raw source file (no transcoding) |
+| `?meta=1` | GET | Returns JSON stream metadata from `ffprobe` |

@@ -60,17 +60,19 @@ graph TB
 ```mermaid
 sequenceDiagram
     participant User
-    participant Router as SPA Router
-    participant Server
+    participant Router as SPA Router (static/spa.js)
+    participant Server as Server (serve.py)
     participant View as View Module
 
-    User->>Router: Click link / navigate
-    Router->>Server: fetch(url, {headers: {'X-SPA-Fetch': '1'}})
-    Server-->>Router: HTML fragment (#spa-view)
-    Router->>View: unmount current view
+    User->>Router: Click link / Back / Forward
+    Router->>Server: fetch(url, {headers: {'X-Requested-With': 'spa'}})
+    Server-->>Router: Full HTML Document
+    Router->>Router: DOMParser extracts #spa-view, chrome & scripts
+    Router->>Router: Adopt modals into #spa-persist
+    Router->>View: unmount previous view
     Router->>View: mount new view
     Router->>Browser: pushState/replaceState
-    Browser-->>User: Updated URL, new content
+    Browser-->>User: Updated URL, seamless transition
 ```
 
 ## Request Routing
@@ -122,39 +124,47 @@ graph LR
 
 ```mermaid
 sequenceDiagram
-    participant Client
-    participant Handler
+    participant Client as Video Player (Browser)
+    participant Handler as Server Handler
     participant Transcode as Transcode Module
-    participant FFmpeg
+    participant FFmpeg as ffmpeg (Background Thread)
 
-    Client->>Handler: GET /video.mkv
-    Handler->>Transcode: probe(video.mkv)
-    Transcode->>FFmpeg: ffprobe -show_streams
-    FFmpeg-->>Transcode: Stream info (codec, container)
+    Client->>Handler: GET /video.mkv (Load Page)
+    Handler->>Transcode: probe_codecs(video.mkv)
     Transcode-->>Handler: needs_transcode = true
-    Handler->>FFmpeg: ffmpeg -i ... -f mp4 pipe:1
-    FFmpeg-->>Handler: MP4 chunks (stdout)
-    Handler-->>Client: Stream chunked response
-    Client->>Client: Play in <video>
-    Note over Client,FFmpeg: Seeking restarts ffmpeg\nfrom new position
+    Client->>Handler: GET /video.mkv?transcode=1&status=1 (Poll)
+    Handler->>Transcode: start_conversion()
+    Transcode->>FFmpeg: ffmpeg -i ... -movflags +faststart <target>.part
+    loop While converting
+        Client->>Handler: GET ?transcode=1&status=1
+        Handler-->>Client: {"status": "converting", "progress": 0.45}
+    end
+    FFmpeg-->>Transcode: Complete -> rename to <target>.mp4
+    Client->>Handler: GET ?transcode=1&status=1
+    Handler-->>Client: {"status": "ready"}
+    Client->>Handler: GET /video.mkv?transcode=1 (Range: bytes=...)
+    Handler-->>Client: 206 Partial Content (Seekable Playback)
 ```
 
 ## Image Processing Pipeline
 
 ```mermaid
 flowchart TD
-    Request[Thumbnail/Preview Request] --> Cache{Cache Hit?}
+    Request[Thumbnail/Preview Request] --> Cache{Cache Hit in %TEMP%\myftp-images\?}
     Cache -->|Yes| Serve[Serve Cached JPEG]
-    Cache -->|No| Detect{Format}
-    Detect -->|Raw ARW/DNG/CR2...| Extract[Extract Embedded Preview]
+    Cache -->|No| Semaphore[Acquire IMAGE_SEMAPHORE]
+    Semaphore --> Lock[Acquire _image_lock(target)]
+    Lock --> Detect{Format}
+    Detect -->|Raw ARW/DNG/CR2...| Extract[Extract Embedded Preview via IFD/ExifTool]
     Detect -->|HEIC/TIFF/PSD| Decode[Decode via Pillow/ffmpeg]
-    Detect -->|Video| Frame[ffmpeg -vframes 1]
-    Detect -->|JPEG/PNG/WebP...| Direct[Direct Serve]
-    Extract --> Resize[Resize to Target]
+    Detect -->|Video| Frame[ffmpeg seek 5% duration -> keyframe]
+    Detect -->|Native JPEG/PNG/WebP| Resize[Fit to 320px Box via Pillow/ffmpeg]
+    Extract --> Resize
     Decode --> Resize
     Frame --> Resize
-    Resize --> Save[Save to Cache\n%TEMP%\myftp-images\]
-    Save --> Serve
+    Resize --> Save[Save to %TEMP%\myftp-images\<hash>.jpg]
+    Save --> Prune[Prune LRU Cache if > 4 GB]
+    Prune --> Serve
 ```
 
 ## Folder Inference (Image/Music Detection)

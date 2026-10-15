@@ -18,18 +18,18 @@ Thumbnails generated on-demand, cached on server filesystem, served via `?frame=
 
 | Format | Thumbnail Source |
 |--------|------------------|
-| JPEG, PNG, WebP, AVIF, BMP, ICO | Direct (browser scales) |
+| JPEG, PNG, WebP, AVIF, BMP, ICO | Re-encoded / fitted to 320px JPEG (cached in `%TEMP%\myftp-images\`) |
 | GIF (animated) | First frame |
 | SVG | Direct (vector) |
-| Camera Raw (ARW, DNG, CR2, NEF, etc.) | Embedded JPEG preview |
-| HEIC/HEIF, TIFF, PSD, JPEG 2000 | Decoded server-side → JPEG |
+| Camera Raw (ARW, DNG, CR2, NEF, etc.) | Embedded JPEG preview extracted via TIFF IFD / ExifTool, transposed by EXIF orientation |
+| HEIC/HEIF, TIFF, PSD, JPEG 2000 | Decoded server-side via Pillow/ffmpeg → fitted to 320px JPEG |
 
 ### Raw File Preview
 
-- Embedded JPEG from TIFF IFDs
-- **Contact sheet:** ~250px square (from 25% sensor size)
-- **Details pane:** ~100px (from 5% sensor size)
-- **Image viewer:** 25% sensor size (full preview)
+- Embedded preview JPEG parsed directly from TIFF IFDs in pure Python (falling back to ExifTool)
+- **EXIF Orientation:** Tag values 1–8 are respected with transpose transforms (`ROTATE_90`, `ROTATE_270`, `TRANSPOSE`, etc.) so portrait shots display upright
+- **Contact sheet & Details pane:** Fitted to 320px bounding box (`THUMB_WIDTH = 320`, via `?raw=1&thumb=1`)
+- **Image viewer:** Scaled to 25% of sensor size (`IMAGE_SCALE_VIEW = 0.25`, via `?raw=1&scale=0.25`)
 
 ### HEIC/TIFF/PSD Decoding
 
@@ -41,17 +41,18 @@ Decoded to JPEG, cached, served.
 
 ## Video Thumbnails
 
-### First Frame
+### Keyframe at 5% of Duration
 
-Endpoint: `?frame=1` on video URL
+Endpoint: `?frame=1` or `?raw=1&frame=1` on video URL
 
 ```bash
-ffmpeg -i <video> -vframes 1 -f image2pipe -vcodec mjpeg pipe:1
+ffmpeg -ss <duration * 0.05> -i <video> -frames:v 1 -vf scale='min(320,iw)':-2 -q:v 3 pipe:1
 ```
 
-- Single frame at position 0
-- JPEG output
-- Used in contact sheet (image folders with videos)
+- **Seek Position:** `VIDEO_THUMB_SEEK_FRACTION = 0.05` (5% into runtime). Grabbing a frame at 0:00 frequently captures black screens, studio logos, or opening titles; seeking a little way in extracts representative footage.
+- **Scaling:** Scaled to 320px width (`VIDEO_THUMB_WIDTH = 320`).
+- **Details Panel:** Used directly as the `poster` attribute for `<video>` previews.
+- **Contact Sheet:** Used for video tiles inside image folders.
 
 ### Play Badge Overlay
 
@@ -63,65 +64,63 @@ ffmpeg -i <video> -vframes 1 -f image2pipe -vcodec mjpeg pipe:1
 
 ### Server-Side Cache
 
-**Location:** `%TEMP%\myftp-images\`
+**Location:** `%TEMP%\myftp-images\` (`IMAGE_CACHE_DIR`)
 
 ```
 myftp-images/
-├── sha256_hash_1.jpg    # Image thumbnail
-├── sha256_hash_2.jpg    # Video first frame
-└── ...
+├── 3f2a9c1e7b8a4d2f0c1e.jpg    # Image thumbnail (320px)
+├── 8d1b04a9e2c6f1d8b3a7.jpg    # Video 5% seek frame
+└── c7e6f3d1a8b9e0f2c4d5.jpg    # Decoded HEIC/TIFF
 ```
 
-- **Key:** SHA256 of file path + mtime + size
-- **Invalidation:** Auto on mtime/size change
-- **No TTL** - persists until manually cleared or disk full
-- **Shared** across all users/sessions
+- **Key:** SHA256 of `abspath|mtime_ns|size|fit_width|orientation` (first 20 hex characters) + `.jpg`.
+- **Invalidation:** Auto on mtime, size, or target dimension change.
+- **Eviction (`prune_image_cache`):** Enforces an LRU cache limit of 4 GB (`IMAGE_CACHE_LIMIT = 4 * 1024 * 1024 * 1024`). When the folder exceeds 4 GB, oldest files by access time (`st_atime`) are removed.
+- **Shared:** Across all users and sessions.
 
 ### Browser Cache
 
-- Standard HTTP caching (ETag, Last-Modified)
-- `Cache-Control: max-age=31536000` (1 year) for thumbnails
-- Thumbnails immutable (key includes mtime)
+- Served with `Cache-Control: no-cache` so browsers validate updates while leveraging server-side disk cache speed.
 
 ## Generation Pipeline
 
 ```
-Client requests thumbnail
+Client requests thumbnail (?raw=1&thumb=1 or ?raw=1&frame=1)
         │
         ▼
 Server checks cache (%TEMP%\myftp-images\<hash>.jpg)
         │
-        ├─▶ Hit → Serve cached JPEG
+        ├─▶ Hit → Serve cached JPEG immediately
         │
-        └─▶ Miss → Generate
+        └─▶ Miss → Acquire IMAGE_SEMAPHORE & _image_lock(target)
                 │
-                ├─▶ Image: Pillow/ffmpeg decode → resize → JPEG
-                ├─▶ Raw: Extract embedded preview → resize → JPEG
-                └─▶ Video: ffmpeg -vframes 1 → JPEG
-                │
-                ▼
-           Save to cache
+                ├─▶ Image: Pillow/ffmpeg decode → fit to 320px → JPEG
+                ├─▶ Raw: Extract IFD preview → transpose orientation → fit to 320px → JPEG
+                └─▶ Video: ffmpeg seek 5% duration → scale 320px → JPEG
                 │
                 ▼
-           Serve JPEG
+            Save to <target>.part → Atomic replace <target>
+                │
+                ▼
+            prune_image_cache() (enforce 4 GB limit)
+                │
+                ▼
+            Serve JPEG
 ```
 
 ## Sizes
 
 | Use Case | Size | Method |
 |----------|------|--------|
-| Contact sheet | 250×250 (CSS) | Browser downscale |
-| Details pane | 200×200 max | Server resize |
-| Image viewer | Full preview | Server decode (25% sensor) |
-| Video frame | 320×180 | ffmpeg scale |
-
-**Server generates** max 320px dimension; browser scales down via CSS.
+| Contact sheet | 250×250 (CSS) | Scaled from 320px server thumbnail |
+| Details pane | 320px box max | Server thumbnail (`?raw=1&thumb=1`) |
+| Image viewer | 25% sensor size | Server decode (`?raw=1&scale=0.25`) |
+| Video frame | 320px width | ffmpeg seek + scale (`?raw=1&frame=1`) |
 
 ## Concurrency Control
 
-- **Max 8 concurrent** thumbnail generations
-- Queue additional requests
-- Prevents thundering herd on folder open
+- **`IMAGE_SEMAPHORE`:** Capped at `max(1, cpu_count - 1)` concurrent decodes. Heavy Pillow/ExifTool/ffmpeg jobs queue, ensuring remaining worker threads stay responsive for browsing and navigation.
+- **Per-Target Lock (`_image_lock`):** Duplicate requests for the same image wait on a file-specific lock so the frame is decoded only once.
 
 ## Navigation Cleanup
 

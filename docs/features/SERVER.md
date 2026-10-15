@@ -65,22 +65,25 @@ python scripts/serve.py --shares shares.json
 
 ## Request Routing
 
-`handler.py` routes requests by path prefix:
+`handler.py` defines a unified `Handler` inheriting from four mixins (`InfoMixin`, `MusicMixin`, `ListingMixin`, `FileViewMixin`) and `BaseHTTPRequestHandler`. Requests are routed by path prefix and query flags:
 
-| Path | Handler | Description |
-|------|---------|-------------|
-| `/` | `HomeHandler` | Folder list (home page) |
-| `/<share>/` | `FolderHandler` | Folder listing |
-| `/<share>/<path>` | `FileHandler` | File serving |
-| `/__uploads__/` | `UploadHandler` | Upload endpoint |
-| `/__static__/` | `StaticHandler` | Static assets (JS, CSS, PDF.js) |
-| `?raw=1` | Raw file | Direct file bytes |
-| `?zip=1` | Zip stream | Folder as zip |
-| `?zipprogress=<tok>` | Zip progress | JSON: bytes, entries so far |
-| `?meta=1` | JSON metadata | Media/EXIF info |
-| `?infer=1` | Folder inference | Music/image folder detection |
-| `?durations=1` | Durations | Audio track durations |
-| `?frame=1` | Video frame | Thumbnail frame |
+| Route / Query | Handler Method / Mixin | Description |
+|---------------|------------------------|-------------|
+| `/` | `ListingMixin.send_listing` | Folder list (home page) |
+| `/<share>/` | `ListingMixin.send_listing` | Folder directory listing & grouping |
+| `/<share>/<path>` | `FileViewMixin.send_file_view` / `send_file` | Single file viewer or direct stream |
+| `/__uploads__/` | `ListingMixin.send_listing` | Uploads folder listing |
+| `?share=<path>` (POST) | `Handler._do_post` | Direct binary upload stream into destination |
+| `/__static__/` | `Handler.send_static` | Static assets (JS, CSS, PDF.js) |
+| `?raw=1` | `Handler.send_file` | Raw file bytes |
+| `?raw=1&thumb=1` | `Handler._send_fitted_jpeg` | 320px fitted JPEG thumbnail |
+| `?raw=1&frame=1` | `Handler.send_video_frame` | Video 5% seek keyframe |
+| `?transcode=1` | `Handler.send_transcode` | Faststart transcoded MP4 stream with byte ranges |
+| `?zip=1` | `Handler._zip_response` | Folder or selection streamed as zip |
+| `?zipprogress=<tok>` | `Handler.send_zip_progress` | JSON: bytes and entries written so far |
+| `?meta=1` | `Handler.send_file_meta` | Media / EXIF JSON metadata |
+| `?infer=1` | `Handler._do_get` | Music / image folder classification |
+| `?durations=1` | `MusicMixin.send_durations` | Audio track durations JSON |
 
 ## Security
 
@@ -93,9 +96,9 @@ python scripts/serve.py --shares shares.json
 
 | Feature | Implementation |
 |---------|----------------|
-| Range requests | `Range` header parsing, `206 Partial Content` |
-| Chunked encoding | For transcoded video streams |
-| Cache control | `no-store` for HTML, long-term for static |
+| Range requests | `Range` header parsing, `206 Partial Content` (videos, audio, PDFs) |
+| Transcoded video streaming | Byte-range seekable MP4 with `+faststart` from disk cache |
+| Cache control | `no-store` for HTML/JSON, `no-cache` for thumbnails |
 | CORS | Not enabled (same-origin only) |
 | Compression | Not implemented (files already compressed) |
 

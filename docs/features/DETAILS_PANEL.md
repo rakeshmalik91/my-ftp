@@ -31,12 +31,12 @@ Opened via **Details button** in header (clipboard icon). Shows pane next to lis
 ### Preview
 | File Type | Preview |
 |-----------|---------|
-| Image | Thumbnail (5% sensor size for raw) |
-| Video | `<video>` with controls |
+| Image | Thumbnail (fitted 320px bounding box via `?raw=1&thumb=1`) |
+| Video | `<video>` with controls and 5% seek keyframe poster (`?raw=1&frame=1`) |
 | Audio | `<audio>` with controls |
 | PDF | First page (PDF.js) + page count |
 | Text | First ~50 lines |
-| Folder | Folder icon |
+| Folder | Folder icon or cover art |
 | Other | Type icon |
 
 ### Actions
@@ -69,7 +69,8 @@ Missing values → row omitted.
 
 - Sensor dimensions reported
 - EXIF from TIFF IFDs (camera, lens, exposure, aperture, ISO, focal length, time taken)
-- Preview from embedded JPEG (5% sensor size in pane, 25% in viewer)
+- Preview from embedded JPEG (320px thumbnail in pane via `?raw=1&thumb=1`, 25% in viewer via `?raw=1&scale=0.25`)
+- Orientation respected for portrait orientation displays
 
 ## Folder Selection
 

@@ -124,7 +124,7 @@ console.log(window.imageViewerState);
 ### Network Tab
 
 Filter for:
-- `X-SPA-Fetch: 1` - SPA fragment requests
+- `X-Requested-With: spa` - SPA navigation requests
 - `?meta=1` - Metadata requests
 - `?zip=1` - Zip downloads
 - `?zipprogress=` - Zip progress polls

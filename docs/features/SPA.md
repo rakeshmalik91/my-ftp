@@ -72,70 +72,79 @@ Each view is a mount/unmount component in `static/spa.js`:
 | `about` | `mountAbout()` | `unmountAbout()` | About popup |
 | `logs` | `mountLogs()` | `unmountLogs()` | Logs popup |
 
-## Server-Side Rendering
+## Server-Side Rendering & Client Hydration
 
-`serve.py` still renders complete HTML pages for:
+`serve.py` renders complete semantic HTML pages for every route:
 - Cold loads (direct URL access)
 - Page refreshes
 - Shared links
-- SEO/social meta tags
+- Clients with JavaScript disabled
 
-The server detects SPA requests via `X-SPA-Fetch: 1` header and returns only the `#spa-view` fragment.
+Rather than relying on server-side fragment splitting, `serve.py` unconditionally serves complete HTML documents. The client SPA shell in `static/spa.js` requests the next page via `fetch(url, { headers: { "X-Requested-With": "spa" }, cache: "no-store" })`, parses the returned HTML document with the browser's native `DOMParser`, extracts `#spa-view`, updates document chrome (classes, `<title>`, and dynamic page styles via `swapStyles`), adopts persistent elements into `#spa-persist`, and re-executes page data scripts.
 
 ## Navigation Flow
 
 ```
-User clicks link
+User clicks link (or Back/Forward)
       │
       ▼
-router.navigate() called with URL
+spa.js intercepts click (or popstate event)
       │
-      ├─▶ fetch(URL, { headers: { 'X-SPA-Fetch': '1' } })
+      ├─▶ fetch(URL, { headers: { 'X-Requested-With': 'spa' }, cache: 'no-store' })
       │
-      ├─▶ Server returns #spa-view fragment
+      ├─▶ Server returns full HTML page
       │
-      ├─▶ Unmount current view module
+      ├─▶ DOMParser parses HTML into a detached document
       │
-      ├─▶ Replace #spa-view innerHTML
+      ├─▶ Unmount active view and background services
       │
-      ├─▶ Mount new view module
+      ├─▶ Adopt persistent nodes (#music-pop, #share-modal) into #spa-persist
       │
-      ├─▶ Update header breadcrumbs, sort, search
+      ├─▶ Replace #spa-view.innerHTML with extracted page content
+      │
+      ├─▶ Swap document styles (<head style>) & update title/body class
+      │
+      ├─▶ Execute new inline data scripts (IMG_NAV, VP_SRC, etc.)
+      │
+      ├─▶ Mount target view & services (select, details)
       │
       └─▶ pushState/replaceState updates URL
 ```
 
 ## Audio Player Persistence
 
-The audio player (`#music-player`) lives in `#spa-persist` and is **never unmounted**:
+The audio player (`#music-player` / `#music-pop`) lives in `#spa-persist` and is **never unmounted**:
 
 ```html
 <div id="spa-persist">
-  <div id="music-player">...</div>
-  <div id="modals">...</div>
+  <div id="music-pop">...</div>
+  <div id="mp-overlay">...</div>
+  <div id="share-modal">...</div>
+  <div id="about-dialog">...</div>
+  <div id="logs-dialog">...</div>
 </div>
-<div id="spa-view">...</div>
+<main id="spa-view">...</main>
 ```
 
 This ensures:
 - Same `<audio>` element across all pages
-- Playback continues uninterrupted
+- Playback continues uninterrupted across folder hops and file viewing
 - `MediaSession` API works for lock-screen controls
 - No re-initialization of Web Audio context
 
 ## State Restoration
 
 On `popstate` (Back/Forward):
-1. Router fetches the target URL fragment
-2. Determines view type from response
+1. Router fetches the target URL
+2. Parses the document via `DOMParser`
 3. Unmounts current view
-4. Mounts target view
-5. Restores scroll position (stored in `sessionStorage`)
+4. Swaps `#spa-view` and mounts new view
+5. Restores scroll position
 
 ## Benefits
 
 1. **Persistent Audio** - Music keeps playing during navigation
-2. **Fast Navigation** - Only content fragment fetched
+2. **Instant Navigation** - Client-side DOM swapping without page reloads
 3. **Truthful URL** - Address bar always reflects state
 4. **Working History** - Back/Forward restores exact state
 5. **Shareable Links** - URLs capture full app state
@@ -145,12 +154,12 @@ On `popstate` (Back/Forward):
 
 | File | Role |
 |------|------|
-| `static/spa.js` | Router, view mounting, history management |
-| `static/header.js` | Persistent header, breadcrumbs, actions |
-| `static/music-player.js` | Persistent audio player |
+| `static/spa.js` | Router, DOMParser swapping, view mounting, history management |
+| `static/header.js` | Header, breadcrumbs, search, actions |
+| `static/music-player.js` | Persistent audio player and playlist |
 | `scripts/myftp/views.py` | Server-side view rendering |
 | `scripts/myftp/pages.py` | HTML page templates |
-| `scripts/myftp/handler.py` | SPA fragment detection |
+| `scripts/myftp/handler.py` | HTTP routing & page serving |
 
 ## Debugging
 

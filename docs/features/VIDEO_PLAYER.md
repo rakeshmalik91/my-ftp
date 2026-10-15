@@ -15,21 +15,15 @@ Videos open in a dedicated player page. The player is sized to 80% width × 70% 
 
 ## Transcoding
 
-**Trigger:** Container/codecs not universally supported.
+**Trigger:** Container/codecs not universally supported by browsers (MKV, AVI, WMV, HEVC, AC3, etc.).
 
-**FFmpeg command:**
-```bash
-ffmpeg -i <file> -c:v libx264 -profile:v high -pix_fmt yuv420p \
-       -c:a aac -movflags frag_keyframe+empty_moov+default_base_moov \
-       -f mp4 pipe:1
-```
-
-**Behavior:**
-- Streamed chunked (`Accept-Ranges: none`)
-- Playback starts before conversion completes
-- Seeking restarts conversion from new position
-- Falls back to original file if conversion fails
-- Requires `ffmpeg` on server PATH
+**Architecture:**
+- Converted in the background to an MP4 with `+faststart` (moov atom at front) and cached in `%TEMP%\myftp-converted\`
+- Stream-copies audio/video if already web-safe (`-c copy`), otherwise encodes with ultrafast H.264 + AAC
+- The player polls `?transcode=1&status=1` while converting and displays conversion progress
+- Once ready, served with standard HTTP range requests (`Accept-Ranges: bytes`) enabling instant seekbar seeking
+- 8 GB LRU cache limit automatically removes oldest converted files
+- Requires `ffmpeg` and `ffprobe` on server `PATH`
 
 ## Subtitle Support
 

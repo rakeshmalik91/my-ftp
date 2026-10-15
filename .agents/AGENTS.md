@@ -100,7 +100,7 @@ pythonw tray.pyw              # tray app, no console
 ## Conventions to Respect
 
 - When generating a commit message, generate short one-liner commit messages, prefixed by feat/fix/docs/test/refactor/chore/infra/perf etc. seperate multiple change by '+' symbol
-- Serve complete HTML pages from `serve.py`; the SPA only swaps `#spa-view` via the `X-SPA-Fetch: 1` header.
+- Serve complete HTML pages from `serve.py`; the SPA shell swaps `#spa-view` on client navigation while preserving `#spa-persist`.
 - The music player lives in `#spa-persist` - never unmount the `<audio>` element.
 - Search filters apply to files, not to folders; folder hops start fresh.
 - Keep `sort`/`order` in the URL so Back/Forward restores the listing.

@@ -61,7 +61,7 @@ The **Share** button opens a dialog for uploading files or folders to a central 
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/__uploads__/` | POST | Upload file (multipart/form-data) |
+| `<folder_url>?share=<rel_path>` | POST | Stream raw binary file bytes directly to destination |
 | `/__uploads__/path/to/file` | GET | Serve uploaded file |
 | `/__uploads__/` | GET | Listing (browsable) |
 
@@ -92,10 +92,10 @@ python scripts/serve.py --uploads "D:\Uploads"
 
 ## Progress Streaming
 
-- Uses `multipart/form-data` with streaming
-- Server writes chunks directly to disk
-- Client receives progress events via `XMLHttpRequest` upload progress
-- No buffering in memory
+- Direct binary streaming (raw body written chunk-by-chunk to disk without multipart parsing overhead)
+- Server writes chunks directly to disk (`min(256 * 1024, remaining)`)
+- Client tracks progress events via `XMLHttpRequest.upload.onprogress`
+- No buffering in memory; partial files removed on disconnect or failure
 
 ## Cleanup
 
