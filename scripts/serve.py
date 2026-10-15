@@ -104,10 +104,10 @@ from myftp.transcode import (CONVERT_CACHE_LIMIT, CONVERT_DIR, CONVERT_JOBS,
 # the HTML and URL surface every page is built from
 from myftp.pages import (ABOUT_TEMPLATE, IMAGE_TEMPLATE, LOGS_TEMPLATE,
                          MUSIC_TEMPLATE, PAGE_TEMPLATE, PDF_TEMPLATE,
-                         TEMPLATES_DIR, TEXT_TEMPLATE, VIDEO_TEMPLATE,
-                         VIEWER_TEMPLATE, _read_template, breadcrumbs,
-                         crumb_query, link_for, load_template, section_buttons,
-                         sibling_videos)
+                         TAG_PATTERN, TEMPLATES_DIR, TEXT_TEMPLATE,
+                         VIDEO_TEMPLATE, VIEWER_TEMPLATE, _read_template,
+                         breadcrumbs, crumb_query, link_for, load_template,
+                         render_template, section_buttons, sibling_videos)
 
 # the HTTP handler: routing, byte ranges, uploads, zip
 from myftp.handler import (Handler, ZIP_JOBS, ZIP_TOKEN_MAX, _ZipJob,

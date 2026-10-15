@@ -222,8 +222,9 @@ An in-depth review of existing repository documentation (`docs/` and `docs/featu
    - Returns HTTP `304 Not Modified` with empty body on cache hits, avoiding unnecessary disk I/O, semaphore acquisition, and Pillow/FFmpeg resizing on repeat requests.
    - Automatically issues fresh ETags and HTTP 200 when source files are touched or modified.
    - Verified with unit tests in `test/test_http.py`.
-2. **Template Modernization**:
-   - While the zero-dependency string replacement (`.replace("%%TAG%%", ...)`) in [`pages.py`](file:///d:/Projects/my-ftp/scripts/myftp/pages.py) is lightweight, adopting a small compiled tokenizer or helper function would eliminate repetitive code and reduce escaping oversight risks.
+2. **Template Modernization (Completed)**:
+   - Replaced repetitive chained `.replace("%%TAG%%", ...)` across all HTML views with a single-pass compiled regex tokenizer `render_template(template, context=None, **kwargs)` in [`pages.py`](file:///d:/Projects/my-ftp/scripts/myftp/pages.py).
+   - Eliminates intermediate string reallocations, normalizes tag keys, cleanly renders `None` as empty strings, preserves unpassed placeholder tags for layered templates, and is verified with unit tests in `test/test_serve.py`.
 3. **Hardware-Accelerated Transcoding (Completed)**:
    - Probed and auto-detected available GPU hardware encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`) with single-frame capability validation during server startup, falling back to CPU `libx264`.
    - Added `--video-encoder {auto,h264_nvenc,h264_qsv,h264_amf,libx264}` CLI flag to allow manual encoder overrides.

@@ -27,8 +27,8 @@ from myftp.media import (INFO_CACHE, cached_duration, ffprobe_info,
 from myftp.pages import (ABOUT_TEMPLATE, IMAGE_TEMPLATE, LOGS_TEMPLATE,
                          MUSIC_TEMPLATE, PAGE_TEMPLATE, PDF_TEMPLATE,
                          TEXT_TEMPLATE, VIDEO_TEMPLATE, VIEWER_TEMPLATE,
-                         breadcrumbs, crumb_query, link_for, section_buttons,
-                         sibling_videos)
+                         breadcrumbs, crumb_query, link_for, render_template,
+                         section_buttons, sibling_videos)
 from myftp.state import (APP_VERSION, LOG_DIR, SERVED_LABEL, SORT_COLUMNS,
                          SORT_ORDERS, UPLOAD_SHARE_NAME, UPLOADS_LABEL,
                          UPLOAD_ICON, SHARE_ICON, _stat_key, load_view_config,
@@ -266,20 +266,22 @@ class ListingMixin:
             f'<span class="sortlabel">Order by</span>'
             f'<select class="sortsel" id="sort-key" aria-label="Sort by">{opts}</select>'
             '</span>')
-        page = PAGE_TEMPLATE.replace("%%PATH%%", html.escape(display))
+        page = render_template(
+            PAGE_TEMPLATE,
+            PATH=html.escape(display),
+            CRUMBS=crumbs,
+            GROUPS=groups_html,
+            TITLE="myFTP - " + html.escape(display),
+            ACTIONS=section_buttons(lan_base=self.lan_base()),
+            FOLDERDL=zip_btn,
+            MUSICPOP=music_popup,
+            SORTBOX=sort_box,
+            SEARCH=search_box,
+            SLIDESHOW=slideshow,
+            UPLOAD="/" + UPLOAD_SHARE_NAME,
+        )
         page = page.replace("<body>",
                             '<body data-infer-version="%d">' % INFER_VERSION)
-        page = page.replace("%%CRUMBS%%", crumbs)
-        page = page.replace("%%GROUPS%%", groups_html)
-        page = page.replace("%%TITLE%%", "myFTP - " + html.escape(display))
-        page = page.replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
-        page = page.replace("%%FOLDERDL%%", zip_btn)
-        page = page.replace("%%MUSICPOP%%", music_popup)
-        page = page.replace("%%SORTBOX%%", sort_box)
-        page = page.replace("%%SEARCH%%", search_box)
-        page = page.replace("%%SLIDESHOW%%", slideshow)
-        # uploads always land in the one (hidden) uploads folder
-        page = page.replace("%%UPLOAD%%", "/" + UPLOAD_SHARE_NAME)
         body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -463,18 +465,18 @@ class FileViewMixin:
         if kind == "image":
             # raw formats hand out their own preview JPEG scaled down;
             # the arrows walk through every image in this folder
-            media = IMAGE_TEMPLATE
-            media = media.replace("%%SRC%%", html.escape(
-                f"{q}?raw=1&scale={IMAGE_SCALE_VIEW}"))
-            media = media.replace("%%ALT%%", html.escape(rel_path))
             nav = self.sibling_images(full, rel_path)
             # arriving from the folder's Slideshow button: play each image for
             # a few seconds (the viewer auto-advances)
             if urllib.parse.parse_qs(
                     urllib.parse.urlsplit(self.path).query).get("slideshow"):
                 nav["slideshow"] = True
-            media = media.replace("%%NAV%%", json.dumps(
-                nav).replace("<", "\\u003c"))
+            media = render_template(
+                IMAGE_TEMPLATE,
+                SRC=html.escape(f"{q}?raw=1&scale={IMAGE_SCALE_VIEW}"),
+                ALT=html.escape(rel_path),
+                NAV=json.dumps(nav).replace("<", "\\u003c"),
+            )
         elif kind == "video":
             subtitle = find_subtitle(full)
             sub_url = (link_for(os.path.join(
@@ -484,16 +486,17 @@ class FileViewMixin:
             # relying on the browser (which usually cannot decode them).
             convert = needs_transcode(full) and shutil.which("ffmpeg") is not None
             src = f"{q}?raw=1&transcode=1" if convert else f"{q}?raw=1"
-            media = VIDEO_TEMPLATE.replace("%%SRC%%", json.dumps(src))
-            media = media.replace("%%SUBS%%", json.dumps(sub_url))
-            media = media.replace("%%TRANSCODE%%",
-                                  json.dumps(f"{q}?raw=1&transcode=1"))
-            media = media.replace("%%NATIVE%%", json.dumps(f"{q}?raw=1"))
-            media = media.replace("%%CONVERTED%%",
-                                  "true" if convert else "false")
-            media = media.replace("%%NAV%%", json.dumps(
-                sibling_videos(full, rel_path,
-                               crumb_query(self.path))).replace("<", "\\u003c"))
+            media = render_template(
+                VIDEO_TEMPLATE,
+                SRC=json.dumps(src),
+                SUBS=json.dumps(sub_url),
+                TRANSCODE=json.dumps(f"{q}?raw=1&transcode=1"),
+                NATIVE=json.dumps(f"{q}?raw=1"),
+                CONVERTED="true" if convert else "false",
+                NAV=json.dumps(
+                    sibling_videos(full, rel_path,
+                                   crumb_query(self.path))).replace("<", "\\u003c"),
+            )
         elif kind == "audio":
             # one song plays in the same popup player as a whole folder
             media = ""
@@ -502,11 +505,13 @@ class FileViewMixin:
             # Rendered in-page with PDF.js (static/pdf-viewer.js). Phones and
             # tablets only paint page 1 of an <iframe>, and the native viewer
             # has no controls we can style, so we draw it ourselves.
-            media = PDF_TEMPLATE.replace("%%PDFURL%%", json.dumps(f"{q}?raw=1"))
+            media = render_template(PDF_TEMPLATE, PDFURL=json.dumps(f"{q}?raw=1"))
         elif kind == "text":
-            media = (TEXT_TEMPLATE
-                     .replace("%%EDSRC%%", json.dumps(f"{q}?raw=1"))
-                     .replace("%%EDNAME%%", json.dumps(rel_path)))
+            media = render_template(
+                TEXT_TEMPLATE,
+                EDSRC=json.dumps(f"{q}?raw=1"),
+                EDNAME=json.dumps(rel_path),
+            )
         else:
             media = (f'<p>No preview for this file type.</p>'
                      f'<a class="btn" href="{raw}" download '
@@ -533,26 +538,25 @@ class FileViewMixin:
             '<span class="crumb current" aria-current="page">',
             '<span class="crumb current" aria-current="page">'
             f'<span class="cicon">{icon}</span>')
-        page = (VIEWER_TEMPLATE
-                .replace("%%MEDIA%%", media)
-                .replace("%%NAME%%", html.escape(rel_path))
-                .replace("%%HREF%%", q)
-                .replace("%%OPEN%%", open_btn + jpg_btn)
-                .replace("%%CRUMBS%%", crumbs)
-                .replace("%%ACTIONS%%", section_buttons(lan_base=self.lan_base()))
-                # uploads always land in the one (hidden) uploads folder
-                .replace("%%UPLOAD%%", "/" + UPLOAD_SHARE_NAME)
-                .replace("%%MUSICPOP%%", popup)
-                .replace("%%VCLASS%%",
-                         " pdfview" if kind == "pdf"
-                         else (" videoview" if kind == "video"
-                               else (" imgview" if kind == "image"
-                                     else (" editview" if kind == "text" else ""))))
-                .replace("%%BODYCLASS%%",
-                          "pdf" if kind == "pdf"
-                          else ("video" if kind == "video"
-                                else ("image" if kind == "image"
-                                      else ("text" if kind == "text" else "")))))
+        page = render_template(
+            VIEWER_TEMPLATE,
+            MEDIA=media,
+            NAME=html.escape(rel_path),
+            HREF=q,
+            OPEN=open_btn + jpg_btn,
+            CRUMBS=crumbs,
+            ACTIONS=section_buttons(lan_base=self.lan_base()),
+            UPLOAD="/" + UPLOAD_SHARE_NAME,
+            MUSICPOP=popup,
+            VCLASS=(" pdfview" if kind == "pdf"
+                    else (" videoview" if kind == "video"
+                          else (" imgview" if kind == "image"
+                                else (" editview" if kind == "text" else "")))),
+            BODYCLASS=("pdf" if kind == "pdf"
+                       else ("video" if kind == "video"
+                             else ("image" if kind == "image"
+                                   else ("text" if kind == "text" else "")))),
+        )
         body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -606,19 +610,21 @@ class MusicMixin:
         close = ("" if only else
                  '<button class="mp-close" id="music-close" type="button" '
                  'title="Close the player">&times;</button>')
-        return (MUSIC_TEMPLATE
-                .replace("%%NAME%%", html.escape(name))
-                .replace("%%CLOSE%%", close)
-                .replace("%%NAV%%", json.dumps(
-                    {"tracks": nav, "solo": bool(only),
-                     "shuffle": bool(shuffle),
-                     "folderArt": (link_for(self.rel_of(
-                         os.path.join(dir_path, folder_art)))
-                         + "?raw=1&thumb=1") if folder_art else None,
-                     "durations": None if only else
-                     link_for(self.rel_of(dir_path),
-                              trailing_slash=True) + "?durations=1"})
-                    .replace("<", "\\u003c")))
+        return render_template(
+            MUSIC_TEMPLATE,
+            NAME=html.escape(name),
+            CLOSE=close,
+            NAV=json.dumps(
+                {"tracks": nav, "solo": bool(only),
+                 "shuffle": bool(shuffle),
+                 "folderArt": (link_for(self.rel_of(
+                     os.path.join(dir_path, folder_art)))
+                     + "?raw=1&thumb=1") if folder_art else None,
+                 "durations": None if only else
+                 link_for(self.rel_of(dir_path),
+                          trailing_slash=True) + "?durations=1"})
+                .replace("<", "\\u003c"),
+        )
 
     def send_durations(self, full):
         """?durations=1 - {relative path: seconds} for a folder's tracks.
@@ -687,12 +693,14 @@ class InfoMixin:
         items = "\n".join(
             f'<tr><th>{html.escape(k)}</th><td>{html.escape(str(v))}</td></tr>'
             for k, v in rows)
-        page = (ABOUT_TEMPLATE
-                .replace("%%BODY%%", items)
-                .replace("%%ACTIONS%%", section_buttons("about", lan_base=self.lan_base()))
-                .replace("%%UPLOAD%%", "")
-                .replace("%%MUSICPOP%%", "")
-                .replace("%%NAME%%", "About"))
+        page = render_template(
+            ABOUT_TEMPLATE,
+            BODY=items,
+            ACTIONS=section_buttons("about", lan_base=self.lan_base()),
+            UPLOAD="",
+            MUSICPOP="",
+            NAME="About",
+        )
         return self.send_html(page, "myFTP - About")
 
     def send_logs(self, name=None, raw=False, download=False, files=False):
@@ -725,13 +733,15 @@ class InfoMixin:
         if not links:
             links.append("<li class='empty'>No log files yet - start the server "
                          "and reload.</li>")
-        page = (LOGS_TEMPLATE
-                .replace("%%FILES%%", "\n".join(links))
-                .replace("%%NAME%%", html.escape(urllib.parse.quote(selected)))
-                .replace("%%SELECTED%%", html.escape(selected or "no log file"))
-                .replace("%%ACTIONS%%", section_buttons("logs", lan_base=self.lan_base()))
-                .replace("%%MUSICPOP%%", "")
-                .replace("%%UPLOAD%%", ""))
+        page = render_template(
+            LOGS_TEMPLATE,
+            FILES="\n".join(links),
+            NAME=html.escape(urllib.parse.quote(selected)),
+            SELECTED=html.escape(selected or "no log file"),
+            ACTIONS=section_buttons("logs", lan_base=self.lan_base()),
+            MUSICPOP="",
+            UPLOAD="",
+        )
         return self.send_html(page, "myFTP - Debug logs")
 
     def resolve_log_file(self, name):

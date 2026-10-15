@@ -63,6 +63,33 @@ class UrlTests(unittest.TestCase):
         self.assertIn('id="back-btn"', crumbs)
 
 
+class TemplateRenderTests(unittest.TestCase):
+    def test_render_with_kwargs(self):
+        tmpl = "<h1>%%TITLE%%</h1><p>%%BODY%%</p>"
+        result = serve.render_template(tmpl, TITLE="Hello", BODY="World")
+        self.assertEqual(result, "<h1>Hello</h1><p>World</p>")
+
+    def test_render_with_dict_context(self):
+        tmpl = "<div>%%A%% - %%B%%</div>"
+        result = serve.render_template(tmpl, {"A": "1", "%%B%%": "2"})
+        self.assertEqual(result, "<div>1 - 2</div>")
+
+    def test_missing_tags_preserved(self):
+        tmpl = "<span>%%FOUND%% and %%MISSING%%</span>"
+        result = serve.render_template(tmpl, FOUND="Present")
+        self.assertEqual(result, "<span>Present and %%MISSING%%</span>")
+
+    def test_none_value_becomes_empty_string(self):
+        tmpl = "<span>%%VAL%%</span>"
+        result = serve.render_template(tmpl, VAL=None)
+        self.assertEqual(result, "<span></span>")
+
+    def test_numeric_and_bool_values_converted_to_str(self):
+        tmpl = "count: %%COUNT%%, active: %%ACTIVE%%"
+        result = serve.render_template(tmpl, COUNT=42, ACTIVE=True)
+        self.assertEqual(result, "count: 42, active: True")
+
+
 class HiddenNameTests(unittest.TestCase):
     def test_dot_files(self):
         self.assertTrue(serve.is_hidden_name(".gitignore"))

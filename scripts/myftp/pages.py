@@ -7,11 +7,38 @@ pages: the breadcrumbs, the header menu buttons, the URL helpers and the
 """
 import html
 import os
+import re
 import urllib.parse
 
 from myftp.kinds import file_kind, is_hidden_name
 from myftp.state import (ROOT_DIR, SHARES, SHARE_ICON, UPLOADS_LABEL,
                          UPLOAD_ICON, UPLOAD_SHARE_NAME)
+
+TAG_PATTERN = re.compile(r"%%([A-Za-z0-9_]+)%%")
+
+
+def render_template(template, context=None, **kwargs):
+    """Render a template by replacing %%TAG%% placeholders in a single compiled pass.
+
+    Placeholders can be provided as a dictionary (e.g. {'TAG': 'value'} or
+    {'%%TAG%%': 'value'}) or as keyword arguments (e.g. TAG='value').
+    Tags not provided in context/kwargs are left intact.
+    """
+    mapping = {}
+    if context:
+        for k, v in context.items():
+            key = k.strip("%")
+            mapping[key] = "" if v is None else str(v)
+    for k, v in kwargs.items():
+        key = k.strip("%")
+        mapping[key] = "" if v is None else str(v)
+
+    def _replace(match):
+        key = match.group(1)
+        return mapping.get(key, match.group(0))
+
+    return TAG_PATTERN.sub(_replace, template)
+
 
 # --------------------------------------------------------------------------
 # templates: the HTML/CSS lives in templates/ so it can be edited on its own
