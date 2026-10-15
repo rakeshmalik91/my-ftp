@@ -22,7 +22,10 @@ STATIC_DIR = os.path.join(ROOT_DIR, "static")
 STATIC_URL = "/__static__/"
 LOG_DIR = os.path.join(ROOT_DIR, "logs")
 DEFAULT_LOG = os.path.join(LOG_DIR, "serve-debug.log")
-VIEW_CONFIG = os.path.join(ASSETS_DIR, "view-config.json")
+USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
+VIEW_CONFIG = os.path.join(USER_CONFIG_DIR, "view-config.json")
+DEFAULT_VIEW_CONFIG = VIEW_CONFIG
+LEGACY_VIEW_CONFIG = os.path.join(ASSETS_DIR, "view-config.json")
 APP_ICON = os.path.join(ASSETS_DIR, "my-ftp.ico")
 LOG_BACKUPS = 3  # days of logs kept
 APP_VERSION = "1.0"
@@ -95,8 +98,11 @@ def resolve_log_path(requested):
 def load_view_config():
     """Listing preferences remembered between sessions and shared by devices."""
     cfg = {"sort": "name", "order": "asc"}
+    target = VIEW_CONFIG
+    if target == DEFAULT_VIEW_CONFIG and not os.path.isfile(target) and os.path.isfile(LEGACY_VIEW_CONFIG):
+        target = LEGACY_VIEW_CONFIG
     try:
-        with open(VIEW_CONFIG, "r", encoding="utf-8") as f:
+        with open(target, "r", encoding="utf-8") as f:
             stored = json.load(f)
         if stored.get("sort") in SORT_COLUMNS:
             cfg["sort"] = stored["sort"]
@@ -109,6 +115,7 @@ def load_view_config():
 
 def save_view_config(cfg):
     try:
+        os.makedirs(os.path.dirname(os.path.abspath(VIEW_CONFIG)), exist_ok=True)
         with open(VIEW_CONFIG, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2)
         return True

@@ -116,7 +116,7 @@ Files are grouped by the date they belong to - **Today**, **Yesterday**,
 **Last 2 Years**, **Last 5 Years**, **Older** - newest group first, each
 one collapsible (click the header; the state is not remembered between visits).
 Inside a group folders are listed first, then files, ordered by the sort control
-in the header (the choice is remembered in `assets\view-config.json`).
+in the header (the choice is remembered in `<user-home>\.my-ftp\view-config.json`).
 
 An image is grouped by the day it was **taken** rather than by the day the file
 system last touched it: a photo copied off a card, synced from a phone or
@@ -168,7 +168,7 @@ file as it grows, and offers Raw and Download views.
   group.
 - The header's sort control picks Name, Size or Date and reverses the order; the
   choice is kept in the browser's `localStorage` (per device, per browser) and
-  re-applied on the next visit, with the server-side `assets\view-config.json`
+  re-applied on the next visit, with the server-side `<user-home>\.my-ftp\view-config.json`
   used as the default for a fresh browser. `?sort=size&order=desc` in the URL
   still works. Date sorts an image by the day it was taken, everything else by
   its modification time.
@@ -485,8 +485,8 @@ Both are created on first use and git-ignored.
 
 | File | Used by | Contents |
 | --- | --- | --- |
-| `assets\tray-config.json` | `tray.pyw` | served folders (`shares`: name + path pairs), host, port, autostart, open-on-start |
-| `assets\view-config.json` | `serve.py` | remembered listing sort |
+| `<user-home>\.my-ftp\tray-config.json` | `tray.pyw` | served folders (`shares`: name + path pairs), host, port, autostart, open-on-start |
+| `<user-home>\.my-ftp\view-config.json` | `serve.py` | remembered listing sort |
 
 `serve.py` can be started twice - a second instance refuses to start when the
 port is busy instead of silently stealing it (`--force` to override).

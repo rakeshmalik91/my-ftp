@@ -46,7 +46,7 @@ Header sort control (remembered in `localStorage` per browser):
 | Size | Smallest / Largest first |
 | Date | Newest / Oldest first |
 
-Default from `assets/view-config.json` (server-side), overridden by browser `localStorage`.
+Default from `<user-home>/.my-ftp/view-config.json` (server-side), overridden by browser `localStorage`.
 
 URL params: `?sort=size&order=desc`
 

@@ -4,11 +4,11 @@ Configuration files for tray app and web UI, plus command-line options.
 
 ## Configuration Files
 
-Both created on first use, git-ignored.
+Config files reside in `<user-home>/.my-ftp/` (e.g. `C:\Users\<user>\.my-ftp\` on Windows, `~/.my-ftp/` on Linux/macOS) so user configuration is decoupled from the project repository and persists across updates. Legacy files inside `assets/` are automatically checked as a fallback.
 
-### `assets/tray-config.json` (Tray App)
+### `<user-home>/.my-ftp/tray-config.json` (Tray App)
 
-Used by `tray.pyw`. Re-read on every start.
+Used by `tray.pyw`. Re-read on every start. (Fallback: `assets/tray-config.json`).
 
 ```json
 {
@@ -33,13 +33,13 @@ Used by `tray.pyw`. Re-read on every start.
 | `openOnStart` | boolean | Open browser on tray start |
 | `uploadsFolder` | string | Uploads destination (blank = `<first share>\UPLOADS`) |
 
-**Legacy support:** Single `folder` entry picked up as one share named after it. Empty `shares` falls back to `D:\Downloads`.
+**Legacy support:** Single `folder` entry picked up as one share named after it. Empty `shares` falls back to `D:\Downloads`. Legacy configs in `assets/tray-config.json` are automatically loaded if the user-home config is absent.
 
 **Command-line override:** All settings can be overridden via CLI args.
 
-### `assets/view-config.json` (Web UI)
+### `<user-home>/.my-ftp/view-config.json` (Web UI)
 
-Used by `serve.py` for default sort order.
+Used by `serve.py` for default sort order. (Fallback: `assets/view-config.json`).
 
 ```json
 {
@@ -140,9 +140,9 @@ None required. All config via files/CLI.
 
 | File | Location | Git Ignored |
 |------|----------|-------------|
-| `tray-config.json` | `assets/` | Yes |
-| `view-config.json` | `assets/` | Yes |
-| Logs | `scripts/logs/` | Yes |
+| `tray-config.json` | `<user-home>/.my-ftp/` (fallback: `assets/`) | External to repo / Yes |
+| `view-config.json` | `<user-home>/.my-ftp/` (fallback: `assets/`) | External to repo / Yes |
+| Logs | `logs/` / `scripts/logs/` | Yes |
 | Temp images | `%TEMP%\myftp-images` | N/A (OS temp) |
 
 ## Resetting Config

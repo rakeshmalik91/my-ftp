@@ -30,13 +30,24 @@ import sys
 import time
 import traceback
 
+# Ensure Windows toast notifications and taskbar identity display "myFTP" instead of "python"
+if sys.platform == "win32":
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("myFTP")
+    except Exception:
+        pass
+
 # layout:  <root>/tray.pyw  +  <root>/scripts/serve.py  +  <root>/assets
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))          # project root
 SCRIPTS_DIR = os.path.join(SCRIPT_DIR, "scripts")
 ASSETS_DIR = os.path.join(SCRIPT_DIR, "assets")
 LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
 SERVE_PY = os.path.join(SCRIPTS_DIR, "serve.py")
-CONFIG_PATH = os.path.join(ASSETS_DIR, "tray-config.json")
+USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
+CONFIG_PATH = os.path.join(USER_CONFIG_DIR, "tray-config.json")
+DEFAULT_CONFIG_PATH = CONFIG_PATH
+LEGACY_CONFIG_PATH = os.path.join(ASSETS_DIR, "tray-config.json")
 ICON_FILE = os.path.join(ASSETS_DIR, "my-ftp.ico")
 TRAY_LOG = os.path.join(LOG_DIR, "tray-debug.log")
 LOG_BACKUPS = 3  # days of logs kept
@@ -142,8 +153,11 @@ def normalize_shares(shares, fallback_path=None):
 
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
+    target = CONFIG_PATH
+    if target == DEFAULT_CONFIG_PATH and not os.path.isfile(target) and os.path.isfile(LEGACY_CONFIG_PATH):
+        target = LEGACY_CONFIG_PATH
     try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        with open(target, "r", encoding="utf-8") as f:
             stored = json.load(f)
         for key in cfg:
             if stored.get(key) is not None:
@@ -161,6 +175,7 @@ def load_config():
 
 def save_config(cfg):
     try:
+        os.makedirs(os.path.dirname(os.path.abspath(CONFIG_PATH)), exist_ok=True)
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2)
         return True
@@ -329,7 +344,7 @@ def run_hidden(cmd, timeout=60):
                           stderr=subprocess.PIPE, **kwargs)
 
 
-def warn(parent, text, title="my-ftp"):
+def warn(parent, text, title="myFTP"):
     QMessageBox.warning(parent, title, text)
 
 
@@ -346,7 +361,7 @@ class PreferencesDialog(QDialog):
 
     def __init__(self, config, autostart_on, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("my-ftp preferences")
+        self.setWindowTitle("myFTP preferences")
         self.setWindowIcon(tray_icon())
         self.setMinimumWidth(620)
 
@@ -544,17 +559,15 @@ class TrayApp(QSystemTrayIcon):
         self.act_exit.triggered.connect(self.exit_app)
 
         menu = QMenu()
-        # Roomier rows with a clear hover/press state: the native tray menu is
-        # very tight and gives no feedback of its own.
         menu.setStyleSheet(
-            "QMenu{padding:6px;}"
-            "QMenu::item{padding:9px 26px 9px 10px;margin:3px 4px;"
-            "            border-radius:6px;}"
+            "QMenu{padding:4px;}"
+            "QMenu::item{padding:5px 24px 5px 10px;margin:1px 4px;"
+            "            border-radius:5px;}"
             "QMenu::item:selected{background-color:#2563eb;color:#ffffff;}"
             "QMenu::item:pressed{background-color:#1d4ed8;}"
             "QMenu::item:disabled{color:#6b7280;}"
             "QMenu::item:disabled:selected{background-color:#2b3240;color:#6b7280;}"
-            "QMenu::separator{height:1px;margin:6px 8px;background:#2b3240;}")
+            "QMenu::separator{height:1px;margin:3px 8px;background:#2b3240;}")
         menu.addAction(self.act_open)
         menu.addSeparator()
         menu.addAction(self.act_start)
@@ -596,7 +609,7 @@ class TrayApp(QSystemTrayIcon):
         self.act_stop.setEnabled(self.running)
 
     def notify(self, text, warning=False):
-        self.showMessage("my-ftp", text,
+        self.showMessage("myFTP", text,
                          QSystemTrayIcon.Warning if warning
                          else QSystemTrayIcon.Information, 4000)
 
@@ -811,7 +824,15 @@ def main(argv=None):
 
     setup_tray_log()
     try:
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("myFTP")
+            except Exception:
+                pass
         app = QApplication(sys.argv[:1])
+        app.setApplicationName("myFTP")
+        app.setApplicationDisplayName("myFTP")
         app.setQuitOnLastWindowClosed(False)
         app.setWindowIcon(tray_icon())
 

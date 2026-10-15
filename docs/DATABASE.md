@@ -7,8 +7,8 @@ myFTP has no database engine. All persistence is file-based: JSON config, a file
 ```mermaid
 graph TB
     subgraph Server["Server-Side (Filesystem)"]
-        TrayConfig[assets/tray-config.json\nServed folders, host, port]
-        ViewConfig[assets/view-config.json\nDefault sort]
+        TrayConfig[~/.my-ftp/tray-config.json\nServed folders, host, port]
+        ViewConfig[~/.my-ftp/view-config.json\nDefault sort]
         TempCache[%TEMP%\myftp-images/\nThumbnail cache 4GB LRU]
         TempConvert[%TEMP%\myftp-converted/\nTranscode cache 8GB LRU]
         Logs[scripts/logs/\nserve-debug.log, tray-debug.log]
@@ -36,9 +36,11 @@ graph TB
 
 ## JSON Config Files
 
-### `assets/tray-config.json`
+Configuration files live in `<user-home>/.my-ftp/` (with automatic fallback to `assets/`), completely isolated from source code repositories and version control.
 
-Written by the tray app's Preferences window, read by both `tray.pyw` and `serve.py`.
+### `<user-home>/.my-ftp/tray-config.json`
+
+Written by the tray app's Preferences window, read by `tray.pyw`. (Fallback: `assets/tray-config.json`).
 
 ```json
 {
@@ -63,11 +65,11 @@ Written by the tray app's Preferences window, read by both `tray.pyw` and `serve
 | `openOnStart` | boolean | Open browser on start |
 | `uploadsFolder` | string | Upload destination (blank = `<first share>\UPLOADS`) |
 
-**Legacy:** single `folder` string field → migrated to one share. Empty `shares` → defaults to `D:\Downloads`.
+**Legacy:** single `folder` string field → migrated to one share. Empty `shares` → defaults to `D:\Downloads`. Legacy file `assets/tray-config.json` is loaded if user-home config is absent.
 
-### `assets/view-config.json`
+### `<user-home>/.my-ftp/view-config.json`
 
-Default listing sort. Browser `localStorage` overrides per device.
+Default listing sort. Browser `localStorage` overrides per device. (Fallback: `assets/view-config.json`).
 
 ```json
 { "sort": "date", "order": "desc" }

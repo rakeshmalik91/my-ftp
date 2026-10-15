@@ -211,4 +211,4 @@ python test/run_tests.py
 3. **Test with `python` not `pythonw`** - see tray output
 4. **Verify ffmpeg** - `ffmpeg -version` in PATH
 5. **Clear browser cache** - `localStorage`, service workers
-6. **Check config files** - `assets/tray-config.json`, `view-config.json`
+6. **Check config files** - `<user-home>/.my-ftp/tray-config.json`, `view-config.json`

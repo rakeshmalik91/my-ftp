@@ -227,7 +227,7 @@ graph TB
 
 ```mermaid
 graph LR
-    subgraph TrayConfig["assets/tray-config.json"]
+    subgraph TrayConfig["~/.my-ftp/tray-config.json"]
         Shares["shares: [{name, path}]"]
         Host[host: 0.0.0.0]
         Port[port: 8999]
@@ -236,7 +236,7 @@ graph LR
         UploadsFolder[uploadsFolder: path]
     end
 
-    subgraph ViewConfig["assets/view-config.json"]
+    subgraph ViewConfig["~/.my-ftp/view-config.json"]
         Sort[sort: name|size|date]
         Order[order: asc|desc]
     end
@@ -266,7 +266,7 @@ graph TB
     subgraph Windows["Windows Machine"]
         Tray[tray.pyw\nSystem Tray App]
         Server[serve.py\nHTTP Server]
-        Config[assets/\ntray-config.json\nview-config.json]
+        Config[~/.my-ftp/\ntray-config.json\nview-config.json]
         Logs[scripts/logs/\n*.log]
         Temp[%TEMP%\myftp-images\nThumbnails cache]
         FFmpeg[ffmpeg.exe\nin PATH]

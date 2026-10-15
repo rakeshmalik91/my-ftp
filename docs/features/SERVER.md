@@ -44,7 +44,7 @@ python scripts/serve.py --share Photos="D:\Pictures" --share Docs="D:\Docs"
 python scripts/serve.py --shares shares.json
 ```
 
-**Tray app:** Configured in Preferences window, saved to `assets/tray-config.json`:
+**Tray app:** Configured in Preferences window, saved to `<user-home>/.my-ftp/tray-config.json`:
 ```json
 {
   "shares": [
@@ -124,8 +124,8 @@ python scripts/serve.py --shares shares.json
 
 | File | Purpose | Created By |
 |------|---------|------------|
-| `assets/tray-config.json` | Served folders, host, port, autostart | Tray app Preferences |
-| `assets/view-config.json` | Default sort order | Web UI (remembered per browser) |
+| `<user-home>/.my-ftp/tray-config.json` | Served folders, host, port, autostart | Tray app Preferences |
+| `<user-home>/.my-ftp/view-config.json` | Default sort order | Web UI (remembered per browser) |
 
 ## Logs
 
