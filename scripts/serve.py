@@ -95,10 +95,11 @@ from myftp.subtitles import (SUBTITLE_EXTS, SUBTITLE_FOLDER_NAMES,
 
 # ffmpeg copies for containers the browser cannot decode
 from myftp.transcode import (CONVERT_CACHE_LIMIT, CONVERT_DIR, CONVERT_JOBS,
-                             CONVERT_LOCK, conversion_progress,
-                             conversion_ready, conversion_target,
-                             convert_command, prune_convert_cache,
-                             start_conversion)
+                             CONVERT_LOCK, GPU_ENCODERS, H264_ENCODER,
+                             conversion_progress, conversion_ready,
+                             conversion_target, convert_command,
+                             detect_h264_encoder, h264_encoder_args,
+                             prune_convert_cache, start_conversion)
 
 # the HTML and URL surface every page is built from
 from myftp.pages import (ABOUT_TEMPLATE, IMAGE_TEMPLATE, LOGS_TEMPLATE,

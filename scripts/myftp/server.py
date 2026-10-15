@@ -7,13 +7,14 @@ a port that is already taken, and then serves.
 import argparse
 import json
 import os
+import shutil
 import sys
 import threading
 import traceback
 
 from http.server import ThreadingHTTPServer
 
-from myftp import state
+from myftp import state, transcode
 from myftp.handler import Handler
 from myftp.net import lan_addresses, port_in_use
 
@@ -85,6 +86,9 @@ def main():
                         help="Maximum concurrent worker threads (default: 64)")
     parser.add_argument("--max-upload", type=int, default=None,
                         help="Maximum upload file size in bytes (default: unlimited)")
+    parser.add_argument("--video-encoder", default="auto",
+                        choices=["auto", "h264_nvenc", "h264_qsv", "h264_amf", "libx264"],
+                        help="H.264 video encoder for transcode (default: auto)")
     parser.add_argument("--log", metavar="FILE", default=state.DEFAULT_LOG,
                         help="Debug log file (default: logs/serve-debug.log "
                              "next to serve.py, or 'none' to disable)")
@@ -183,6 +187,16 @@ def main():
     print("Press Ctrl+C to stop.\n")
     if log_path:
         print(f"Debug log: {log_path}\n")
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        if args.video_encoder == "auto":
+            encoder = transcode.detect_h264_encoder(ffmpeg)
+        else:
+            encoder = args.video_encoder
+            transcode.H264_ENCODER = encoder
+        if state.LOG.handlers:
+            state.LOG.info("Transcode H.264 video encoder: %s", encoder)
 
     if state.LOG.handlers:
         state.LOG.info("Started serving %s on %s (pid %d)",

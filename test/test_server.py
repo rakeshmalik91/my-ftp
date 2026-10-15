@@ -27,7 +27,7 @@ SERVE_PY = os.path.join(SCRIPTS, "serve.py")
 sys.path.insert(0, SCRIPTS)
 import serve                                    # noqa: E402
 from myftp import server as server_module        # noqa: E402
-from myftp import state                          # noqa: E402
+from myftp import state, transcode              # noqa: E402
 from myftp.net import lan_addresses, port_in_use  # noqa: E402
 
 
@@ -45,7 +45,7 @@ class MainCase(unittest.TestCase):
         self.log = os.path.join(self.root, "serve-debug.log")
         self.saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP),
                       set(state.HIDDEN_SHARES), state.UPLOAD_ROOT,
-                      state.MAX_UPLOAD_SIZE,
+                      state.MAX_UPLOAD_SIZE, transcode.H264_ENCODER,
                       server_module.Server, server_module.port_in_use,
                       server_module.lan_addresses,
                       (state.LOG.level, state.LOG.propagate,
@@ -57,13 +57,14 @@ class MainCase(unittest.TestCase):
         state.MAX_UPLOAD_SIZE = None
 
     def tearDown(self):
-        (shares, lookup, hidden, upload_root, max_upload, server, port, lan,
-         (level, propagate, handlers), argv) = self.saved
+        (shares, lookup, hidden, upload_root, max_upload, h264_encoder,
+         server, port, lan, (level, propagate, handlers), argv) = self.saved
         state.SHARES.clear(); state.SHARES.update(shares)
         state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
         state.HIDDEN_SHARES.clear(); state.HIDDEN_SHARES.update(hidden)
         state.UPLOAD_ROOT = upload_root
         state.MAX_UPLOAD_SIZE = max_upload
+        transcode.H264_ENCODER = h264_encoder
         server_module.Server = server
         server_module.port_in_use = port
         server_module.lan_addresses = lan

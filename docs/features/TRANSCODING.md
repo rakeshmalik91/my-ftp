@@ -23,17 +23,32 @@ Because browsers (such as iOS/WebKit and modern Chromium) require seekable byte-
 
 Detection is performed automatically via `ffprobe` when the video is requested.
 
+## Hardware Acceleration & Encoder Selection
+
+During server startup, the server automatically probes available FFmpeg encoders (`detect_h264_encoder()`) and validates single-frame hardware initialization to select the optimal H.264 encoder:
+
+1. **NVIDIA NVENC (`h264_nvenc`)**: Fast GPU encode with `-preset fast -cq 28 -profile:v high -level 4.1 -pix_fmt yuv420p`.
+2. **Intel QuickSync (`h264_qsv`)**: Low-overhead GPU encode with `-preset veryfast -global_quality 28 -profile:v high -level 4.1 -pix_fmt nv12`.
+3. **AMD AMF (`h264_amf`)**: AMD GPU hardware encode with `-quality speed -rc cqp -qp_p 28 -qp_i 28 -profile:v high -level 4.1 -pix_fmt yuv420p`.
+4. **CPU Fallback (`libx264`)**: High-compatibility software encode with `-preset ultrafast -crf 28 -profile:v high -level 4.1 -pix_fmt yuv420p`.
+
+Manual encoder selection can also be forced with the `--video-encoder` CLI argument:
+```bash
+python scripts/serve.py --video-encoder h264_nvenc
+```
+
+If a GPU encoder fails during background conversion (e.g., driver reset, VRAM exhaustion), the background worker automatically logs a warning and falls back to CPU `libx264` to complete conversion safely.
+
 ## FFmpeg Command Generation
 
-The server inspects audio and video streams with `ffprobe` (`probe_codecs(src)`). If a stream's codec is already web-safe, ffmpeg stream-copies it (`-c copy`) without re-encoding to preserve original quality and save CPU:
+The server inspects audio and video streams with `ffprobe` (`probe_codecs(src)`). If a stream's codec is already web-safe, ffmpeg stream-copies it (`-c copy`) without re-encoding to preserve original quality and save CPU/GPU:
 
 ```python
-# Video: stream-copy if web-safe, otherwise ultrafast H.264
+# Video: stream-copy if web-safe, otherwise hardware-accelerated H.264 or libx264
 if video_codec in WEB_SAFE_VIDEO_CODECS:
     cmd += ["-c:v", "copy"]
 else:
-    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
-            "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p"]
+    cmd += h264_encoder_args(encoder or H264_ENCODER)
 
 # Audio: stream-copy if web-safe, otherwise 160k AAC
 if audio_codec in WEB_SAFE_AUDIO_CODECS:

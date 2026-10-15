@@ -30,12 +30,15 @@ class ConvertCommandTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-cmd-")
         self.saved_probe = transcode.probe_codecs
+        self.saved_encoder = transcode.H264_ENCODER
+        transcode.H264_ENCODER = "libx264"
         self.src = os.path.join(self.root, "clip.mkv")
         with open(self.src, "wb") as f:
             f.write(b"\x00" * 64)
 
     def tearDown(self):
         transcode.probe_codecs = self.saved_probe
+        transcode.H264_ENCODER = self.saved_encoder
         shutil.rmtree(self.root, ignore_errors=True)
 
     def command(self, video, audio):
@@ -297,6 +300,165 @@ class TargetTests(unittest.TestCase):
         # a directory has a stat, so it gets a name; the caller never asks
         target = transcode.conversion_target(self.root)
         self.assertTrue(target and target.endswith(".mp4"))
+
+
+class H264EncoderTests(unittest.TestCase):
+    def setUp(self):
+        self.saved_encoder = transcode.H264_ENCODER
+        self.saved_run = transcode.subprocess.run
+
+    def tearDown(self):
+        transcode.H264_ENCODER = self.saved_encoder
+        transcode.subprocess.run = self.saved_run
+
+    def test_encoder_args_formats(self):
+        nvenc = transcode.h264_encoder_args("h264_nvenc")
+        self.assertIn("h264_nvenc", nvenc)
+        self.assertIn("-cq", nvenc)
+
+        qsv = transcode.h264_encoder_args("h264_qsv")
+        self.assertIn("h264_qsv", qsv)
+        self.assertIn("nv12", qsv)
+
+        amf = transcode.h264_encoder_args("h264_amf")
+        self.assertIn("h264_amf", amf)
+        self.assertIn("-quality", amf)
+
+        x264 = transcode.h264_encoder_args("libx264")
+        self.assertIn("libx264", x264)
+        self.assertIn("ultrafast", x264)
+
+    def test_convert_command_honors_explicit_encoder(self):
+        cmd = transcode.convert_command("clip.mkv", "out.part", "ffmpeg",
+                                        encoder="h264_nvenc")
+        self.assertEqual(cmd[cmd.index("-c:v") + 1], "h264_nvenc")
+
+    def test_convert_command_honors_h264_encoder_module_state(self):
+        transcode.H264_ENCODER = "h264_qsv"
+        cmd = transcode.convert_command("clip.mkv", "out.part", "ffmpeg")
+        self.assertEqual(cmd[cmd.index("-c:v") + 1], "h264_qsv")
+
+    def test_detect_h264_encoder_prefers_nvenc(self):
+        class DummyCompleted:
+            def __init__(self, code, out=b""):
+                self.returncode = code
+                self.stdout = out
+
+        def fake_run(cmd, **kwargs):
+            if "-encoders" in cmd:
+                return DummyCompleted(0, b"h264_nvenc h264_qsv h264_amf")
+            if "h264_nvenc" in cmd:
+                return DummyCompleted(0)
+            return DummyCompleted(1)
+
+        transcode.subprocess.run = fake_run
+        enc = transcode.detect_h264_encoder("ffmpeg")
+        self.assertEqual(enc, "h264_nvenc")
+        self.assertEqual(transcode.H264_ENCODER, "h264_nvenc")
+
+    def test_detect_h264_encoder_nvenc_fails_qsv_succeeds(self):
+        class DummyCompleted:
+            def __init__(self, code, out=b""):
+                self.returncode = code
+                self.stdout = out
+
+        def fake_run(cmd, **kwargs):
+            if "-encoders" in cmd:
+                return DummyCompleted(0, b"h264_nvenc h264_qsv h264_amf")
+            if "h264_nvenc" in cmd:
+                return DummyCompleted(1)
+            if "h264_qsv" in cmd:
+                return DummyCompleted(0)
+            return DummyCompleted(1)
+
+        transcode.subprocess.run = fake_run
+        enc = transcode.detect_h264_encoder("ffmpeg")
+        self.assertEqual(enc, "h264_qsv")
+        self.assertEqual(transcode.H264_ENCODER, "h264_qsv")
+
+    def test_detect_h264_encoder_all_gpu_fail_fallback_libx264(self):
+        class DummyCompleted:
+            def __init__(self, code, out=b""):
+                self.returncode = code
+                self.stdout = out
+
+        def fake_run(cmd, **kwargs):
+            if "-encoders" in cmd:
+                return DummyCompleted(0, b"h264_nvenc h264_qsv h264_amf")
+            return DummyCompleted(1)
+
+        transcode.subprocess.run = fake_run
+        enc = transcode.detect_h264_encoder("ffmpeg")
+        self.assertEqual(enc, "libx264")
+        self.assertEqual(transcode.H264_ENCODER, "libx264")
+
+    def test_detect_h264_encoder_missing_or_error(self):
+        def fake_run(cmd, **kwargs):
+            raise OSError("ffmpeg not found")
+
+        transcode.subprocess.run = fake_run
+        enc = transcode.detect_h264_encoder("missing_ffmpeg")
+        self.assertEqual(enc, "libx264")
+
+
+class FallbackConversionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-fallback-")
+        self.saved = (transcode.CONVERT_DIR, transcode.probe_codecs,
+                      transcode.subprocess.Popen, transcode.CONVERT_LOCK,
+                      transcode.H264_ENCODER)
+        transcode.CONVERT_DIR = os.path.join(self.root, "convert")
+        transcode.probe_codecs = lambda path: ("hevc", "aac")
+        self.src = os.path.join(self.root, "clip.mkv")
+        with open(self.src, "wb") as f:
+            f.write(b"\x00" * 64)
+        self.target = transcode.conversion_target(self.src)
+        transcode.CONVERT_JOBS.clear()
+
+    def tearDown(self):
+        (transcode.CONVERT_DIR, transcode.probe_codecs,
+         transcode.subprocess.Popen, transcode.CONVERT_LOCK,
+         transcode.H264_ENCODER) = self.saved
+        transcode.CONVERT_JOBS.clear()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_gpu_failure_retries_and_succeeds_with_libx264(self):
+        calls = []
+
+        class SequentialPopen:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.kwargs = kwargs
+                calls.append(cmd)
+
+            def communicate(self, timeout=None):
+                if "-c:v" in self.cmd and "h264_nvenc" in self.cmd:
+                    # NVENC fails
+                    return b"", b"NVENC initialization failed"
+                # Fallback to libx264 succeeds and writes output
+                target = self.cmd[-1]
+                with open(target, "wb") as f:
+                    f.write(mp4_blob())
+                return b"", b""
+
+            @property
+            def returncode(self):
+                if "-c:v" in self.cmd and "h264_nvenc" in self.cmd:
+                    return 1
+                return 0
+
+        transcode.subprocess.Popen = SequentialPopen
+        transcode.start_conversion(self.src, self.target, "ffmpeg",
+                                   encoder="h264_nvenc")
+        job = transcode.CONVERT_JOBS.get(self.src)
+        if job:
+            job["thread"].join(10)
+
+        self.assertEqual(len(calls), 2)
+        self.assertIn("h264_nvenc", calls[0])
+        self.assertIn("libx264", calls[1])
+        self.assertTrue(os.path.isfile(self.target))
+        self.assertEqual(job["error"], "")
 
 
 if __name__ == "__main__":

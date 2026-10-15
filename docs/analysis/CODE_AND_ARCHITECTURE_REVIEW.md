@@ -221,5 +221,8 @@ An in-depth review of existing repository documentation (`docs/` and `docs/featu
    - Instead of unconditional `Cache-Control: no-cache` for generated thumbnails, support `ETag` (derived from the 5-tuple cache key) and answer `304 Not Modified` when `If-None-Match` matches.
 2. **Template Modernization**:
    - While the zero-dependency string replacement (`.replace("%%TAG%%", ...)`) in [`pages.py`](file:///d:/Projects/my-ftp/scripts/myftp/pages.py) is lightweight, adopting a small compiled tokenizer or helper function would eliminate repetitive code and reduce escaping oversight risks.
-3. **Hardware-Accelerated Transcoding**:
-   - Detect GPU encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`) during server startup to accelerate transcoding on capable host hardware.
+3. **Hardware-Accelerated Transcoding (Completed)**:
+   - Probed and auto-detected available GPU hardware encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`) with single-frame capability validation during server startup, falling back to CPU `libx264`.
+   - Added `--video-encoder {auto,h264_nvenc,h264_qsv,h264_amf,libx264}` CLI flag to allow manual encoder overrides.
+   - Built in automatic runtime fallback to CPU `libx264` if hardware GPU encoding encounters runtime driver or memory errors during background transcoding.
+   - Verified with unit tests in `test/test_transcode.py`.

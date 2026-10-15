@@ -7,6 +7,7 @@ the front) and served like any other file, with byte ranges. The player polls
 """
 import hashlib
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -19,6 +20,68 @@ CONVERT_DIR = os.path.join(tempfile.gettempdir(), "myftp-converted")
 CONVERT_CACHE_LIMIT = 8 * 1024 * 1024 * 1024  # keep 8 GB of converted files
 CONVERT_LOCK = threading.Lock()
 CONVERT_JOBS = {}          # source path -> {"thread", "error"}
+
+H264_ENCODER = "libx264"
+GPU_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
+
+
+def h264_encoder_args(encoder):
+    """FFmpeg video encoder arguments for the chosen H.264 encoder."""
+    if encoder == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "fast", "-cq", "28",
+                "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p"]
+    if encoder == "h264_qsv":
+        return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "28",
+                "-profile:v", "high", "-level", "4.1", "-pix_fmt", "nv12"]
+    if encoder == "h264_amf":
+        return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp",
+                "-qp_p", "28", "-qp_i", "28", "-profile:v", "high",
+                "-level", "4.1", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+            "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p"]
+
+
+def detect_h264_encoder(ffmpeg=None):
+    """Detect available H.264 video encoder, preferring GPU over CPU.
+
+    Checks ffmpeg for GPU encoder support (NVENC, QSV, AMF) and probes
+    encoder initialization with a 1-frame dummy encode. Falls back to libx264.
+    """
+    global H264_ENCODER
+    if not ffmpeg:
+        ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        H264_ENCODER = "libx264"
+        return H264_ENCODER
+
+    try:
+        proc = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=5, creationflags=NO_WINDOW)
+        encoders_output = proc.stdout.decode("utf-8", "replace")
+    except Exception:
+        H264_ENCODER = "libx264"
+        return H264_ENCODER
+
+    for candidate in GPU_ENCODERS:
+        if candidate not in encoders_output:
+            continue
+        try:
+            probe_cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                         "-f", "lavfi", "-i", "color=c=black:s=256x256",
+                         "-frames:v", "1"] + h264_encoder_args(candidate) + [
+                         "-f", "null", "-"]
+            res = subprocess.run(probe_cmd, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, timeout=3,
+                                 creationflags=NO_WINDOW)
+            if res.returncode == 0:
+                H264_ENCODER = candidate
+                return candidate
+        except Exception:
+            continue
+
+    H264_ENCODER = "libx264"
+    return H264_ENCODER
 
 
 def conversion_target(src):
@@ -52,7 +115,7 @@ def conversion_progress(src, target):
     return min(0.99, made / max(1, size))
 
 
-def convert_command(src, tmp, ffmpeg):
+def convert_command(src, tmp, ffmpeg, encoder=None):
     """Stream-copy when only the container is wrong, re-encode otherwise."""
     video_codec, audio_codec = probe_codecs(src)
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", src,
@@ -60,8 +123,7 @@ def convert_command(src, tmp, ffmpeg):
     if video_codec in WEB_SAFE_VIDEO_CODECS:
         cmd += ["-c:v", "copy"]
     else:
-        cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
-                "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p"]
+        cmd += h264_encoder_args(encoder or H264_ENCODER)
     if audio_codec in WEB_SAFE_AUDIO_CODECS:
         cmd += ["-c:a", "copy"]
     else:
@@ -99,16 +161,17 @@ def prune_convert_cache():
         return
 
 
-def start_conversion(src, target, ffmpeg):
+def start_conversion(src, target, ffmpeg, encoder=None):
     """Start converting src to target in the background if not already."""
     with CONVERT_LOCK:
         job = CONVERT_JOBS.get(src)
         if job and job.get("thread") and job["thread"].is_alive():
             return False
     tmp = target + ".part"
-    cmd = convert_command(src, tmp, ffmpeg)
+    enc = encoder or H264_ENCODER
+    cmd = convert_command(src, tmp, ffmpeg, encoder=enc)
 
-    def worker(src=src, target=target, tmp=tmp, cmd=cmd):
+    def worker(src=src, target=target, tmp=tmp, cmd=cmd, enc=enc):
         error = ""
         try:
             os.makedirs(CONVERT_DIR, exist_ok=True)
@@ -116,6 +179,22 @@ def start_conversion(src, target, ffmpeg):
                                     stderr=subprocess.PIPE,
                                     creationflags=NO_WINDOW)
             _, err = proc.communicate()
+            if proc.returncode != 0 and enc != "libx264":
+                if LOG.handlers:
+                    LOG.warning("Hardware transcode with %s failed for %s, falling back to libx264: %s",
+                                enc, os.path.basename(src),
+                                (err or b"").decode("utf-8", "replace").strip()[:200])
+                if os.path.isfile(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                fallback_cmd = convert_command(src, tmp, ffmpeg, encoder="libx264")
+                proc = subprocess.Popen(fallback_cmd, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE,
+                                        creationflags=NO_WINDOW)
+                _, err = proc.communicate()
+
             if proc.returncode == 0 and os.path.isfile(tmp):
                 os.replace(tmp, target)
             elif os.path.isfile(tmp):
