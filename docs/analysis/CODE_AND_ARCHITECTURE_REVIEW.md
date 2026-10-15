@@ -204,11 +204,12 @@ An in-depth review of existing repository documentation (`docs/` and `docs/featu
    - Replace or augment `ThreadingHTTPServer` with a bounded worker thread pool (or connection semaphore) to prevent connection flooding attacks from exhausting OS threads.
 2. **Upload Quotas & Disk Headroom**:
    - Add an optional upload limit check in `_do_post` (e.g. check `shutil.disk_usage(state.UPLOAD_ROOT).free` before accepting large streams).
-3. **Standard Security Headers**:
-   - Inject baseline security headers on all responses:
+3. **Standard Security Headers (Completed)**:
+   - Injected baseline security headers on all responses via [`Handler.end_headers()`](file:///d:/Projects/my-ftp/scripts/myftp/handler.py#L177):
      - `X-Content-Type-Options: nosniff`
      - `X-Frame-Options: SAMEORIGIN`
      - `Referrer-Policy: strict-origin-when-cross-origin`
+   - Verified across regular, streaming, and error responses with unit tests in `test/test_http.py`.
 
 ### Priority 3: Architecture & Performance Enhancements
 1. **HTTP Conditional Caching for Media**:

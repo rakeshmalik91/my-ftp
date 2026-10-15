@@ -174,6 +174,12 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                                   .replace(os.sep, "/"))
         return ""
 
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        super().end_headers()
+
     def send_error(self, code, message=None, explain=None):
         body = f"{code} - {html.escape(message or self.responses[code][0])}".encode()
         self.send_response(code, message)

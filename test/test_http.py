@@ -138,6 +138,23 @@ class ListingTests(HttpCase):
         self.assertIn("Gone", html)
         self.assertIn('title="Home"', html)        # no further levels here
 
+    def test_security_headers_are_injected_on_responses(self):
+        for path in ("/", "/Downloads/music/", "/Downloads/photos/IMG_0002.JPG?raw=1"):
+            status, headers, _ = self.get(path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff", path)
+            self.assertEqual(headers.get("X-Frame-Options"), "SAMEORIGIN", path)
+            self.assertEqual(headers.get("Referrer-Policy"),
+                             "strict-origin-when-cross-origin", path)
+
+    def test_security_headers_on_error_response(self):
+        status, headers, _ = self.get("/NonExistentShare/missing.txt")
+        self.assertEqual(status, 403)
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("X-Frame-Options"), "SAMEORIGIN")
+        self.assertEqual(headers.get("Referrer-Policy"),
+                         "strict-origin-when-cross-origin")
+
     def test_folder_breadcrumbs(self):
         status, _, body = self.get("/Downloads/music/?sort=name&order=asc")
         html = body.decode("utf-8")

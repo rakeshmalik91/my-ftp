@@ -156,6 +156,9 @@ tray = load_tray()
 tray_errors = []
 tray.log_error = lambda message, *args: tray_errors.append(message % args
                                                           if args else message)
+# Keep tests isolated from the user's real tray-config.json
+_test_cfg_dir = tempfile.mkdtemp(prefix="myftp-tray-test-")
+tray.CONFIG_PATH = os.path.join(_test_cfg_dir, "tray-config.json")
 
 
 class FakeEdit:

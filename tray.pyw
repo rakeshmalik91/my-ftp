@@ -633,9 +633,17 @@ class TrayApp(QSystemTrayIcon):
             self.notify("Add a folder in Preferences first", True)
             return False
         if self.port_busy():
-            self.notify("Port %d is already in use by another server."
-                        % self.config["port"], True)
-            return False
+            # Give a recently stopped server a moment to release the port
+            freed = False
+            for _ in range(5):
+                time.sleep(0.1)
+                if not self.port_busy():
+                    freed = True
+                    break
+            if not freed:
+                self.notify("Port %d is already in use by another server."
+                            % self.config["port"], True)
+                return False
         cmd = [sys.executable, SERVE_PY]
         for share in self.config["shares"]:
             cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
@@ -683,6 +691,14 @@ class TrayApp(QSystemTrayIcon):
     def restart_app(self):
         """Restart the whole tray app: stop this instance, launch a fresh one."""
         save_config(self.config)
+        self.notify("Restarting my-ftp...")
+        if self.running:
+            self.stop_server(announce=False)
+        # Give the operating system a moment to release the listening socket
+        for _ in range(20):
+            if not self.port_busy():
+                break
+            time.sleep(0.05)
         cmd = [sys.executable, os.path.abspath(__file__)]
         for share in self.config["shares"]:
             cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
@@ -696,10 +712,6 @@ class TrayApp(QSystemTrayIcon):
             log_error("could not restart my-ftp: %s", exc)
             self.notify("Could not restart my-ftp: %s" % exc, True)
             return
-        self.notify("Restarting my-ftp...")
-        # Give the new process a moment to take the port, then let it work.
-        if self.running:
-            self.stop_server(announce=False)
         QApplication.quit()
 
     def _after_state_change(self):

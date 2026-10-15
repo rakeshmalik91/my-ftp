@@ -91,6 +91,7 @@ python scripts/serve.py --shares shares.json
 - **Served folder isolation** - Each share only sees its own files
 - **Path sanitization** - Upload paths normalized, drive letters stripped
 - **Range requests supported** - For video seeking, PDF streaming
+- **Baseline security headers** - Injected on all responses: `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`
 
 ## HTTP Features
 
