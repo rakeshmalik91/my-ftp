@@ -34,27 +34,37 @@ function detailsPage() {
     download: function (href, opts) { calls.push({href: href, opts: opts}); },
   };
 
-  const panel = node(doc, "aside", "details-panel", "dp");
-  ["dp-preview", "dp-name", "dp-type", "dp-size", "dp-created",
-   "dp-modified"].forEach(function (id) {
-    panel.appendChild(node(doc, "div", id));
+  const panel = node(doc, "aside", "details-panel", "details-panel");
+  panel.appendChild(node(doc, "div", "dp-preview", "dp-preview"));
+  /* the rows exactly as templates/folder.html renders them: every value is a
+     <b class="dp-value">, and only Name has no placeholder of its own */
+  const rows = node(doc, "div", null, "dp-rows");
+  ["dp-name", "dp-type", "dp-size", "dp-created", "dp-modified",
+   "dp-path"].forEach(function (id) {
+    const row = node(doc, "div", null, "dp-row");
+    row.appendChild(node(doc, "span", null, null));
+    value(row, id);
+    rows.appendChild(row);
   });
+  panel.appendChild(rows);
   const empty = node(doc, "p", "dp-empty", "dp-empty");
-  empty.hidden = false;
+  empty.textContent = "Select a file to see its details.";
+  empty.hidden = true;
   panel.appendChild(empty);
   const actions = node(doc, "div", null, "dp-actions");
   actions.appendChild(node(doc, "button", "dp-open", "btn"));
   actions.appendChild(node(doc, "button", "dp-download", "btn"));
   actions.appendChild(node(doc, "button", "dp-jpg", "btn"));
   panel.appendChild(actions);
-  const rows = node(doc, "div", null, "dp-rows");
-  const pathRow = node(doc, "div", null, "dp-row");
-  pathRow.appendChild(node(doc, "span", "dp-path"));
-  rows.appendChild(pathRow);
-  panel.appendChild(rows);
   doc.appendChild(panel);
 
   const grid = node(doc, "div", null, "grid");
+  function value(row, id) {
+    const el = node(doc, "b", id, "dp-value");
+    el.textContent = "-";
+    row.appendChild(el);
+    return el;
+  }
   function tile(name, opts) {
     const el = node(doc, "a", null, "tile");
     /* a real DOM mirrors data-* attributes into dataset; the stub keeps them
@@ -85,8 +95,18 @@ function detailsPage() {
                               href: "/Downloads/a.bin?sort=name&order=asc"});
   doc.appendChild(grid);
 
+  const rowText = {};
+  ["dp-name", "dp-type", "dp-size", "dp-created", "dp-modified",
+   "dp-path"].forEach(function (id) {
+    rowText[id] = () => doc.getElementById(id).textContent;
+  });
+
   return {stub: stub, calls: calls, services: services, navigated: navigated,
           downloadBtn: doc.getElementById("dp-download"),
+          openBtn: doc.getElementById("dp-open"),
+          jpgBtn: doc.getElementById("dp-jpg"),
+          emptyEl: doc.getElementById("dp-empty"),
+          rows: rows, rowText: rowText,
           folder: folder, file: file};
 }
 
@@ -133,5 +153,59 @@ page.stub.window.MYFTP.touchSelecting = function () { return false; };
 doubleTap();
 assert.deepEqual(page.navigated, [page.folder.dataset.href]);
 console.log("ok 3  a double tap opens again once the selection is done");
+
+/* ---- a cleared selection leaves nothing on the pane ------------------- */
+
+/* Every row a picked file filled in goes back to the placeholder the page
+   renders it with: a stale selector once left the whole pane filled in
+   underneath the "select a file" message. */
+const ROW_IDS = ["dp-name", "dp-type", "dp-size", "dp-created", "dp-modified",
+                 "dp-path"];
+
+click(page.stub.document, page.file);
+assert.equal(page.rowText["dp-type"](), "bin",
+             "a picked file fills its rows in");
+assert.equal(page.rowText["dp-size"](), "1.00 KB (1,024 bytes)");
+assert.equal(page.rowText["dp-created"](), "2026-01-01 10:00");
+assert.equal(page.rowText["dp-modified"](), "2026-01-02 10:00");
+assert.equal(page.rowText["dp-path"](),
+             "/Downloads/a.bin");
+assert.equal(page.emptyEl.hidden, true);
+
+page.stub.window.MYFTP.clearDetailsSelection();
+assert.equal(page.emptyEl.hidden, false,
+             "the pane says nothing is picked");
+ROW_IDS.forEach(function (id) {
+  const blank = id === "dp-name" ? "" : "-";
+  assert.equal(page.rowText[id](), blank,
+               id + " is left showing " + JSON.stringify(page.rowText[id]())
+               + " instead of its placeholder");
+});
+assert.equal(page.stub.document.querySelectorAll(".tile.selected").length, 0,
+             "no tile stays picked");
+assert.equal(page.openBtn.disabled, true, "Open is dead again");
+assert.equal(page.jpgBtn.disabled, true, "and so is Save as JPG");
+console.log("ok 4  a cleared selection clears every row of the pane");
+
+/* a folder tile selected and then dropped, the same way */
+click(page.stub.document, page.folder);
+assert.equal(page.rowText["dp-name"](), "Hindi");
+page.stub.window.MYFTP.clearDetailsSelection();
+ROW_IDS.forEach(function (id) {
+  const blank = id === "dp-name" ? "" : "-";
+  assert.equal(page.rowText[id](), blank, "a folder's " + id + " is cleared");
+});
+console.log("ok 5  a dropped folder selection clears the pane too");
+
+/* the search hiding the picked tile clears it as well */
+click(page.stub.document, page.file);
+assert.equal(page.rowText["dp-type"](), "bin");
+page.file.hidden = true;
+page.stub.document.dispatchEvent(
+    new (page.stub.window.CustomEvent || function (t) { this.type = t; })(
+        "folder-filter"));
+assert.equal(page.emptyEl.hidden, false, "a hidden pick leaves nothing on");
+assert.equal(page.rowText["dp-type"](), "-");
+console.log("ok 6  the search hiding the picked item clears the pane");
 
 console.log("\nclient: details pane download - all assertions passed");

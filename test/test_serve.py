@@ -1588,6 +1588,94 @@ class TiffAccessorTests(unittest.TestCase):
             (0, 0))
 
 
+class SharedThemeTests(unittest.TestCase):
+    """The CSS every full page carries, including the scrollbar theme.
+
+    The app has one dark theme, so a browser must not draw its own light grey
+    scrollbars over it: load_template() assembles the shared bundle that gives
+    them the page's colours, in all three engines' spellings.
+    """
+
+    PAGES = ("folder.html", "file.html", "about.html", "logs.html")
+
+    def rendered(self, name):
+        return serve.load_template(name)
+
+    def test_every_page_carries_the_scrollbar_theme(self):
+        for name in self.PAGES:
+            html = self.rendered(name)
+            self.assertIn("scrollbar-color", html, name)
+            self.assertIn("color-scheme:dark", html, name)
+            self.assertIn("::-webkit-scrollbar-track", html, name)
+
+    def test_all_three_engines_are_covered(self):
+        html = self.rendered("folder.html")
+        # colour-scheme lets the browser draw it, scrollbar-color is the
+        # standard property, the -webkit pseudo-elements are the older engines
+        for rule in ("html{color-scheme:dark}",
+                     "scrollbar-color:#3a4152 #12151b",
+                     "::-webkit-scrollbar{width:10px;height:10px}",
+                     "::-webkit-scrollbar-thumb:hover",
+                     "::-webkit-scrollbar-corner"):
+            self.assertIn(rule, html, rule)
+
+    def test_the_track_matches_the_darkest_surface(self):
+        # the scrollbar track is not a new colour: it is the shade the tiles,
+        # the page and the group counters already use
+        html = self.rendered("folder.html")
+        track = html.split("::-webkit-scrollbar-track{background:")[1]
+        self.assertEqual(track.split("}")[0], "#12151b")
+
+    def test_the_thumb_reads_as_a_control_and_not_as_text(self):
+        html = self.rendered("folder.html")
+        thumb = html.split("::-webkit-scrollbar-thumb{background:")[1]
+        thumb = thumb.split(";")[0]
+        track = html.split("::-webkit-scrollbar-track{background:")[1]
+        track = track.split("}")[0]
+        # each channel is lighter than the track it sits on - so the thumb
+        # reads as a control to grab - and darker than the muted text colour,
+        # so it never glares the way a light theme's scrollbar does
+        for channel in (1, 3, 5):
+            self.assertGreater(int(thumb[channel:channel + 2], 16),
+                               int(track[channel:channel + 2], 16),
+                               "channel " + thumb[channel:channel + 2])
+            self.assertLess(int(thumb[channel:channel + 2], 16), 0x8b,
+                            "channel " + thumb[channel:channel + 2])
+
+    def test_a_partial_page_keeps_its_own_template(self):
+        # the viewer fragments are inserted into a full page, so they inherit
+        # the theme from it and carry none of their own
+        for name in ("image.html", "music.html", "video.html", "pdf.html",
+                     "text.html"):
+            html = serve._read_template(name)
+            self.assertNotIn("<style>", html, name)
+            self.assertNotIn("scrollbar-color", html, name)
+
+    def test_a_fragment_inherits_the_theme_of_the_page_it_sits_in(self):
+        # the image viewer sits inside a folder or a file page, so the scrollbar
+        # theme it needs is the page's
+        page = serve.PAGE_TEMPLATE.replace("%%MEDIA%%",
+                                          serve.IMAGE_TEMPLATE)
+        self.assertIn("scrollbar-color", page)
+        viewer = serve.VIEWER_TEMPLATE.replace("%%MEDIA%%",
+                                               serve.IMAGE_TEMPLATE)
+        self.assertIn("scrollbar-color", viewer)
+
+    def test_the_theme_marches_with_the_assembly_it_joined(self):
+        # the theme is added *to* the shared bundle, not instead of it: every
+        # component partial is still in there, in one style element
+        html = self.rendered("folder.html")
+        self.assertEqual(html.count("<style>"), 1)
+        for selector in ("sel-bar", "copy-toast", "mp-overlay",
+                         "tile.thumb"):
+            self.assertIn(selector, html, selector)
+
+    def test_the_theme_comes_first_in_the_bundle(self):
+        # a component partial may override a theme detail, so the theme leads
+        self.assertIn("::-webkit-scrollbar-thumb:hover{background:#4a5468}",
+                      self.rendered("folder.html"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

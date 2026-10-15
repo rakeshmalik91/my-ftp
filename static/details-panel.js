@@ -54,15 +54,19 @@
 
   function clearDetails() {
     selected = null;
-    if (nameEl) nameEl.textContent = "";
     if (emptyEl) emptyEl.hidden = false;
     if (preview) preview.innerHTML = "";
     if (openBtn) openBtn.disabled = true;
     if (downloadBtn) downloadBtn.disabled = true;
     if (jpgBtn) { jpgBtn.disabled = true; jpgBtn.hidden = true; }
-    var rows = panel.querySelectorAll(".dp-body .dp-value");
+    /* Every row a file filled in goes back to the placeholder the page renders
+       it with, so nothing of the last picked item is left on screen. */
+    var holder = rowsEl || panel;
+    var rows = holder.querySelectorAll(".dp-value");
     for (var i = 0; i < rows.length; i++) rows[i].textContent = "-";
     clearMetaRows();
+    /* Name has no placeholder of its own: it is simply blank again. */
+    if (nameEl) nameEl.textContent = "";
     var tiles = document.querySelectorAll(".tile.selected");
     for (var j = 0; j < tiles.length; j++) tiles[j].classList.remove("selected");
   }

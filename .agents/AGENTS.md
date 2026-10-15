@@ -6,12 +6,12 @@ Use these links to load the right doc before changing code. Search this file fir
 
 ## Getting Started
 
-| Doc | Read it when |
-|-----|--------------|
-| [USAGE.md](USAGE.md) | Answering "how does the app work" - the full manual: CLI, web UI, every view |
+| Doc                                | Read it when                                                                                       |
+| ------------------------------------| ----------------------------------------------------------------------------------------------------|
+| [USAGE.md](USAGE.md)               | Answering "how does the app work" - the full manual: CLI, web UI, every view                       |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Understanding how the pieces fit together - mermaid diagrams of routing, SPA, transcoding, modules |
-| [DATABASE.md](DATABASE.md) | Touching persistence - JSON config, thumbnail cache, `localStorage`, logs (no SQL) |
-| [TODO.md](TODO.md) | Checking open work, known bugs, planned features |
+| [DATABASE.md](DATABASE.md)         | Touching persistence - JSON config, thumbnail cache, `localStorage`, logs (no SQL)                 |
+| [TODO.md](TODO.md)                 | Checking open work, known bugs, planned features                                                   |
 
 ## Feature Docs (`docs/features/`)
 
@@ -83,22 +83,23 @@ pythonw tray.pyw              # tray app, no console
 
 ### URL query surface
 
-| Param | Effect |
-|-------|--------|
-| `?sort=&order=` | Listing sort |
-| `?q=` | Search filter (rides along on navigation) |
-| `?raw=1` | Raw file bytes |
-| `?zip=1` | Folder/selection as zip |
-| `?zipprogress=<token>` | JSON: how far a streaming zip has got |
-| `?meta=1` | JSON metadata |
-| `?infer=1` | Image/music folder detection |
-| `?durations=1` | Audio track durations |
-| `?frame=1` | Video first frame (JPEG) |
-| `?play=1&shuffle=1&seed=&i=` | Reproduce a playlist at a position |
-| `?about`, `?logs` | Full-page popups |
+| Param                        | Effect                                    |
+| ------------------------------| -------------------------------------------|
+| `?sort=&order=`              | Listing sort                              |
+| `?q=`                        | Search filter (rides along on navigation) |
+| `?raw=1`                     | Raw file bytes                            |
+| `?zip=1`                     | Folder/selection as zip                   |
+| `?zipprogress=<token>`       | JSON: how far a streaming zip has got     |
+| `?meta=1`                    | JSON metadata                             |
+| `?infer=1`                   | Image/music folder detection              |
+| `?durations=1`               | Audio track durations                     |
+| `?frame=1`                   | Video first frame (JPEG)                  |
+| `?play=1&shuffle=1&seed=&i=` | Reproduce a playlist at a position        |
+| `?about`, `?logs`            | Full-page popups                          |
 
 ## Conventions to Respect
 
+- When generating a commit message, generate short one-liner commit messages, prefixed by feat/fix/docs/test/refactor/chore/infra/perf etc. seperate multiple change by '+' symbol
 - Serve complete HTML pages from `serve.py`; the SPA only swaps `#spa-view` via the `X-SPA-Fetch: 1` header.
 - The music player lives in `#spa-persist` - never unmount the `<audio>` element.
 - Search filters apply to files, not to folders; folder hops start fresh.

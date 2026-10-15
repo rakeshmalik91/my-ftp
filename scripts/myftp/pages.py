@@ -29,7 +29,8 @@ def load_template(name, full_page=True):
     """Read a template, injecting the shared CSS and modal fragments."""
     html = _read_template(name)
     if full_page:
-        shared = (_read_template("_share.css") + _read_template("_dialog.css")
+        shared = (_read_template("_theme.css") + _read_template("_share.css")
+                  + _read_template("_dialog.css")
                   + _read_template("_music.css") + _read_template("_thumbs.css"))
         if "</style>" in html:
             html = html.replace("</style>", shared + "</style>", 1)

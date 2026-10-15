@@ -1,0 +1,19 @@
+
+  /* The whole app runs one dark theme, so its scrollbars are dark too. Without
+     this the browser paints them in its own light grey, which cuts across the
+     page the moment a listing, a details pane or the song queue grows long
+     enough to scroll.
+
+     Three declarations, because the engines draw scrollbars three ways:
+     color-scheme hands the drawing to the browser itself, scrollbar-color is
+     the standard property (Firefox, and Chrome from 121), and the -webkit
+     pseudo-elements cover every Chrome, Edge, Safari and Opera before it. */
+  html{color-scheme:dark}
+  :root{scrollbar-color:#3a4152 #12151b;scrollbar-width:thin}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:#12151b}
+  ::-webkit-scrollbar-thumb{background:#3a4152;border-radius:6px;
+                           border:2px solid #12151b}
+  ::-webkit-scrollbar-thumb:hover{background:#4a5468}
+  ::-webkit-scrollbar-thumb:active{background:#5b6680}
+  ::-webkit-scrollbar-corner{background:#12151b}
