@@ -93,6 +93,10 @@ function detailsPage() {
                                 icon: "\uD83D\uDCC1"});
   const file = tile("a.bin", {dir: false, kind: "file", type: "bin",
                               href: "/Downloads/a.bin?sort=name&order=asc"});
+  const videoTile = tile("clip.mp4", {dir: false, kind: "video", type: "video",
+                                      href: "/Downloads/clip.mp4?sort=name&order=asc"});
+  const imageTile = tile("pic.jpg", {dir: false, kind: "image", type: "image",
+                                     href: "/Downloads/pic.jpg?sort=name&order=asc"});
   doc.appendChild(grid);
 
   const rowText = {};
@@ -102,12 +106,14 @@ function detailsPage() {
   });
 
   return {stub: stub, calls: calls, services: services, navigated: navigated,
+          previewEl: doc.getElementById("dp-preview"),
           downloadBtn: doc.getElementById("dp-download"),
           openBtn: doc.getElementById("dp-open"),
           jpgBtn: doc.getElementById("dp-jpg"),
           emptyEl: doc.getElementById("dp-empty"),
           rows: rows, rowText: rowText,
-          folder: folder, file: file};
+          folder: folder, file: file,
+          videoTile: videoTile, imageTile: imageTile};
 }
 
 function click(doc, el) {
@@ -207,5 +213,19 @@ page.stub.document.dispatchEvent(
 assert.equal(page.emptyEl.hidden, false, "a hidden pick leaves nothing on");
 assert.equal(page.rowText["dp-type"](), "-");
 console.log("ok 6  the search hiding the picked item clears the pane");
+
+/* video preview sets poster with &frame=1, image preview uses &thumb=1 */
+click(page.stub.document, page.videoTile);
+const vid = page.previewEl.querySelector("video");
+assert.ok(vid, "video tile creates a video element in preview");
+assert.match(vid.src || vid.getAttribute("src"), /[\?&]raw=1/, "video src has raw=1");
+assert.match(vid.poster || vid.getAttribute("poster"), /[\?&]raw=1&frame=1/, "video poster has raw=1&frame=1");
+console.log("ok 7  video preview has poster with &frame=1");
+
+click(page.stub.document, page.imageTile);
+const img = page.previewEl.querySelector("img");
+assert.ok(img, "image tile creates an img element in preview");
+assert.match(img.src || img.getAttribute("src"), /[\?&]raw=1&thumb=1/, "image src has raw=1&thumb=1");
+console.log("ok 8  image preview uses &thumb=1");
 
 console.log("\nclient: details pane download - all assertions passed");

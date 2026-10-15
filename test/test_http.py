@@ -1038,6 +1038,102 @@ class ThumbFitTests(unittest.TestCase):
             self.assertNotEqual(body, f.read())
 
 
+def raw_with_real_preview(preview, orientation=1):
+    """A raw file whose embedded preview is a JPEG a decoder really opens.
+
+    Like fixtures.raw_with_preview's, whose preview is a header only: the turn
+    is written beside it the way a camera writes one, and the sensor size is
+    the 6336x9504 pair the preview is stored against.
+    """
+    ifd0 = [(271, fixtures.TIFF_ASCII, "SONY"),
+            (272, fixtures.TIFF_ASCII, "ILCE-7RM5"),
+            (274, fixtures.TIFF_SHORT, (orientation,))]
+    exif = [(36867, fixtures.TIFF_ASCII, "2026:02:26 15:06:21"),
+            (34855, fixtures.TIFF_SHORT, (800,))]
+    subifd = [(256, fixtures.TIFF_LONG, (9504,)),
+              (257, fixtures.TIFF_LONG, (6336,))]
+    offset = len(fixtures.build_tiff(ifd0, exif=exif, subifd=subifd,
+                                     jpeg=(0, preview))) - len(preview)
+    return fixtures.build_tiff(ifd0, exif=exif, subifd=subifd,
+                               jpeg=(offset, preview))
+
+
+class OrientedRawTests(unittest.TestCase):
+    """A photo a camera was held at an angle for, shown the right way up.
+
+    Pillow reads the EXIF Orientation tag and never applies it, so a raw file's
+    preview is stored the way round the sensor saw it: a portrait shot is
+    recorded landscape with a quarter turn written beside it. Without a
+    transpose every thumbnail and preview of it comes out on its side, which is
+    what the grid and the details pane would show.
+    """
+
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="myftp-orient-")
+        self.pics = os.path.join(self.root, "pics")
+        os.makedirs(self.pics)
+        real = os.path.join(self.root, "preview.jpg")
+        Image.new("RGB", (640, 480), (60, 120, 30)).save(real, "JPEG")
+        with open(real, "rb") as f:
+            preview = f.read()
+        with open(os.path.join(self.pics, "held.ARW"), "wb") as f:
+            f.write(raw_with_real_preview(preview, orientation=6))
+        with open(os.path.join(self.pics, "upright.ARW"), "wb") as f:
+            f.write(raw_with_real_preview(preview, orientation=1))
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP))
+        self.base, self.stop = start_server({"Pics": self.pics})
+
+    def tearDown(self):
+        self.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+        shares, lookup = self._saved
+        state.SHARES.clear(); state.SHARES.update(shares)
+        state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
+
+    def fetch(self, url):
+        with urllib.request.urlopen(self.base + url, timeout=60) as res:
+            return res.status, res.read()
+
+    def shape(self, url):
+        import io
+        from PIL import Image
+        status, body = self.fetch(url)
+        self.assertEqual(status, 200, url)
+        self.assertTrue(body.startswith(b"\xff\xd8"), "not a JPEG: " + url)
+        with Image.open(io.BytesIO(body)) as image:
+            return (image.width, image.height)
+
+    def test_the_grid_thumbnail_stands_the_right_way_up(self):
+        width, height = self.shape("/Pics/held.ARW?raw=1&thumb=1")
+        self.assertLessEqual(width, serve.THUMB_WIDTH)
+        self.assertGreater(height, width, "the thumbnail is on its side")
+
+    def test_the_details_pane_preview_stands_the_right_way_up(self):
+        width, height = self.shape("/Pics/held.ARW?raw=1&scale=0.05")
+        self.assertGreater(height, width, "the pane preview is on its side")
+
+    def test_the_viewer_stands_the_right_way_up(self):
+        width, height = self.shape("/Pics/held.ARW?raw=1&scale=0.25")
+        self.assertGreater(height, width)
+
+    def test_a_quarter_turn_reports_the_size_it_is_shown_at(self):
+        # the details pane reads its dimensions from the same tag, so the two
+        # agree: 6336 wide on screen where 9504 pixels are stored
+        width, height = self.shape("/Pics/held.ARW?raw=1&scale=0.05")
+        expected_width = int(0.05 * 6336) + 1
+        self.assertLessEqual(width, expected_width)
+        status, body = self.fetch("/Pics/held.ARW?meta=1")
+        self.assertEqual(status, 200)
+        info = json.loads(body)
+        rows = {label: value for label, value in info["meta"]["rows"]}
+        self.assertEqual(rows["Dimensions"], "6336 × 9504")
+
+    def test_an_unrotated_file_is_left_as_it_is(self):
+        width, height = self.shape("/Pics/upright.ARW?raw=1&thumb=1")
+        self.assertGreater(width, height, "an upright photo turned by mistake")
+
+
 class TranscodeTests(HttpCase):
     """?raw=1&transcode=1 hands out a browser-playable copy.
 

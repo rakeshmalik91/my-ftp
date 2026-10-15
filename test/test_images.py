@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "scripts"))
 import serve                                    # noqa: E402
 import fixtures                                 # noqa: E402
-from myftp import exif, images                  # noqa: E402
+from myftp import exif, images, media            # noqa: E402
 
 HAVE_PIL = images.pil_image() is not None
 
@@ -298,8 +298,8 @@ class ScaledImageTests(CacheDirCase):
     def setUp(self):
         super().setUp()
         images.pil_open = lambda path: None
-        images._pil_reduce = lambda source, width, target: False
-        images._ffmpeg_reduce = lambda source, width, target: False
+        images._pil_reduce = lambda source, width, target, o: False
+        images._ffmpeg_reduce = lambda source, width, target, o: False
         self.png = self.write("pic.png", fixtures.png(2000, 1500))
         self.arw = self.write("cam.ARW", fixtures.raw_with_preview())
 
@@ -325,14 +325,14 @@ class ScaledImageTests(CacheDirCase):
     def test_pillow_reduces_and_the_copy_is_kept(self):
         built = []
 
-        def reduce_with_pillow(source, width, target):
-            built.append((source, width, target))
+        def reduce_with_pillow(source, width, target, orientation=None):
+            built.append((source, width, target, orientation))
             with open(target + ".part", "wb") as f:
                 f.write(b"jpeg")
             return True
 
         images._pil_reduce = reduce_with_pillow
-        images._ffmpeg_reduce = lambda s, w, t: (_ for _ in ()).throw(
+        images._ffmpeg_reduce = lambda s, w, t, o: (_ for _ in ()).throw(
             AssertionError("Pillow worked, ffmpeg must not be asked"))
         target = self.target_for(self.png, 100)
         self.assertEqual(self.scale(self.png), target)
@@ -342,9 +342,9 @@ class ScaledImageTests(CacheDirCase):
             self.assertEqual(f.read(), b"jpeg")
 
     def test_pillow_giving_up_falls_back_to_ffmpeg(self):
-        images._pil_reduce = lambda s, w, t: False
+        images._pil_reduce = lambda s, w, t, o: False
 
-        def reduce_with_ffmpeg(source, width, target):
+        def reduce_with_ffmpeg(source, width, target, orientation=None):
             with open(target + ".part", "wb") as f:
                 f.write(b"jpeg")
             return True
@@ -355,7 +355,7 @@ class ScaledImageTests(CacheDirCase):
 
     def test_a_picture_already_that_small_is_sent_whole(self):
         # nothing to shrink: the browser can paint this one as it is
-        images._pil_reduce = lambda s, w, t: None
+        images._pil_reduce = lambda s, w, t, o: None
         self.assertEqual(self.scale(self.png), self.png)
         # a raw file's preview is copied instead, since a browser cannot
         # paint the raw file itself
@@ -383,7 +383,7 @@ class ScaledImageTests(CacheDirCase):
         self.assertEqual(self.scale(self.png), self.png)
 
     def test_a_raw_file_hands_over_its_own_preview(self):
-        def reduce(source, width, target):
+        def reduce(source, width, target, orientation=None):
             with open(target + ".part", "wb") as f:
                 f.write(b"preview jpeg")
             return True
@@ -408,8 +408,8 @@ class ScaledImageTests(CacheDirCase):
                                     0) + ".jpg")
         with open(source, "wb") as f:
             f.write(b"preview jpeg")
-        images._pil_reduce = lambda s, w, t: False
-        images._ffmpeg_reduce = lambda s, w, t: False
+        images._pil_reduce = lambda s, w, t, o: False
+        images._ffmpeg_reduce = lambda s, w, t, o: False
         # the cache folder is made read-only, so no copy can be written and
         # the file the preview was read into is handed over instead
         os.chmod(images.IMAGE_CACHE_DIR, 0o500)
@@ -501,6 +501,333 @@ class VideoThumbTests(CacheDirCase):
         junk = self.write("junk.mp4", b"\x00" * 64)
         shutil.which = lambda name, **kw: "/no/such/ffmpeg"
         self.assertIsNone(images.video_thumb(junk))
+
+
+class OrientationTests(CacheDirCase):
+    """The turn a file asks for, and what it does to the pixels.
+
+    Pillow decodes the stored pixels and reads the Orientation tag without
+    applying it, so without the transpose every thumbnail of a photo taken with
+    the camera turned comes out on its side. The value is read with ExifTool,
+    which answers in words, and by the built-in reader when it is not there.
+    """
+
+    def raw(self, orientation=6, name="cam.ARW"):
+        return self.write(name, fixtures.raw_with_preview(
+            orientation=orientation))
+
+    def test_a_raw_files_quarter_turn(self):
+        self.assertEqual(images.image_orientation(self.raw(6)), 6)
+
+    def test_every_value_exiftool_spells_out(self):
+        # ExifTool answers the tag in words, and each is a different turn. An
+        # upright file needs no turn at all, so it reads as no answer.
+        for value in range(1, 9):
+            path = self.raw(value, "v%d.ARW" % value)
+            self.assertEqual(images.image_orientation(path),
+                             None if value == 1 else value, value)
+
+    def test_an_upright_file_needs_no_turn(self):
+        self.assertIsNone(images.image_orientation(self.raw(1)))
+
+    def test_a_value_that_means_nothing(self):
+        self.assertIsNone(images.image_orientation(self.raw(9)))
+
+    def test_a_missing_file(self):
+        self.assertIsNone(images.image_orientation(
+            os.path.join(self.root, "gone.ARW")))
+
+    def test_a_file_exiftool_cannot_read_falls_back_to_the_tiff(self):
+        # the built-in reader parses the same tag out of the file itself
+        for value in (3, 6, 8):
+            path = self.raw(value, "builtin%d.ARW" % value)
+            images.exiftool_tags = lambda p, tags: None
+            self.assertEqual(images.image_orientation(path), value, value)
+
+    def test_a_bare_number_reads_as_one(self):
+        path = self.raw(6, "bare.ARW")
+        images.exiftool_tags = lambda p, tags: {"Orientation": "6"}
+        self.assertEqual(images.image_orientation(path), 6)
+
+    def test_a_word_that_means_nothing(self):
+        path = self.raw(6, "nonsense.ARW")
+        images.exiftool_tags = lambda p, tags: {"Orientation": "sideways"}
+        # ExifTool's answer is unusable, so the file's own tag is the answer
+        self.assertEqual(images.image_orientation(path), 6)
+
+    def test_the_answer_is_cached_per_file_version(self):
+        path = self.raw(6)
+        self.assertEqual(images.image_orientation(path), 6)
+        first = images.ORIENT_CACHE[path][0]
+        stamp = (2000000000.0, 2000000000.0)
+        os.utime(path, stamp)
+        self.assertEqual(images.image_orientation(path), 6)
+        self.assertNotEqual(images.ORIENT_CACHE[path][0], first,
+                            "a rewritten file is read again")
+        self.assertEqual(images.ORIENT_CACHE[path][0], images._stat_key(path))
+
+    def test_a_jpegs_tag_is_read_by_exiftool(self):
+        # a JPEG carries its own tag: ExifTool reads it straight from the APP1,
+        # where the built-in reader has nothing to parse (it reads TIFF files)
+        path = self.write("turned.jpg", fixtures.exif_jpeg(orientation=8))
+        self.assertEqual(images.image_orientation(path), 8)
+        images.exiftool_tags = lambda p, tags: None
+        self.assertIsNone(images.image_orientation(self.write(
+            "turned2.jpg", fixtures.exif_jpeg(orientation=8))))
+
+
+class OrientedPixelsTests(CacheDirCase):
+    """What the transpose actually does to pixels, with a decoded image."""
+
+    def setUp(self):
+        super().setUp()
+        try:
+            from PIL import Image
+        except ImportError:                     # pragma: no cover
+            self.skipTest("Pillow not installed")
+        self.Image = Image
+
+    def make(self, size=(600, 400), orientation=None, name="pic.jpg"):
+        """A real, decodable JPEG, optionally carrying an Orientation tag."""
+        from PIL import Image
+        path = os.path.join(self.root, name)
+        image = Image.new("RGB", size, (200, 40, 90))
+        if orientation is not None:
+            exif = Image.Exif()
+            exif[274] = orientation
+            image.save(path, "JPEG", exif=exif)
+        else:
+            image.save(path, "JPEG")
+        return path
+
+    def shape_of(self, path, orientation=None):
+        img = images.pil_open(path)
+        img = images.oriented(img, orientation)
+        try:
+            return (img.width, img.height)
+        finally:
+            img.close()
+
+    def test_a_quarter_turn_swaps_the_axes(self):
+        path = self.make(orientation=6)
+        self.assertEqual(self.shape_of(path), (400, 600))
+
+    def test_the_other_way_swaps_them_back(self):
+        path = self.make(orientation=8)
+        self.assertEqual(self.shape_of(path), (400, 600))
+
+    def test_an_upright_image_is_left_alone(self):
+        path = self.make(orientation=1)
+        self.assertEqual(self.shape_of(path), (600, 400))
+
+    def test_an_image_with_no_tag_is_left_alone(self):
+        path = self.make()
+        self.assertEqual(self.shape_of(path), (600, 400))
+
+    def test_the_files_own_value_stands_for_a_raws_preview(self):
+        # a raw file's preview is stored uncorrected, so the file's own
+        # orientation is what the pixels are turned by, even when the image
+        # in hand carries nothing
+        path = self.make()
+        self.assertEqual(self.shape_of(path, orientation=6), (400, 600))
+
+    def test_a_turn_that_is_not_a_number(self):
+        path = self.make()
+        for value in ("6", None, 1.5, [6]):
+            self.assertEqual(self.shape_of(path, orientation=value),
+                              (600, 400), value)
+
+    def test_the_turn_is_applied_even_when_the_image_has_its_own(self):
+        # the file's value is authoritative: a preview that claims to be
+        # upright is still turned the way the raw file says
+        path = self.make(orientation=1)
+        self.assertEqual(self.shape_of(path, orientation=6), (400, 600))
+
+
+class OrientedThumbTests(CacheDirCase):
+    """The thumbnails and previews a portrait file produces."""
+
+    def setUp(self):
+        super().setUp()
+        try:
+            from PIL import Image
+        except ImportError:                     # pragma: no cover
+            self.skipTest("Pillow not installed")
+
+    def real_picture(self, name, size, orientation=None):
+        """A real, decodable JPEG, optionally carrying an Orientation tag."""
+        from PIL import Image
+        path = os.path.join(self.root, name)
+        image = Image.new("RGB", size, (30, 140, 60))
+        if orientation is None:
+            image.save(path, "JPEG")
+            return path
+        exif = image.getexif()
+        exif[274] = orientation
+        image.save(path, "JPEG", exif=exif)
+        return path
+
+    def raw_with_real_preview(self, orientation, name="cam.ARW"):
+        """A raw file whose embedded preview is a picture a decoder opens.
+
+        The fixture's preview is a header only, so the raw's own path through
+        the cache is exercised with one that decodes.
+        """
+        raw = self.write(name, fixtures.raw_with_preview(
+            orientation=orientation))
+        preview = self.real_picture("preview.jpg", (640, 480))
+        with open(preview, "rb") as f:
+            blob = f.read()
+        images.exiftool_preview = lambda p: blob
+        images.preview_jpeg = lambda p: blob
+        return raw
+
+    def test_a_portrait_raws_thumbnail_is_taller_than_wide(self):
+        # the sensor size is read the way the file is shown, so the scaled
+        # width comes from the side that faces the reader
+        raw = self.write("cam.ARW",
+                         fixtures.raw_with_preview(orientation=6))
+        size = images.image_size(raw)
+        self.assertEqual(size, (6336, 9504))
+        preview = self.real_picture("held.jpg", (640, 480))
+        target = os.path.join(images.IMAGE_CACHE_DIR, "thumb.jpg")
+        self.assertTrue(images._thumb_jpeg(preview, 320, target, 6))
+        from PIL import Image
+        with Image.open(target + ".part") as made:
+            self.assertGreater(made.height, made.width)
+            self.assertLessEqual(made.width, 320)
+
+    def test_a_portrait_raws_details_preview_is_taller_than_wide(self):
+        # the pane asks for ?raw=1&scale=0.05, which is scaled_image
+        raw = self.raw_with_real_preview(6)
+        size = images.image_size(raw)
+        made = images.scaled_image(raw, 0.05, native_size=size)
+        self.assertTrue(made and made != raw)
+        from PIL import Image
+        with Image.open(made) as img:
+            self.assertGreater(img.height, img.width)
+            self.assertLessEqual(img.width, int(0.05 * size[0]) + 1)
+
+    def test_an_unrotated_file_keeps_its_shape(self):
+        raw = self.raw_with_real_preview(1)
+        size = images.image_size(raw)
+        self.assertEqual(size, (9504, 6336))
+        made = images.scaled_image(raw, 0.05, native_size=size)
+        from PIL import Image
+        with Image.open(made) as img:
+            self.assertGreater(img.width, img.height)
+
+    def test_a_phone_photo_with_no_exiftool_is_still_turned(self):
+        # the image's own tag is the turn when ExifTool cannot read it
+        path = self.real_picture("phone.jpg", (600, 400), orientation=6)
+        images.exiftool_tags = lambda p, tags: None
+        target = os.path.join(images.IMAGE_CACHE_DIR, "phone-thumb.jpg")
+        self.assertTrue(images._thumb_jpeg(path, 320, target))
+        from PIL import Image
+        with Image.open(target + ".part") as made:
+            self.assertGreater(made.height, made.width)
+
+
+class VideoThumbSeekTests(CacheDirCase):
+    """Where in a video the grid's frame comes from.
+
+    The first frame is a poor cover - a title card, a fade up from black, a
+    studio logo - so the grab starts a little way in instead. ffmpeg and the
+    probe behind the duration are stubbed here, which is what makes the exact
+    command line assertable without either program installed.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.clip = self.write("clip.mp4", fixtures.mp4())
+        self.commands = []
+        # a name of its own: the parent's setUp keeps its own saved state
+        self.saved_stubs = (media.cached_duration, images.subprocess.run,
+                           shutil.which)
+        images.subprocess.run = self.record
+
+    def tearDown(self):
+        (media.cached_duration, images.subprocess.run, shutil.which) = \
+            self.saved_stubs
+        media.INFO_CACHE.clear()
+        super().tearDown()
+
+    def record(self, cmd, **kwargs):
+        """A stand-in ffmpeg: remembers the command, writes the frame."""
+        self.commands.append((cmd, kwargs))
+        with open(cmd[-1], "wb") as f:
+            f.write(b"a jpeg")
+        return type("Done", (), {"stdout": b"", "stderr": b"",
+                                "returncode": 0})()
+
+    def grab(self, duration):
+        """Probe a fixed duration and grab the frame."""
+        media.cached_duration = lambda path: duration
+        shutil.which = lambda name, **kw: (
+            "/fake/ffmpeg" if name == "ffmpeg" else None)
+        return images.video_thumb(self.clip)
+
+    def seek_of(self, command):
+        return (command[command.index("-ss") + 1] if "-ss" in command
+                else None)
+
+    def test_the_frame_comes_from_five_percent_in(self):
+        self.assertTrue(self.grab(200.0))
+        self.assertEqual(len(self.commands), 1)
+        self.assertEqual(self.seek_of(self.commands[0][0]), "10.000")
+
+    def test_the_seek_is_a_keyframe_seek(self):
+        # -ss before -i is what makes it jump rather than decode up to it,
+        # which is the whole of the cost on a long file
+        self.grab(120.0)
+        command = self.commands[0][0]
+        self.assertLess(command.index("-ss"), command.index("-i"),
+                        "-ss belongs before -i")
+
+    def test_a_duration_nobody_knows_takes_the_first_frame(self):
+        # no probe answer, no idea where 5% is: the old behaviour stands
+        self.grab(None)
+        self.assertIsNone(self.seek_of(self.commands[0][0]))
+        self.assertIn("-i", self.commands[0][0])
+
+    def test_a_zero_duration_takes_the_first_frame(self):
+        self.grab(0)
+        self.assertIsNone(self.seek_of(self.commands[0][0]))
+
+    def test_a_tiny_file_gets_a_tiny_seek_that_is_never_negative(self):
+        self.grab(0.4)
+        self.assertEqual(self.seek_of(self.commands[0][0]), "0.020")
+
+    def test_a_long_file_seeks_a_long_way_in(self):
+        self.grab(7200.0)                    # a two-hour film
+        self.assertEqual(self.seek_of(self.commands[0][0]), "360.000")
+
+    def test_the_rest_of_the_command_is_left_alone(self):
+        self.grab(60.0)
+        command = self.commands[0][0]
+        self.assertEqual(command[:5],
+                         ["/fake/ffmpeg", "-hide_banner", "-loglevel", "error",
+                          "-y"])
+        self.assertIn("-frames:v", command)
+        self.assertEqual(command[command.index("-frames:v") + 1], "1")
+        self.assertEqual(command[command.index("-vf") + 1], "scale=320:-1")
+        self.assertEqual(command[command.index("-f") + 1], "image2")
+        self.assertEqual(command[command.index("-c:v") + 1], "mjpeg")
+        self.assertTrue(command[-1].endswith(".part"))
+        self.assertEqual(command[command.index("-i") + 1], self.clip)
+
+    def test_the_same_file_is_grabbed_once(self):
+        first = self.grab(100.0)
+        second = self.grab(100.0)
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.commands), 1, "the cache answered the 2nd")
+
+    def test_a_rewritten_file_is_grabbed_again(self):
+        self.grab(100.0)
+        stamp = (2000000000.0, 2000000000.0)
+        os.utime(self.clip, stamp)
+        self.grab(100.0)
+        self.assertEqual(len(self.commands), 2)
 
 
 class ImageSizeTests(CacheDirCase):

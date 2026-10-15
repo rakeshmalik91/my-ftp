@@ -140,12 +140,12 @@ def pixel_height_of(pixel_width, width, height):
 
 
 def raw_with_preview(sensor=(9504, 6336), preview=(640, 480),
-                     make="SONY", model="ILCE-7RM5"):
+                     make="SONY", model="ILCE-7RM5", orientation=1):
     """A raw file: TIFF metadata plus a SubIFD holding the sensor size, and a
     preview JPEG recorded the way cameras record it."""
     preview_jpeg = tiny_jpeg(*preview)
     ifd0 = [(271, TIFF_ASCII, make), (272, TIFF_ASCII, model),
-            (274, TIFF_SHORT, (1,))]
+            (274, TIFF_SHORT, (orientation,))]
     exif = [(36867, TIFF_ASCII, "2026:02:26 15:06:21"),
             (34855, TIFF_SHORT, (800,)),
             (33434, TIFF_RATIONAL, (1, 320)),

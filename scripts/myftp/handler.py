@@ -15,9 +15,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 from myftp.images import (IMAGE_CACHE_DIR, IMAGE_SEMAPHORE, THUMB_WIDTH,
-                          _image_cache_key, _image_lock, _thumb_jpeg,
-                          _thumb_source, image_meta, prune_image_cache,
-                          scaled_image, video_thumb)
+                          _ffmpeg_reduce, _image_cache_key, _image_lock,
+                          _thumb_jpeg, _thumb_source, image_meta,
+                          image_orientation, prune_image_cache, scaled_image,
+                          video_thumb)
 from myftp.kinds import (EXTRA_MIME, NATIVE_IMAGE_EXTS, PREVIEWABLE,
                          file_kind, is_hidden_name, safe_upload_path)
 from myftp.listing import INFER_VERSION, album_art, folder_is_image, \
@@ -521,8 +522,9 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         same way. Something with no decodable raster at all - an SVG, or a raw
         with no preview - is sent back as itself. """
         key = _stat_key(full)
+        orientation = image_orientation(full)
         target = os.path.join(IMAGE_CACHE_DIR,
-                              _image_cache_key(full, key, fit) + ".jpg")
+                              _image_cache_key(full, key, fit, orientation) + ".jpg")
         if os.path.isfile(target):
             return self.send_file(target, inline=True, cache="no-cache")
         # A cache hit above never reaches here, so a re-opened folder stays
@@ -539,13 +541,17 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                 with _image_lock(target):
                     if os.path.isfile(target):
                         return self.send_file(target, inline=True,
-                                              cache="no-cache")
-                    made = _thumb_jpeg(source, fit, target)
+                                               cache="no-cache")
+                    # the file's own turn, applied to the thumbnail: a raw
+                    # file's preview is stored uncorrected
+                    made = _thumb_jpeg(source, fit, target, orientation)
+                    if not made:
+                        made = _ffmpeg_reduce(source, fit, target, orientation)
                     if made and os.path.isfile(target + ".part"):
                         os.replace(target + ".part", target)
                         prune_image_cache()
                         return self.send_file(target, inline=True,
-                                              cache="no-cache")
+                                               cache="no-cache")
                     # could not be resized: hand over the closest paintable
                     # source (a raw's preview, or the native file itself)
                     return self.send_file(source, inline=True, cache="no-cache")

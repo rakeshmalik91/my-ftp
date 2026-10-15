@@ -139,6 +139,10 @@ def ffprobe_summary(data):
                 except ValueError:
                     pass
     duration = _number(fmt.get("duration"))
+    if duration is None and video:
+        duration = _number(video.get("duration"))
+    if duration is None and audio:
+        duration = _number(audio.get("duration"))
     return {
         "container": container_name(fmt),
         "duration": int(duration) if duration is not None else None,

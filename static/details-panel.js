@@ -242,7 +242,9 @@
         preview.appendChild(img);
       } else if (kind === "video") {
         var vid = document.createElement("video");
-        vid.src = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1");
+        var base = href + (href.indexOf("?") === -1 ? "?raw=1" : "&raw=1");
+        vid.src = base;
+        vid.poster = base + "&frame=1";
         vid.controls = true;
         vid.preload = "metadata";
         preview.appendChild(vid);

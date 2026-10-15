@@ -15,13 +15,15 @@ import tempfile
 import threading
 from datetime import datetime
 
-from myftp.exif import (EXIF_TAKEN, exif_size_oriented, exif_rows,
-                        exiftool_meta, exiftool_preview, exiftool_tags,
-                        gif_size, bmp_size, jpeg_size_and_exif, png_size,
-                        preview_jpeg, tiff_ifds, tiff_size, tiff_text,
+from myftp.exif import (EXIF_TAKEN, TIFF_ORIENTATION, exif_size_oriented,
+                        exif_rows, exiftool_meta, exiftool_preview,
+                        exiftool_tags, gif_size, bmp_size,
+                        jpeg_size_and_exif, png_size, preview_jpeg,
+                        tiff_ifds, tiff_number, tiff_size, tiff_text,
                         webp_size)
 from myftp.kinds import (HEIF_EXTS, IMAGE_EXTS, NATIVE_IMAGE_EXTS,
                          RAW_IMAGE_EXTS)
+from myftp import media
 from myftp.state import NO_WINDOW, _stat_key
 
 # Every raster the browser wants small - the grid thumbnails, the details-pane
@@ -33,6 +35,55 @@ IMAGE_SCALE_VIEW = 0.25
 IMAGE_CACHE_DIR = os.path.join(tempfile.gettempdir(), "myftp-images")
 IMAGE_CACHE_LIMIT = 4 * 1024 * 1024 * 1024
 VIDEO_THUMB_WIDTH = 320     # a frame grabs quicker and reads as a thumbnail
+# Where in a video the grid's frame comes from, as a share of its runtime. The
+# first frame is a poor cover: a title card, a fade up from black, a studio
+# logo - all too common at 0:00, and none of it says anything about the file.
+# A little way in is real footage, and it skips whatever the file opens on.
+VIDEO_THUMB_SEEK_FRACTION = 0.05
+# The EXIF Orientation values that need the pixels turned, and how: 1 (upright)
+# and anything undefined mean "show as stored", so they are simply absent.
+# Pillow decodes the stored pixels and reads this tag without ever applying
+# it, which is why every thumbnail of a photo taken with the camera held at an
+# angle would otherwise come out on its side.
+TRANSPOSE_OF = {
+    2: "FLIP_LEFT_RIGHT",
+    3: "ROTATE_180",
+    4: "FLIP_TOP_BOTTOM",
+    5: "TRANSPOSE",
+    6: "ROTATE_270",
+    7: "TRANSVERSE",
+    8: "ROTATE_90",
+}
+# ExifTool answers the Orientation tag in words rather than in the number the
+# tag holds, so the words are what have to be read back. Each phrase is matched
+# whole: "mirror horizontal" and "mirror horizontal and rotate 270 CW" are two
+# different turns, and one starts with the other.
+ORIENT_WORDS = (
+    (1, "horizontal (normal)"),
+    (2, "mirror horizontal"),
+    (3, "rotate 180"),
+    (4, "mirror vertical"),
+    (5, "mirror horizontal and rotate 270 cw"),
+    (6, "rotate 90 cw"),
+    (7, "mirror horizontal and rotate 90 cw"),
+    (8, "rotate 270 cw"),
+)
+# The Orientation values that swap the two axes: a quarter turn one way or the
+# other, with or without a mirror. A file shown on its side is narrower than the
+# pixels it is stored at.
+ORIENT_SWAPS_AXES = frozenset({5, 6, 7, 8})
+# How each turn is asked of ffmpeg, whose transpose filter numbers differ from
+# the EXIF ones: 1 turns clockwise where EXIF 6 does, 2 counter-clockwise where
+# EXIF 8 does, and the two that flip as well turn the other way round.
+FFMPEG_ORIENT = {
+    2: "hflip",
+    3: "hflip,vflip",
+    4: "vflip",
+    5: "transpose=3",
+    6: "transpose=1",
+    7: "transpose=0",
+    8: "transpose=2",
+}
 IMAGE_LOCKS = {}
 IMAGE_LOCKS_GUARD = threading.Lock()
 # A folder of many images fires one ?raw=1&scale per tile at once. Decoding a
@@ -109,9 +160,10 @@ def _image_lock(target):
     return lock
 
 
-def _image_cache_key(path, key, width):
+def _image_cache_key(path, key, width, orientation=None):
     """Stable file name for a scaled copy of path at this width."""
-    stamp = "%s|%d|%d|%s" % (os.path.abspath(path), key[0], key[1], width)
+    stamp = "%s|%d|%d|%s|%s" % (os.path.abspath(path), key[0], key[1], width,
+                                 orientation or "")
     return hashlib.sha256(stamp.encode("utf-8", "replace")).hexdigest()[:20]
 
 
@@ -338,11 +390,103 @@ def _png_exif(head):
     return None
 
 
-def _pil_reduce(source, width, target):
+def _transpose_of(orientation):
+    """Pillow's transpose method for an Orientation value, or None."""
+    if not isinstance(orientation, int):
+        return None
+    name = TRANSPOSE_OF.get(orientation)
+    if not name:
+        return None
+    module = pil_image()
+    # Pillow 9.1 moved these constants under Transpose
+    methods = getattr(module, "Transpose", module)
+    return getattr(methods, name, None)
+
+
+def oriented(img, orientation=None):
+    """The pixels of an open image, turned the way its EXIF says.
+
+    Pillow decodes the stored pixels and reads the Orientation tag without
+    applying it, so a photo a camera was held at an angle for comes out lying
+    on its side in every thumbnail, preview and album art. A raw file's own
+    value is what stands for the preview JPEG embedded inside it - a camera
+    writes the preview uncorrected and records the turn on the file - so when
+    `orientation` is given it wins over whatever the image carries itself.
+    """
+    if not orientation:
+        try:
+            orientation = img.getexif().get(TIFF_ORIENTATION)
+        except Exception:
+            orientation = None
+    if isinstance(orientation, float) and orientation.is_integer():
+        orientation = int(orientation)
+    method = _transpose_of(orientation)
+    if method is None:
+        return img
+    try:
+        return img.transpose(method)
+    except Exception:
+        return img
+
+
+ORIENT_CACHE = {}
+
+
+def image_orientation(full):
+    """The way an image wants to be shown, as an EXIF Orientation value.
+
+    ExifTool reads the tag reliably across camera formats but answers in words;
+    the built-in TIFF reader parses the same tag from the file itself and is
+    what stands in when ExifTool is not installed. A missing, empty or
+    shapeless answer counts as upright, which needs no transpose at all.
+    """
+    key = _stat_key(full)
+    if key is None:
+        return None
+    cached = ORIENT_CACHE.get(full)
+    if cached and cached[0] == key:
+        return cached[1]
+    value = None
+    tags = exiftool_tags(full, ["Orientation"])
+    if tags:
+        words = (tags.get("Orientation") or "").strip().lower()
+        # a tag some other tool answered with the bare number reads as is
+        if words.isdigit():
+            value = int(words)
+        else:
+            for number, name in ORIENT_WORDS:
+                if words == name:
+                    value = number
+                    break
+    if value is None:
+        try:
+            with open(full, "rb") as f:
+                def reader(offset, length, handle=f):
+                    handle.seek(offset)
+                    return handle.read(length)
+                parsed = tiff_ifds(reader)
+                value = tiff_number(parsed[0], TIFF_ORIENTATION) if parsed \
+                    else None
+        except (OSError, struct.error, ValueError):
+            value = None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if value not in TRANSPOSE_OF:
+        value = None                      # upright, or a value that means nothing
+    if len(ORIENT_CACHE) > 256:
+        ORIENT_CACHE.clear()
+    ORIENT_CACHE[full] = (key, value)
+    return value
+
+
+def _pil_reduce(source, width, target, orientation=None):
     """Resize source to width px wide with Pillow.
 
-    True when `target`.part now holds the shrunk image, None when the image is
-    already that small, False when Pillow cannot help at all.
+    The pixels are turned the way their EXIF says before the frame is measured,
+    so a photo held at an angle comes out as it was meant to be seen rather
+    than lying on its side. True when `target`.part now holds the shrunk
+    image, None when the image is already that small, False when Pillow cannot
+    help at all.
     """
     img = pil_open(source)
     if img is None:
@@ -350,16 +494,11 @@ def _pil_reduce(source, width, target):
     tmp = target + ".part"
     try:
         with img:
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            img = oriented(img, orientation)
             if img.width <= width:
                 return None                 # nothing to shrink
-            # draft() lets JPEG decode at a reduced resolution (up to 1/8),
-            # which is far cheaper than decoding full-size then shrinking -
-            # the win for a folder of large edited photos
-            try:
-                img.draft("RGB", (width, 0))
-            except Exception:
-                pass
-            img = img.convert("RGB") if img.mode not in ("RGB", "L") else img
             height = max(1, round(img.height * width / img.width))
             img = img.resize((width, height), pil_image().LANCZOS)
             img.save(tmp, "JPEG", quality=85, optimize=True, progressive=True)
@@ -372,12 +511,13 @@ def _pil_reduce(source, width, target):
         return False
 
 
-def _thumb_jpeg(source, width, target):
+def _thumb_jpeg(source, width, target, orientation=None):
     """Re-encode an image to a JPEG no wider than `width`, never upscaling.
 
     The grid thumbnails, the details preview and the album art all use this:
     the light JPEG format keeps them small, and an image already at or under
-    the width keeps its pixels instead of being shrunk.
+    the width keeps its pixels instead of being shrunk. The orientation is
+    applied before the size is measured, because a quarter turn swaps the axes.
     """
     img = pil_open(source)
     if img is None:
@@ -387,15 +527,10 @@ def _thumb_jpeg(source, width, target):
         with img:
             if img.mode not in ("RGB", "L"):
                 img = img.convert("RGB")
+            img = oriented(img, orientation)
             if img.width > width:
-                # draft() decodes JPEG at a reduced resolution when it is large
-                try:
-                    img.draft("RGB", (width, 0))
-                except Exception:
-                    pass
-                if img.width > width:
-                    height = max(1, round(img.height * width / img.width))
-                    img = img.resize((width, height), pil_image().LANCZOS)
+                height = max(1, round(img.height * width / img.width))
+                img = img.resize((width, height), pil_image().LANCZOS)
             img.save(tmp, "JPEG", quality=85, optimize=True, progressive=True)
         return os.path.isfile(tmp) and os.path.getsize(tmp) > 0
     except Exception:
@@ -429,15 +564,24 @@ def _thumb_source(full):
     return None
 
 
-def _ffmpeg_reduce(src, width, target):
-    """Resize with ffmpeg into `target`; True on success."""
+def _ffmpeg_reduce(src, width, target, orientation=None):
+    """Resize with ffmpeg into `target`; True on success.
+
+    The fallback for a file Pillow cannot open. It turns the pixels with a
+    transpose filter as well, so the fallback shows a photo at an angle the
+    same way the Pillow path does.
+    """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return False
     tmp = target + ".part"
     try:
+        turn = FFMPEG_ORIENT.get(orientation)
+        filter = "scale=%d:-1" % max(1, width)
+        if turn:
+            filter += "," + turn
         subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                        "-i", src, "-vf", "scale=%d:-1" % max(1, width),
+                        "-i", src, "-vf", filter,
                         "-frames:v", "1", tmp],
                        capture_output=True, timeout=180, check=True,
                        creationflags=NO_WINDOW)
@@ -473,9 +617,12 @@ def scaled_image(path, scale=1.0, native_size=None):
         return None
     if native_size is None:
         native_size = image_size(path)
+    # a photo a camera was held at an angle for: the turn the file asks for,
+    # applied to whatever decode the rest of this function makes
+    orientation = image_orientation(path)
     width = int(scale * native_size[0]) if native_size else 0
     target = os.path.join(IMAGE_CACHE_DIR,
-                          _image_cache_key(path, key, width) + ".jpg")
+                          _image_cache_key(path, key, width, orientation) + ".jpg")
     if os.path.isfile(target):
         return target
     with _image_lock(target):
@@ -499,11 +646,18 @@ def scaled_image(path, scale=1.0, native_size=None):
             else:
                 source, decodable = path, False
             if width:
-                shrunk = _pil_reduce(source, width, target)
+                shrunk = _pil_reduce(source, width, target, orientation)
                 if shrunk is None:
-                    shrunk = _copy_file(source, target) if decodable else False
+                    # already small enough to hand over as it is - except that a
+                    # raw file's preview is stored uncorrected, so a turned one
+                    # has to be re-encoded rather than copied byte for byte
+                    if orientation:
+                        shrunk = _thumb_jpeg(source, width, target,
+                                             orientation)
+                    elif decodable:
+                        shrunk = _copy_file(source, target)
                 elif not shrunk:
-                    shrunk = _ffmpeg_reduce(source, width, target)
+                    shrunk = _ffmpeg_reduce(source, width, target, orientation)
             else:
                 shrunk = _copy_file(source, target) if decodable else False
             if not shrunk and decodable:
@@ -522,15 +676,20 @@ def scaled_image(path, scale=1.0, native_size=None):
 def video_thumb(path, width=VIDEO_THUMB_WIDTH):
     """One frame of a video as a small JPEG, for the image grid.
 
-    Lives in the same cache as the scaled images, keyed by width, so a folder
-    scrolls smoothly after the first pass and costs one ffmpeg call per file
-    version. None means ffmpeg could not produce a frame.
+    The frame is taken a fraction of the way into the file, not from its very
+    start: the opening is too often a black title card or a studio logo, which
+    says nothing about what the video holds. Lives in the same cache as the
+    scaled images, keyed by width, so a folder scrolls smoothly after the first
+    pass and costs one ffmpeg call per file version. None means ffmpeg could
+    not produce a frame.
     """
     key = _stat_key(path)
     if key is None:
         return None
     target = os.path.join(IMAGE_CACHE_DIR,
-                          "v" + _image_cache_key(path, key, width) + ".jpg")
+                          ("v%d_" % int(VIDEO_THUMB_SEEK_FRACTION * 100)
+                           if VIDEO_THUMB_SEEK_FRACTION else "v")
+                          + _image_cache_key(path, key, width) + ".jpg")
     if os.path.isfile(target):
         return target
     with _image_lock(target):
@@ -543,13 +702,32 @@ def video_thumb(path, width=VIDEO_THUMB_WIDTH):
         try:
             os.makedirs(IMAGE_CACHE_DIR, exist_ok=True)
             with IMAGE_SEMAPHORE:     # one frame grab a machine core at a time
+                # -ss before -i is a keyframe seek: it jumps straight there
+                # instead of decoding everything up to it, which is the whole
+                # of the cost on a long file
+                seek = []
+                duration = media.cached_duration(path)
+                if duration:
+                    at = max(0.0, duration * VIDEO_THUMB_SEEK_FRACTION)
+                    seek = ["-ss", "%.3f" % at]
                 subprocess.run(
-                    [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                     "-i", path, "-vf", "scale=%d:-1" % max(1, width),
-                     "-frames:v", "1", "-f", "image2",
-                     "-c:v", "mjpeg", tmp],
+                    [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+                    + seek
+                    + ["-i", path, "-vf", "scale=%d:-1" % max(1, width),
+                       "-frames:v", "1", "-f", "image2",
+                       "-c:v", "mjpeg", tmp],
                     capture_output=True, timeout=120, check=False,
                     creationflags=NO_WINDOW)
+                if not (os.path.isfile(tmp) and os.path.getsize(tmp) > 0) and seek:
+                    if os.path.isfile(tmp):
+                        os.remove(tmp)
+                    subprocess.run(
+                        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                         "-i", path, "-vf", "scale=%d:-1" % max(1, width),
+                         "-frames:v", "1", "-f", "image2",
+                         "-c:v", "mjpeg", tmp],
+                        capture_output=True, timeout=120, check=False,
+                        creationflags=NO_WINDOW)
             if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
                 os.replace(tmp, target)
                 prune_image_cache()
@@ -562,7 +740,12 @@ def video_thumb(path, width=VIDEO_THUMB_WIDTH):
 
 
 def image_size(path):
-    """(width, height) of an image, decoding as little as possible."""
+    """(width, height) of an image, decoding as little as possible.
+
+    The size is the one the file is *shown* at, not the one its pixels are
+    stored at: a photo a camera was held at an angle for is swapped, exactly as
+    the thumbnails and the details rows are.
+    """
     ext = os.path.splitext(path)[1].lower()
     key = _stat_key(path)
     if key is None:
@@ -572,7 +755,8 @@ def image_size(path):
         return cached[1]
     size = None
     if ext in RAW_IMAGE_EXTS:
-        tags = exiftool_tags(path, ["ImageWidth", "ImageHeight"])
+        tags = exiftool_tags(path, ["ImageWidth", "ImageHeight",
+                                    "Orientation"])
         if tags:
             try:
                 w = int(tags.get("ImageWidth") or 0)
@@ -599,6 +783,8 @@ def image_size(path):
                     size = (img.width, img.height)
             except Exception:
                 size = None
+    if size and image_orientation(path) in ORIENT_SWAPS_AXES:
+        size = (size[1], size[0])
     if len(IMAGE_SIZE_CACHE) > 256:
         IMAGE_SIZE_CACHE.clear()
     IMAGE_SIZE_CACHE[path] = (key, size)
