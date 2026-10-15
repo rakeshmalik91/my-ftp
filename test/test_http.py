@@ -698,6 +698,7 @@ class VideoTests(HttpCase):
         if status == 200:
             self.assertEqual(headers.get("Content-Type"), "image/jpeg")
             self.assertTrue(body.startswith(b"\xff\xd8"))
+            self.assertIsNotNone(headers.get("ETag"))
         else:
             self.assertEqual(status, 501)
 
@@ -1081,6 +1082,49 @@ class ThumbFitTests(unittest.TestCase):
         self.assertTrue(body.startswith(b"\xff\xd8"))     # a JPEG, not the raw
         with open(os.path.join(self.pics, "cam.ARW"), "rb") as f:
             self.assertNotEqual(body, f.read())
+
+    def test_thumbnail_etag_and_304_not_modified(self):
+        req = urllib.request.Request(self.base + "/Pics/small.png?raw=1&thumb=1")
+        with urllib.request.urlopen(req, timeout=60) as res:
+            self.assertEqual(res.status, 200)
+            etag = res.headers.get("ETag")
+            self.assertTrue(etag and etag.startswith('"') and etag.endswith('"'))
+            self.assertEqual(res.headers.get("Cache-Control"), "no-cache")
+
+        # Conditional request with matching If-None-Match
+        cond_req = urllib.request.Request(self.base + "/Pics/small.png?raw=1&thumb=1",
+                                          headers={"If-None-Match": etag})
+        try:
+            with urllib.request.urlopen(cond_req, timeout=60) as res:
+                self.assertEqual(res.status, 304)
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 304)
+            self.assertEqual(exc.headers.get("ETag"), etag)
+            self.assertEqual(exc.read(), b"")
+
+        # Non-matching If-None-Match gives 200
+        mismatch_req = urllib.request.Request(self.base + "/Pics/small.png?raw=1&thumb=1",
+                                              headers={"If-None-Match": '"different_etag"'})
+        with urllib.request.urlopen(mismatch_req, timeout=60) as res:
+            self.assertEqual(res.status, 200)
+
+    def test_thumbnail_etag_changes_when_file_is_modified(self):
+        req = urllib.request.Request(self.base + "/Pics/small.png?raw=1&thumb=1")
+        with urllib.request.urlopen(req, timeout=60) as res:
+            etag1 = res.headers.get("ETag")
+
+        # Modify the small.png file mtime
+        time.sleep(0.01)
+        stat = os.stat(self.small)
+        os.utime(self.small, (stat.st_atime + 10, stat.st_mtime + 10))
+
+        # Old ETag should no longer match, returning 200 with new ETag
+        cond_req = urllib.request.Request(self.base + "/Pics/small.png?raw=1&thumb=1",
+                                          headers={"If-None-Match": etag1})
+        with urllib.request.urlopen(cond_req, timeout=60) as res:
+            self.assertEqual(res.status, 200)
+            etag2 = res.headers.get("ETag")
+            self.assertNotEqual(etag1, etag2)
 
 
 def raw_with_real_preview(preview, orientation=1):

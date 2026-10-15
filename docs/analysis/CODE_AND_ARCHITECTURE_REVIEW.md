@@ -217,8 +217,11 @@ An in-depth review of existing repository documentation (`docs/` and `docs/featu
    - Verified across regular, streaming, and error responses with unit tests in `test/test_http.py`.
 
 ### Priority 3: Architecture & Performance Enhancements
-1. **HTTP Conditional Caching for Media**:
-   - Instead of unconditional `Cache-Control: no-cache` for generated thumbnails, support `ETag` (derived from the 5-tuple cache key) and answer `304 Not Modified` when `If-None-Match` matches.
+1. **HTTP Conditional Caching for Media (Completed)**:
+   - Implemented conditional HTTP caching with `ETag` (derived from the 5-tuple cache key `abspath|mtime_ns|size|fit_width|orientation`) and `If-None-Match` in `send_file`, `_send_fitted_jpeg`, `send_scaled_image`, and `send_video_frame`.
+   - Returns HTTP `304 Not Modified` with empty body on cache hits, avoiding unnecessary disk I/O, semaphore acquisition, and Pillow/FFmpeg resizing on repeat requests.
+   - Automatically issues fresh ETags and HTTP 200 when source files are touched or modified.
+   - Verified with unit tests in `test/test_http.py`.
 2. **Template Modernization**:
    - While the zero-dependency string replacement (`.replace("%%TAG%%", ...)`) in [`pages.py`](file:///d:/Projects/my-ftp/scripts/myftp/pages.py) is lightweight, adopting a small compiled tokenizer or helper function would eliminate repetitive code and reduce escaping oversight risks.
 3. **Hardware-Accelerated Transcoding (Completed)**:

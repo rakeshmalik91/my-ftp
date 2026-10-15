@@ -78,9 +78,11 @@ myftp-images/
 - **Eviction (`prune_image_cache`):** Enforces an LRU cache limit of 4 GB (`IMAGE_CACHE_LIMIT = 4 * 1024 * 1024 * 1024`). When the folder exceeds 4 GB, oldest files by access time (`st_atime`) are removed.
 - **Shared:** Across all users and sessions.
 
-### Browser Cache
+### Browser Cache & HTTP Conditional Validation
 
-- Served with `Cache-Control: no-cache` so browsers validate updates while leveraging server-side disk cache speed.
+- Served with `ETag: "<hash>"` and `Cache-Control: no-cache`.
+- **Conditional Validation (`If-None-Match`):** On repeat folder visits, the browser sends `If-None-Match: "<hash>"`. The server checks the 5-tuple hash (`abspath|mtime_ns|size|fit_width|orientation`) and immediately returns `304 Not Modified` with an empty response body, skipping disk reads, locks, and Pillow/FFmpeg resizing entirely.
+- If the source file is modified or its orientation changes, the 5-tuple hash changes and the server delivers the fresh thumbnail with HTTP 200 and the new `ETag`.
 
 ## Generation Pipeline
 

@@ -15,10 +15,11 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 from myftp.images import (IMAGE_CACHE_DIR, IMAGE_SEMAPHORE, THUMB_WIDTH,
+                          VIDEO_THUMB_SEEK_FRACTION, VIDEO_THUMB_WIDTH,
                           _ffmpeg_reduce, _image_cache_key, _image_lock,
                           _thumb_jpeg, _thumb_source, image_meta,
-                          image_orientation, prune_image_cache, scaled_image,
-                          video_thumb)
+                          image_orientation, image_size, prune_image_cache,
+                          scaled_image, video_thumb)
 from myftp.kinds import (EXTRA_MIME, NATIVE_IMAGE_EXTS, PREVIEWABLE,
                          file_kind, human_size, is_hidden_name,
                          safe_upload_path)
@@ -189,7 +190,25 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path, inline=None, cache=None, download_name=None):
+    def send_file(self, path, inline=None, cache=None, download_name=None, etag=None):
+        quoted_etag = f'"{etag.strip(chr(34))}"' if etag else None
+        if quoted_etag:
+            inm = self.headers.get("If-None-Match")
+            if inm:
+                client_tags = [t.strip() for t in inm.split(",")]
+                raw_client = [t.strip('"').removeprefix("W/") for t in client_tags]
+                raw_etag = etag.strip('"')
+                if ("*" in client_tags or
+                        quoted_etag in client_tags or
+                        f"W/{quoted_etag}" in client_tags or
+                        raw_etag in raw_client):
+                    self.send_response(304)
+                    self.send_header("ETag", quoted_etag)
+                    if cache:
+                        self.send_header("Cache-Control", cache)
+                    self.end_headers()
+                    return
+
         ctype = EXTRA_MIME.get(os.path.splitext(path)[1].lower())
         ctype = ctype or mimetypes.guess_type(path)[0]
         ctype = ctype or "application/octet-stream"
@@ -220,6 +239,8 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(length))
             self.send_header("Accept-Ranges", "bytes")
+            if quoted_etag:
+                self.send_header("ETag", quoted_etag)
             if cache:
                 self.send_header("Cache-Control", cache)
             for key, value in extra.items():
@@ -509,6 +530,11 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             scale = float(scale)
             if not 0.01 <= scale <= 1.0:
                 return self.send_error(400, "scale must be between 0.01 and 1")
+            key = _stat_key(full)
+            orientation = image_orientation(full)
+            native_size = image_size(full)
+            width = int(scale * native_size[0]) if native_size else 0
+            etag = _image_cache_key(full, key, width, orientation) if key else None
             path = scaled_image(full, scale)
         except (TypeError, ValueError):
             return self.send_error(400, "bad scale")
@@ -516,7 +542,7 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             return self.send_json(501, {
                 "error": "this image cannot be decoded on the server; "
                          "install Pillow or ffmpeg"})
-        return self.send_file(path, inline=True, cache="no-cache")
+        return self.send_file(path, inline=True, cache="no-cache", etag=etag)
 
     def _send_fitted_jpeg(self, full, fit):
         """Serve a JPEG no wider than `fit` px, never upscaled, cached.
@@ -529,11 +555,26 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         same way. Something with no decodable raster at all - an SVG, or a raw
         with no preview - is sent back as itself. """
         key = _stat_key(full)
+        if not key:
+            return self.send_error(404, "File not found")
         orientation = image_orientation(full)
-        target = os.path.join(IMAGE_CACHE_DIR,
-                              _image_cache_key(full, key, fit, orientation) + ".jpg")
+        etag = _image_cache_key(full, key, fit, orientation)
+        target = os.path.join(IMAGE_CACHE_DIR, etag + ".jpg")
+
+        inm = self.headers.get("If-None-Match")
+        if inm and os.path.isfile(target):
+            quoted_etag = f'"{etag}"'
+            client_tags = [t.strip() for t in inm.split(",")]
+            raw_client = [t.strip('"').removeprefix("W/") for t in client_tags]
+            if "*" in client_tags or quoted_etag in client_tags or etag in raw_client:
+                self.send_response(304)
+                self.send_header("ETag", quoted_etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                return
+
         if os.path.isfile(target):
-            return self.send_file(target, inline=True, cache="no-cache")
+            return self.send_file(target, inline=True, cache="no-cache", etag=etag)
         # A cache hit above never reaches here, so a re-opened folder stays
         # instant; the exiftool read (a raw file's preview) and the Pillow
         # resize below are bounded together here, so the browser's batches of
@@ -548,7 +589,7 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                 with _image_lock(target):
                     if os.path.isfile(target):
                         return self.send_file(target, inline=True,
-                                               cache="no-cache")
+                                               cache="no-cache", etag=etag)
                     # the file's own turn, applied to the thumbnail: a raw
                     # file's preview is stored uncorrected
                     made = _thumb_jpeg(source, fit, target, orientation)
@@ -558,12 +599,12 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                         os.replace(target + ".part", target)
                         prune_image_cache()
                         return self.send_file(target, inline=True,
-                                               cache="no-cache")
+                                               cache="no-cache", etag=etag)
                     # could not be resized: hand over the closest paintable
                     # source (a raw's preview, or the native file itself)
-                    return self.send_file(source, inline=True, cache="no-cache")
+                    return self.send_file(source, inline=True, cache="no-cache", etag=etag)
         # no decodable raster (SVG, a raw with no preview): the original
-        return self.send_file(full, inline=True, cache="no-cache")
+        return self.send_file(full, inline=True, cache="no-cache", etag=etag)
 
     # ---- a video frame for the thumbnail grid ---------------------------
     def send_video_frame(self, full):
@@ -574,11 +615,17 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         """
         if file_kind(os.path.basename(full), full) != "video":
             return self.send_json(400, {"error": "not a video file"})
+        key = _stat_key(full)
+        etag = None
+        if key:
+            etag = (("v%d_" % int(VIDEO_THUMB_SEEK_FRACTION * 100)
+                     if VIDEO_THUMB_SEEK_FRACTION else "v")
+                    + _image_cache_key(full, key, VIDEO_THUMB_WIDTH))
         path = video_thumb(full)
         if path is None:
             return self.send_json(501, {"error": "ffmpeg is needed for a "
                                                 "video thumbnail"})
-        return self.send_file(path, inline=True, cache="no-cache")
+        return self.send_file(path, inline=True, cache="no-cache", etag=etag)
 
     # ---- static assets (PDF.js viewer) ---------------------------------
     def send_static(self, rel_path):
