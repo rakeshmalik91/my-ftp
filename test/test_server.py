@@ -81,9 +81,10 @@ class MainCase(unittest.TestCase):
         bound = {}
 
         class FakeServer:
-            def __init__(self, address, handler_class):
+            def __init__(self, address, handler_class, **kwargs):
                 bound["address"] = address
                 bound["handler"] = handler_class
+                bound["kwargs"] = kwargs
                 if bind_error is not None:
                     raise bind_error
 
@@ -136,6 +137,12 @@ class ShareArgumentTests(MainCase):
         os.makedirs(folder)
         self.share([folder, "--max-upload", "1048576", "--log", "none"])
         self.assertEqual(state.MAX_UPLOAD_SIZE, 1048576)
+
+    def test_threads_cli_option(self):
+        folder = os.path.join(self.root, "folder")
+        os.makedirs(folder)
+        bound, _ = self.run_main([folder, "--threads", "32", "--log", "none"])
+        self.assertEqual(bound.get("kwargs", {}).get("max_workers"), 32)
 
     def test_several_shares_are_listed_one_each(self):
         one = os.path.join(self.root, "one")
@@ -470,6 +477,20 @@ class BootTests(unittest.TestCase):
         finally:
             self.stop(proc)
         shutil.rmtree(root, ignore_errors=True)
+
+
+class ServerBoundingTests(unittest.TestCase):
+    def test_server_bounds_concurrent_threads_with_semaphore(self):
+        s = server_module.Server(("127.0.0.1", 0), serve.Handler, max_workers=2)
+        self.assertEqual(s.max_workers, 2)
+        self.assertTrue(s._thread_semaphore.acquire())
+        self.assertTrue(s._thread_semaphore.acquire())
+        self.assertFalse(s._thread_semaphore.acquire(blocking=False))
+        s._thread_semaphore.release()
+        self.assertTrue(s._thread_semaphore.acquire(blocking=False))
+        s._thread_semaphore.release()
+        s._thread_semaphore.release()
+        s.server_close()
 
 
 if __name__ == "__main__":

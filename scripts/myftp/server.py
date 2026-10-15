@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import traceback
 
 from http.server import ThreadingHTTPServer
@@ -19,6 +20,40 @@ from myftp.net import lan_addresses, port_in_use
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    DEFAULT_MAX_WORKERS = 64
+
+    def __init__(self, server_address, RequestHandlerClass,
+                 bind_and_activate=True, max_workers=None):
+        self.max_workers = max_workers or self.DEFAULT_MAX_WORKERS
+        self._thread_semaphore = threading.Semaphore(self.max_workers)
+        super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+
+    def process_request(self, request, client_address):
+        """Start a new thread to process the request, bounded by max_workers."""
+        if hasattr(self, "_thread_semaphore"):
+            self._thread_semaphore.acquire()
+        try:
+            t = threading.Thread(target=self._bounded_process_request_thread,
+                                 args=(request, client_address))
+            t.daemon = self.daemon_threads
+            t.start()
+        except Exception:
+            if hasattr(self, "_thread_semaphore"):
+                self._thread_semaphore.release()
+            raise
+
+    def _bounded_process_request_thread(self, request, client_address):
+        """Execute request and ensure semaphore is released upon completion."""
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            try:
+                self.shutdown_request(request)
+            finally:
+                if hasattr(self, "_thread_semaphore"):
+                    self._thread_semaphore.release()
 
     def handle_error(self, request, client_address):
         if state.LOG.handlers:
@@ -46,6 +81,8 @@ def main():
     parser.add_argument("--port", type=int, default=8999, help="Port (default: 8999)")
     parser.add_argument("--force", action="store_true",
                         help="Start even if the port already has a listener")
+    parser.add_argument("--threads", type=int, default=64,
+                        help="Maximum concurrent worker threads (default: 64)")
     parser.add_argument("--max-upload", type=int, default=None,
                         help="Maximum upload file size in bytes (default: unlimited)")
     parser.add_argument("--log", metavar="FILE", default=state.DEFAULT_LOG,
@@ -127,7 +164,7 @@ def main():
                  f"       Use --force only if you know it is not a serve.py instance.")
 
     try:
-        server = Server((args.host, args.port), Handler)
+        server = Server((args.host, args.port), Handler, max_workers=args.threads)
     except OSError as exc:
         sys.exit(f"error: could not bind {args.host}:{args.port} - {exc}")
 
