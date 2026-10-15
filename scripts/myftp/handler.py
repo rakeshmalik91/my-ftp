@@ -658,9 +658,11 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                 files=bool((flags.get("files") or [""])[0]))
 
         # Browsers ask for a favicon, and every page uses it as its logo; it
-        # is an app asset, so it is served before any folder lookup.
-        if self.path.rstrip("/").endswith("/favicon.ico") or \
-                os.path.basename(url_path).lower() == "my-ftp.ico":
+        # is an app asset, so it is served before any folder lookup. Only the
+        # path of the URL matters: anything the account had in it is a browser
+        # asking for the same icon a second time ("?v=2"), not a folder name.
+        if os.path.basename(url_path).lower() in ("favicon.ico",
+                                                  "my-ftp.ico"):
             if os.path.isfile(APP_ICON):
                 return self.send_file(APP_ICON)
             return self.send_error(404, "Not found")

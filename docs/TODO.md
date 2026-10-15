@@ -63,5 +63,5 @@ single page architecture
   - [x] BUG: some folders take way too long to response after click (a loading overlay now comes up 150ms into a hop and shows the folder it is waiting for; it hides the moment the page arrives, and stays up over the browser's own load when a hop falls back to one. It sits below the music player, which keeps playing and keeps its look while it waits)
 
 - test & refactor
-  - [ ] harden tests for whole repo
+  - [x] harden tests for whole repo
   - [x] convert the whole webapp to single page architecture, so that the audio player features can be implemented correctly. (url params should be retained correctly on every state & actions history should be preserved for back/forward)

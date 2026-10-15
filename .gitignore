@@ -10,3 +10,15 @@ assets/view-config.json
 *.log
 logs/
 !logs/.gitkeep
+
+/tmp
+/temp
+/_.*
+/tmp-*
+/temp-*
+/test-*
+/log-*
+/debug-*
+
+.coverage
+.idea

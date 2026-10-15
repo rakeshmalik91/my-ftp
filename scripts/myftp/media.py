@@ -75,7 +75,10 @@ def ffprobe_info(path):
                 capture_output=True, timeout=60, check=False,
                 creationflags=NO_WINDOW).stdout
             text = out.decode("utf-8", "replace")
-            info = ffprobe_summary(json.loads(text) if text.strip() else {})
+            # ffprobe prints "null" for a stream it could not read at all, and
+            # that is the same answer as no JSON at all
+            info = ffprobe_summary(json.loads(text) or {} if text.strip()
+                                   else {})
         except (OSError, subprocess.SubprocessError, ValueError):
             info = None
     # Kept large on purpose: probing a whole playlist must not evict the
@@ -182,7 +185,9 @@ def mp4_moov_at_front(path, scan_limit=64 * 1024 * 1024):
                 if kind == b"mdat":
                     return False
                 if size == 1:                    # 64-bit size follows
-                    size = int.from_bytes(f.read(8), "big")
+                    # the box's own 16-byte header is already read, so the
+                    # rest of it is 8 bytes less than the size it declared
+                    size = int.from_bytes(f.read(8), "big") - 8
                 elif size == 0:                  # extends to end of file
                     return True                  # a box-sized moov is absent
                 if size < 8:

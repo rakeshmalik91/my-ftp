@@ -112,8 +112,20 @@ class Node {
     const at = all.indexOf(fn);
     if (at >= 0) all.splice(at, 1);
   }
+  /* An event dispatched on a node travels up its ancestors, the way a click on
+     a button reaches the document's own capture listener; a listener that
+     stops propagation ends the trip. */
   dispatchEvent(event) {
-    (this._listeners[event.type] || []).slice().forEach(fn => fn(event));
+    let node = this;
+    while (node) {
+      (node._listeners[event.type] || []).slice().forEach(fn => fn(event));
+      /* an event handler assigned as a property (.onclick = hide) is called
+         the way a browser's own handler attributes are, after the listeners */
+      const handler = node["on" + event.type];
+      if (typeof handler === "function") handler(event);
+      if (event.cancelBubble) break;
+      node = node.parentNode;
+    }
     return true;
   }
   closest(selector) {
@@ -182,6 +194,14 @@ class Node {
   get download() { return this.getAttribute("download") || ""; }
   set download(value) { this.setAttribute("download", value); }
   removeAttribute(name) { delete this.attributes[name]; }
+  /* a textarea's selection: the stub has no caret, but a search that lands on
+     a match selects it, and a test needs to read which part that was */
+  setSelectionRange(start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
+  select() {}
+  focus() {}
   /* ChildNode.remove(): take this node out of its parent, as in a browser */
   remove() {
     if (!this.parentNode) return;
@@ -365,10 +385,12 @@ class Document extends Node {
    getElementById(id) { return queryAll(this, "#" + id)[0] || null; }
    /* textContent reading collects the whole subtree, as in a real DOM */
    get textContent_() { return ""; }
-   dispatchEvent(event) {
-     (this._listeners[event.type] || []).slice().forEach(fn => fn(event));
-     return true;
-   }
+    dispatchEvent(event) {
+      (this._listeners[event.type] || []).slice().forEach(fn => fn(event));
+      const handler = this["on" + event.type];
+      if (typeof handler === "function") handler(event);
+      return true;
+    }
     /* elementFromPoint hit-tests the point the way a browser does: the
        deepest node whose box holds it wins, a hidden subtree is never hit and
        a box with pointer-events:none is not a target at all. The tests give
@@ -448,10 +470,16 @@ function install(globals) {
   /* navigator is a read-only global in node, so it is defined, not assigned -
      and a test that needs a clipboard (or its absence) supplies its own */
   const navigator = stubNavigator || {userAgent: "node", platform: "linux",
-                                     maxTouchPoints: 0};
+                                      maxTouchPoints: 0};
   Object.defineProperty(globalThis, "navigator", {
     value: navigator,
     configurable: true,
+  });
+  /* a browser's window carries the timers of its own scope, which is where the
+     app's scripts ask for them; a test that installs a clock gets that one */
+  Object.assign(window, {
+    setTimeout: rest.setTimeout || ((fn, ms) => setTimeout(fn, ms)),
+    clearTimeout: rest.clearTimeout || (id => clearTimeout(id)),
   });
   return {document, location, window};
 }

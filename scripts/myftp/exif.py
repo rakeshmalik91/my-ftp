@@ -53,7 +53,11 @@ def tiff_value(reader, endian, raw, tcode, count):
         return raw[:total].split(b"\x00")[0].decode("latin-1", "replace").strip()
     try:
         if tcode in (5, 10):            # RATIONAL / SRATIONAL
-            pairs = struct.unpack("%s%dI" % (endian, count * 2), raw[:total])
+            # an SRATIONAL's numerator and denominator are signed: a negative
+            # exposure compensation must not read as an enormous positive one
+            fmt = "I" if tcode == 5 else "i"
+            pairs = struct.unpack("%s%d%s" % (endian, count * 2, fmt),
+                                  raw[:total])
             return tuple(a / b if b else None
                          for a, b in zip(pairs[0::2], pairs[1::2]))
         if fmt:
