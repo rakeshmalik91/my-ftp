@@ -16,7 +16,7 @@ import urllib.parse
 from datetime import datetime
 
 from myftp import state
-from myftp.images import IMAGE_SCALE_VIEW
+from myftp.images import IMAGE_SCALE_VIEW, image_taken
 from myftp.kinds import (NATIVE_IMAGE_EXTS, file_kind, human_size,
                          is_hidden_name, mime_of)
 from myftp.listing import (DATE_GROUPS, INFER_VERSION, MUSIC_DURATION_WORKERS,
@@ -110,11 +110,24 @@ class ListingMixin:
             except OSError:
                 stats[name] = (0, 0)
 
+        # An image is grouped and ordered by the date it was taken rather
+        # than the date the file system last touched it: a photo copied off
+        # a card or synced from a phone keeps its EXIF date while its
+        # modification time moves to the day of the copy, and the day the
+        # shot was taken is the one that reads right. A file with no date
+        # taken - and everything that is not an image - keeps its
+        # modification time.
+        dates = {}
+        if not home:
+            for name in files:
+                taken = image_taken(os.path.join(dir_path, name))
+                dates[name] = taken if taken is not None else stats[name][1]
+
         def sort_key_fn(name):
             if sort_key == "size":
                 return (stats[name][0], name.lower())
             if sort_key == "mtime":
-                return (stats[name][1], name.lower())
+                return (dates.get(name, stats[name][1]), name.lower())
             return (name.lower(),)
 
         # directories stay above files either way
@@ -150,11 +163,12 @@ class ListingMixin:
             return self._send_folder_page(rel, sort_key, order, groups_html,
                                           plain=True)
 
-        # group by modification date, newest group first
+        # group by date taken for images, by modification date otherwise,
+        # newest group first
         groups = {}
         for name in ordered:
             try:
-                key = date_group(stats[name][1])
+                key = date_group(dates.get(name, stats[name][1]))
             except (OverflowError, OSError, ValueError):
                 key = "older"
             groups.setdefault(key, []).append(name)
@@ -376,30 +390,7 @@ class ListingMixin:
         name = os.path.basename(full_path)
         dir_path = os.path.dirname(full_path)
         rel_dir = (os.path.dirname(rel_path) + "/").replace("//", "")
-        try:
-            files = [f for f in os.listdir(dir_path)
-                     if not is_hidden_name(f)
-                     and os.path.isfile(os.path.join(dir_path, f))]
-        except OSError:
-            files = [name]
-        sort_key, order = self.sort_state()
-        stats = {}
-        for f in files:
-            try:
-                stats[f] = (os.path.getsize(os.path.join(dir_path, f)),
-                            os.path.getmtime(os.path.join(dir_path, f)))
-            except OSError:
-                stats[f] = (0, 0)
-
-        def sort_key_fn(f):
-            if sort_key == "size":
-                return (stats[f][0], f.lower())
-            if sort_key == "mtime":
-                return (stats[f][1], f.lower())
-            return (f.lower(),)
-
-        files.sort(key=sort_key_fn, reverse=(order == "desc"))
-        images = [f for f in files if file_kind(f) == "image"]
+        images = self.ordered_images(dir_path)
         if name not in images:
             images.insert(0, name)       # keep the current file reachable
         at = images.index(name)
@@ -421,6 +412,43 @@ class ListingMixin:
                 "src": f"{href}{raw_q}",
             })
         return {"images": nav, "index": at}
+
+    def ordered_images(self, dir_path):
+        """Every image in a folder, in the order the listing shows them.
+
+        One order for the whole app: the grid renders it, the viewer's
+        arrows walk it and a slideshow opens on its first image, so a
+        photo's place in it never depends on which of those asks. An image
+        is ordered by the day it was taken rather than the day it landed
+        on disk, the same way the listing groups it.
+        """
+        try:
+            files = [f for f in os.listdir(dir_path)
+                     if not is_hidden_name(f)
+                     and os.path.isfile(os.path.join(dir_path, f))]
+        except OSError:
+            return []
+        sort_key, order = self.sort_state()
+        stats = {}
+        dates = {}
+        for f in files:
+            try:
+                stats[f] = (os.path.getsize(os.path.join(dir_path, f)),
+                            os.path.getmtime(os.path.join(dir_path, f)))
+            except OSError:
+                stats[f] = (0, 0)
+            taken = image_taken(os.path.join(dir_path, f))
+            dates[f] = taken if taken is not None else stats[f][1]
+
+        def sort_key_fn(f):
+            if sort_key == "size":
+                return (stats[f][0], f.lower())
+            if sort_key == "mtime":
+                return (dates[f], f.lower())
+            return (f.lower(),)
+
+        files.sort(key=sort_key_fn, reverse=(order == "desc"))
+        return [f for f in files if file_kind(f) == "image"]
 
 
 class FileViewMixin:

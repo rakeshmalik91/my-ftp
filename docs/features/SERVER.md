@@ -21,7 +21,7 @@ scripts/myftp/listing.py    # Directory listing, grouping, sorting
 scripts/myftp/kinds.py      # File type detection, MIME types
 scripts/myftp/media.py      # ffprobe integration, media metadata
 scripts/myftp/exif.py       # EXIF/TIFF parsing, ExifTool
-scripts/myftp/images.py     # Thumbnail/preview generation
+scripts/myftp/images.py     # Thumbnails/preview generation, sizes, date taken
 scripts/myftp/subtitles.py  # Subtitle file discovery
 scripts/myftp/transcode.py  # FFmpeg video transcoding
 scripts/myftp/net.py        # Network utilities, IP discovery

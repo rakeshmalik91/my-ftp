@@ -264,7 +264,18 @@ class ListingTests(HttpCase):
         self.assertIn('class="mi"', html)
 
     def test_slideshow_opens_the_first_image(self):
-        status, where = self.redirect("/Downloads/photos/?slideshow=1")
+        # the sort is named: the image it opens on is the one this listing
+        # order puts first, not merely the one whose name sorts first
+        status, where = self.redirect(
+            "/Downloads/photos/?slideshow=1&sort=name&order=asc")
+        self.assertEqual(status, 302)
+        self.assertIn("IMG_0001.ARW", where or "")
+
+    def test_slideshow_opens_the_newest_shot_first(self):
+        # the photos were copied in one go, so their names and their
+        # modification times say nothing: the shot dates decide
+        status, where = self.redirect(
+            "/Downloads/photos/?slideshow=1&sort=mtime&order=desc")
         self.assertEqual(status, 302)
         self.assertIn("IMG_0001.ARW", where or "")
 
@@ -338,6 +349,218 @@ class DateGroupPageTests(unittest.TestCase):
         self.age("stale.bin", 120)
         self.assertEqual(self.group_labels(), ["Last 7 Days", "Last 1 Year"])
         self.assertNotIn("Older", self.group_labels())
+
+
+class TakenDatePageTests(unittest.TestCase):
+    """A photo is grouped and ordered by the day it was taken.
+
+    A picture copied off a card or synced from a phone keeps its EXIF date
+    while its modification time moves to the day of the copy, so the two
+    dates deliberately disagree here: two shots sit in the same date group
+    with their taken dates the other way round from their modification
+    times, and one shot was taken two days ago and copied eight hundred
+    days later.
+    """
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-taken-")
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP))
+        self.base, self.stop = start_server({"Stuff": self.root})
+        fixtures.write_tree(self.root, {
+            "new-shot.jpg": fixtures.exif_jpeg(taken=self.taken(2)),
+            "old-shot.jpg": fixtures.exif_jpeg(taken=self.taken(700)),
+            "mid-a.jpg": fixtures.exif_jpeg(taken=self.taken(12)),
+            "mid-b.jpg": fixtures.exif_jpeg(taken=self.taken(20)),
+            "plain.jpg": fixtures.tiny_jpeg(320, 200),
+            "note.txt": b"hello",
+        })
+        self.age("new-shot.jpg", 800)      # the copy, not the shot
+        self.age("old-shot.jpg", 2)
+        self.age("mid-a.jpg", 40)
+        self.age("mid-b.jpg", 1)
+        self.age("plain.jpg", 10)
+        self.age("note.txt", 30)
+
+    def tearDown(self):
+        self.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+        shares, lookup = self._saved
+        state.SHARES.clear(); state.SHARES.update(shares)
+        state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
+
+    def taken(self, days):
+        """An EXIF stamp a whole number of days back, at noon."""
+        return self.noon(days).strftime("%Y:%m:%d %H:%M:%S")
+
+    def noon(self, days):
+        # noon keeps the calendar-day difference exact whatever the timezone
+        return (datetime.now().replace(hour=12, minute=0, second=0,
+                                       microsecond=0)
+                - timedelta(days=days))
+
+    def age(self, name, days):
+        """A file whose modification time is a whole number of days back."""
+        path = os.path.join(self.root, name)
+        stamp = self.noon(days).timestamp()
+        os.utime(path, (stamp, stamp))
+
+    def get(self, url):
+        with urllib.request.urlopen(self.base + url, timeout=30) as res:
+            return res.status, res.read().decode("utf-8")
+
+    def group_labels(self):
+        _, html = self.get("/Stuff/")
+        return re.findall(r'<span class="gname">([^<]+)</span>', html)
+
+    def group_of(self, name):
+        """The date-group label the tile of one entry sits in."""
+        _, html = self.get("/Stuff/")
+        for block in html.split('<details class="group"')[1:]:
+            if 'data-name="%s"' % name in block:
+                found = re.search(r'<span class="gname">([^<]+)</span>', block)
+                return found.group(1) if found else None
+        return None
+
+    def group_tiles(self, label, query="?sort=mtime&order=desc"):
+        """The tiles of one date group, in the order the listing renders."""
+        _, html = self.get("/Stuff/" + query)
+        for block in html.split('<details class="group"')[1:]:
+            found = re.search(r'<span class="gname">([^<]+)</span>', block)
+            if found and found.group(1) == label:
+                return re.findall(r'data-name="([^"]+)"', block)
+        return []
+
+    def tile_order(self, query=""):
+        _, html = self.get("/Stuff/" + query)
+        return re.findall(r'data-name="([^"]+)"', html)
+
+    def arrow_order(self, name):
+        # the viewer carries the whole walk through the folder as one blob
+        _, html = self.get("/Stuff/%s?sort=mtime&order=desc" % name)
+        blob = html[html.index('"images": ['):]
+        blob = blob[:blob.index('"index"')]
+        return re.findall(r'"name":\s*"([^"]+)"', blob)
+
+    def test_each_entry_lands_in_the_group_its_own_date_names(self):
+        # new-shot.jpg was shot two days ago and copied eight hundred days
+        # later, old-shot.jpg the other way round, and a photo with no EXIF
+        # at all stays where its modification time puts it
+        self.assertEqual(self.group_labels(),
+                         ["Last 7 Days", "Last 1 Month", "Last 2 Years"])
+        self.assertEqual(self.group_of("new-shot.jpg"), "Last 7 Days")
+        self.assertEqual(self.group_of("old-shot.jpg"), "Last 2 Years")
+        self.assertEqual(self.group_of("mid-a.jpg"), "Last 1 Month")
+        self.assertEqual(self.group_of("mid-b.jpg"), "Last 1 Month")
+        self.assertEqual(self.group_of("plain.jpg"), "Last 1 Month")
+        self.assertEqual(self.group_of("note.txt"), "Last 1 Month")
+
+    def test_the_date_sort_orders_photos_by_the_day_they_were_taken(self):
+        # mid-a.jpg was taken twelve days ago but written forty days later,
+        # mid-b.jpg twenty days ago but written yesterday: by modification
+        # time they would come out the other way round
+        self.assertEqual(
+            self.group_tiles("Last 1 Month"),
+            ["plain.jpg", "mid-a.jpg", "mid-b.jpg", "note.txt"])
+        _, html = self.get("/Stuff/?sort=mtime&order=asc")
+        block = html[html.index("Last 1 Month"):]
+        self.assertEqual(
+            re.findall(r'data-name="([^"]+)"',
+                       block[:block.index("Last 2 Years")]),
+            ["note.txt", "mid-b.jpg", "mid-a.jpg", "plain.jpg"])
+
+    def test_the_name_sort_is_untouched(self):
+        self.assertEqual(self.tile_order("?sort=name&order=asc"),
+                         ["new-shot.jpg", "mid-a.jpg", "mid-b.jpg",
+                          "note.txt", "plain.jpg", "old-shot.jpg"])
+
+    def test_the_image_viewer_walks_the_order_the_listing_showed(self):
+        self.assertEqual(self.arrow_order("old-shot.jpg"),
+                         ["new-shot.jpg", "plain.jpg", "mid-a.jpg",
+                          "mid-b.jpg", "old-shot.jpg"])
+
+    def test_the_details_panel_still_reports_the_modification_time(self):
+        # the date the shot was taken changes where a photo sits, never what
+        # the file system says about it
+        _, html = self.get("/Stuff/?sort=mtime&order=desc")
+        modified = re.search(r'data-name="old-shot\.jpg"[^>]*'
+                             r'data-modified="([^"]*)"', html)
+        self.assertTrue(modified)
+        self.assertIn(self.noon(2).strftime("%Y-%m-%d"), modified.group(1))
+
+
+class SlideshowStartTests(unittest.TestCase):
+    """A slideshow opens on the image the listing puts first.
+
+    The arrows walk the listing's order, so the image it starts on has to
+    come from that same order rather than from whichever name sorts first -
+    which is what a folder of copied raw files always disagrees with.
+    """
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-slides-")
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP))
+        self.base, self.stop = start_server({"Stuff": self.root})
+
+    def tearDown(self):
+        self.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+        shares, lookup = self._saved
+        state.SHARES.clear(); state.SHARES.update(shares)
+        state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
+
+    def taken(self, days):
+        noon = datetime.now().replace(hour=12, minute=0, second=0,
+                                      microsecond=0)
+        return (noon - timedelta(days=days)).strftime("%Y:%m:%d %H:%M:%S")
+
+    def get(self, url):
+        with urllib.request.urlopen(self.base + url, timeout=30) as res:
+            return res.status, res.read().decode("utf-8")
+
+    def redirect(self, url):
+        """Return (status, Location) for a redirecting URL."""
+        req = urllib.request.Request(self.base + url)
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            with opener.open(req, timeout=30) as res:
+                return res.status, res.headers.get("Location")
+        except urllib.error.HTTPError as err:
+            return err.code, err.headers.get("Location")
+
+    def age(self, name, days):
+        path = os.path.join(self.root, name)
+        noon = datetime.now().replace(hour=12, minute=0, second=0,
+                                      microsecond=0)
+        stamp = (noon - timedelta(days=days)).timestamp()
+        os.utime(path, (stamp, stamp))
+
+    def test_the_slideshow_opens_the_first_image_in_listing_order(self):
+        # two shots: the one taken yesterday was copied first and carries the
+        # earlier modification time, so name order and date order disagree
+        fixtures.write_tree(self.root, {
+            "aaa.jpg": fixtures.exif_jpeg(taken=self.taken(400)),
+            "zzz.jpg": fixtures.exif_jpeg(taken=self.taken(1)),
+        })
+        self.age("aaa.jpg", 1)
+        self.age("zzz.jpg", 400)
+        # newest first: the shot taken yesterday, not the one named aaa
+        status, where = self.redirect(
+            "/Stuff/?slideshow=1&sort=mtime&order=desc")
+        self.assertEqual(status, 302)
+        self.assertIn("zzz.jpg", where or "")
+        self.assertNotIn("aaa.jpg", where or "")
+        # the arrows then walk on from it in that same order
+        _, html = self.get("/Stuff/zzz.jpg?sort=mtime&order=desc")
+        blob = html[html.index('"images": ['):]
+        blob = blob[:blob.index('"index"')]
+        self.assertEqual(re.findall(r'"name":\s*"([^"]+)"', blob),
+                         ["zzz.jpg", "aaa.jpg"])
+        # a search still rides along, and the arrows keep walking the matches
+        status, where = self.redirect(
+            "/Stuff/?slideshow=1&q=aaa&sort=name&order=asc")
+        self.assertEqual(status, 302)
+        self.assertIn("aaa.jpg", where or "")
+        self.assertIn("q=aaa", where or "")
 
 
 class MetaTests(HttpCase):

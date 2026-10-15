@@ -166,6 +166,21 @@ def png(width=800, height=600):
             + struct.pack(">I", 0) + b"\x00" * 64)
 
 
+def png_with_exif(taken="2024:05:17 14:32:08", width=800, height=600):
+    """A PNG whose EXIF sits in an eXIf chunk, the way phones write one.
+
+    The chunk holds a bare TIFF block with DateTimeOriginal in its EXIF
+    IFD, the same shape a camera file's block has.
+    """
+    tiff = build_tiff(ifd0=[], exif=[(36867, TIFF_ASCII, taken)])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr
+            + struct.pack(">I", 0)
+            + struct.pack(">I", len(tiff)) + b"eXIf" + tiff
+            + struct.pack(">I", 0)
+            + struct.pack(">I", 0) + b"IEND" + struct.pack(">I", 0))
+
+
 def gif(width=320, height=240):
     return b"GIF89a" + struct.pack("<HH", width, height) + b"\x00" * 32
 

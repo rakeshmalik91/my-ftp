@@ -8,7 +8,7 @@ The listing is the primary view for browsing served folders. Supports multiple v
 
 ## Date Grouping
 
-Files grouped by modification date (newest first):
+Files grouped by the date they belong to, newest first:
 
 | Group | Range |
 |-------|-------|
@@ -20,6 +20,19 @@ Files grouped by modification date (newest first):
 | Last 365 Days | 91-365 days ago |
 | Last 730 Days | 366-730 days ago |
 | Older | > 730 days |
+
+**An image is grouped by the day it was taken**, not by the day it was last
+modified: EXIF's `DateTimeOriginal` is the date the camera wrote into the file,
+so a photo copied off a card or synced from a phone keeps it while its
+modification time moves to the day of the copy. The date is read straight out
+of the file's own header - a JPEG's APP1 segment, the IFDs of a TIFF or a camera
+raw file (ARW, DNG, CR2, NEF...), a PNG's `eXIf` chunk - so nothing is decoded
+and no subprocess runs, and it is cached per file version, so a folder costs one
+header read per photo the first time and nothing after that. A camera raw file
+whose block the built-in reader cannot reach falls back to ExifTool, the same
+reader the details panel prefers, whose tag cache it shares. A file with no date
+taken - a screenshot, a scan, an image pasted together, anything that is not an
+image - keeps its modification time, and the details panel reports both.
 
 Each group collapsible (click header). State **not remembered** between visits.
 
@@ -36,6 +49,12 @@ Header sort control (remembered in `localStorage` per browser):
 Default from `assets/view-config.json` (server-side), overridden by browser `localStorage`.
 
 URL params: `?sort=size&order=desc`
+
+Date sorts an image by the day it was taken and everything else by its
+modification time, the same date its group is named after. The image viewer's
+arrows and the image a slideshow opens on follow that same order
+(`ListingMixin.ordered_images`), so a photo's place never depends on which of
+them asks.
 
 ## Search
 
@@ -57,7 +76,6 @@ URL params: `?sort=size&order=desc`
 - Hover/focus tooltip: full name, size, modification date
 - Folders first, then files (within each date group)
 - Folders show empty size, keep trailing `/`
-
 ### Contact Sheet (Image Folders)
 Triggered when folder is image-heavy:
 - >70% of **bytes** are images, OR

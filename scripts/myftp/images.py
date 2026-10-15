@@ -13,12 +13,15 @@ import struct
 import subprocess
 import tempfile
 import threading
+from datetime import datetime
 
-from myftp.exif import (exif_size_oriented, exif_rows,
+from myftp.exif import (EXIF_TAKEN, exif_size_oriented, exif_rows,
                         exiftool_meta, exiftool_preview, exiftool_tags,
                         gif_size, bmp_size, jpeg_size_and_exif, png_size,
-                        preview_jpeg, tiff_ifds, tiff_size, webp_size)
-from myftp.kinds import HEIF_EXTS, NATIVE_IMAGE_EXTS, RAW_IMAGE_EXTS
+                        preview_jpeg, tiff_ifds, tiff_size, tiff_text,
+                        webp_size)
+from myftp.kinds import (HEIF_EXTS, IMAGE_EXTS, NATIVE_IMAGE_EXTS,
+                         RAW_IMAGE_EXTS)
 from myftp.state import NO_WINDOW, _stat_key
 
 # Every raster the browser wants small - the grid thumbnails, the details-pane
@@ -42,6 +45,17 @@ IMAGE_SEMAPHORE = threading.BoundedSemaphore(
 # details-panel rows and image sizes, per file version
 IMAGE_CACHE = {}
 IMAGE_SIZE_CACHE = {}
+# The date an image was taken, read from its own header, per file version
+TAKEN_CACHE = {}
+# EXIF's DateTimeOriginal, the way cameras write it: "2024:05:17 14:32:08".
+# Some write only the date and a few write sub-seconds, so the stamp is
+# trimmed to whole seconds and these three shapes are tried.
+TAKEN_STAMP_FORMATS = ("%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M", "%Y:%m:%d")
+# How much of a file is read to find the date taken. A JPEG's EXIF block
+# sits in its first segment and a PNG's eXIf chunk follows its header, so a
+# header-sized read always reaches both; a TIFF or raw file is read by
+# offset instead, so its size never comes into it.
+TAKEN_HEAD = 256 * 1024
 _PIL_IMAGE = None
 
 
@@ -203,6 +217,125 @@ def image_meta(path):
         IMAGE_CACHE.clear()
     IMAGE_CACHE[path] = (key, meta)
     return meta
+
+
+def image_taken(path):
+    """The epoch an image was taken, or None when it carries no such date.
+
+    EXIF's DateTimeOriginal is the date the shutter opened, written by the
+    camera rather than by the file system: a photo copied off a card, synced
+    from a phone or renamed by hand keeps it while its modification time
+    moves to the day of the copy. That is the date a listing should group
+    and order a photo by, so it is read here for every image a listing shows.
+
+    Only the file's own header is read - never a decode - and the answer is
+    cached per file version, so grouping or sorting a whole folder of photos
+    costs one header read per file the first time and nothing after that.
+    None means the file carries no date taken (a screenshot, a scan, an
+    image pasted together) or is not an image at all, and the caller keeps
+    the file's modification time.
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in IMAGE_EXTS:
+        return None
+    key = _stat_key(path)
+    if key is None:
+        return None
+    cached = TAKEN_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    taken = _taken_time(path)
+    if taken is None and ext in RAW_IMAGE_EXTS:
+        # A camera's raw block is not always where the built-in reader can
+        # reach it, and ExifTool reads every camera's flavour of it - the
+        # same reader the details panel prefers for a raw file. Its tag
+        # cache is shared with the panel, so a file whose panel has been
+        # opened already costs nothing here.
+        taken = taken_epoch((exiftool_tags(path, ["DateTimeOriginal"])
+                             or {}).get("DateTimeOriginal"))
+    if len(TAKEN_CACHE) > 4096:
+        TAKEN_CACHE.clear()
+    TAKEN_CACHE[path] = (key, taken)
+    return taken
+
+
+def _taken_time(path):
+    """The date taken in a file's own header, or None."""
+    taken = None
+    try:
+        with open(path, "rb") as f:
+            head = f.read(TAKEN_HEAD)
+            if head[:2] == b"\xff\xd8":
+                # a JPEG keeps its EXIF in the APP1 segment, and the walk
+                # stops at the scan, so the header is all there is to read
+                _, ifds = jpeg_size_and_exif(head)
+                taken = _taken_from_ifds(ifds)
+            elif head[:4] in (b"II\x2a\x00", b"MM\x00\x2a"):
+                # a TIFF or a camera raw file (ARW, DNG, CR2, NEF...): the
+                # IFDs are reached by offset, so only the blocks that hold
+                # a date are read, however large the file is
+                def reader(offset, length):
+                    f.seek(offset)
+                    return f.read(length)
+                parsed = tiff_ifds(reader)
+                if parsed:
+                    taken = _taken_from_ifds(parsed[0])
+            else:
+                parsed = _png_exif(head)
+                if parsed:
+                    taken = _taken_from_ifds(parsed[0])
+    except (OSError, struct.error, ValueError, OverflowError):
+        taken = None
+    return taken
+
+
+def taken_epoch(stamp):
+    """An EXIF date stamp as an epoch, or None when it is not a date.
+
+    The stamp is the camera's own clock with no zone of its own, so it is
+    read as local time - the same clock the listing shows a modification
+    time on. Sub-seconds and a trailing zone offset are dropped, and the
+    null date a camera with no clock leaves behind is not a date at all.
+    """
+    if not stamp:
+        return None
+    stamp = stamp.strip()
+    for candidate in (stamp, stamp[:19]):
+        for fmt in TAKEN_STAMP_FORMATS:
+            try:
+                return datetime.strptime(candidate, fmt).timestamp()
+            except ValueError:
+                continue
+            except (OSError, OverflowError):
+                return None
+    return None
+
+
+def _taken_from_ifds(ifds):
+    """The epoch an IFD chain's DateTimeOriginal holds, or None."""
+    return taken_epoch(tiff_text(ifds, EXIF_TAKEN))
+
+
+def _png_exif(head):
+    """The TIFF IFDs a PNG keeps in an eXIf chunk, or None.
+
+    A PNG that carries EXIF at all stores it as a bare TIFF block in one
+    chunk named eXIf, right behind the header, so the same reader that
+    parses a camera file's IFDs reads it.
+    """
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    at = 8
+    while at + 8 <= len(head):
+        length = int.from_bytes(head[at:at + 4], "big")
+        kind = head[at + 4:at + 8]
+        if kind == b"eXIf":
+            payload = head[at + 8:at + 8 + length]
+            return tiff_ifds(lambda off, n, blob=payload: blob[off:off + n])
+        if kind == b"IEND" or length > len(head):
+            break
+        at += 12 + length
+    return None
 
 
 def _pil_reduce(source, width, target):

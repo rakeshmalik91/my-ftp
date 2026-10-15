@@ -664,19 +664,17 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             if folder_query.get("slideshow"):
                 # an image folder: its first image opens the viewer, whose
                 # arrows already walk the whole folder
-                first = next((os.path.join(full, f)
-                              for f in sorted(os.listdir(full))
-                              if file_kind(f) == "image"
-                              and os.path.isfile(os.path.join(full, f))),
-                             None)
-                if first:
-                    # the slideshow starts on the first image, carrying the
-                    # listing it was started from: a search in force then stays
-                    # in force for the arrows, which walk what it left behind
+                images = self.ordered_images(full)
+                if images:
+                    # the slideshow starts on the image the listing puts
+                    # first, carrying the listing it was started from: a
+                    # search in force then stays in force for the arrows,
+                    # which walk what it left behind
                     qs = crumb_query(self.path)
                     self.send_response(302)
                     self.send_header(
-                        "Location", link_for(self.rel_of(first))
+                        "Location", link_for(self.rel_of(
+                            os.path.join(full, images[0])))
                         + "?slideshow=1" + (("&" + qs) if qs else ""))
                     self.end_headers()
                     return

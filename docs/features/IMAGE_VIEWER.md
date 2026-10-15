@@ -6,6 +6,10 @@ Full-bleed image viewer with zoom, pan, navigation, and support for camera raw f
 
 Images open in a dedicated viewer that steps through all images in the folder. The viewer preserves the listing's sort order and search filter.
 
+The order is the listing's own, computed once by `ListingMixin.ordered_images`:
+its sort, and for an image the day the shot was taken rather than the day it
+was last written, so a folder of copied raw files walks in shot order.
+
 ## Supported Formats
 
 | Format | Handling |
@@ -88,9 +92,9 @@ Verdict cached in browser for 1 hour.
 - Load 8 at a time to stay responsive
 
 ## Slideshow
-
 **Play Slideshow** button in header (image folders only):
-- Auto-advances through images
+
+- Opens on the image the listing puts first, then auto-advances through the rest
 - Interval: 3 seconds
 - Respects sort order and search filter
 - Keyboard: `Space` to pause/resume

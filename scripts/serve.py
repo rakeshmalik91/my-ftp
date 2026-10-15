@@ -80,12 +80,13 @@ from myftp.exif import (EXIFTOOL, EXIF_APERTURE, EXIF_EXPOSURE, EXIF_FOCAL,
 # images the browser cannot paint: previews, thumbnails, sizes
 from myftp.images import (IMAGE_CACHE, IMAGE_CACHE_DIR, IMAGE_CACHE_LIMIT,
                           IMAGE_LOCKS, IMAGE_LOCKS_GUARD, IMAGE_SCALE_VIEW,
-                          IMAGE_SEMAPHORE, IMAGE_SIZE_CACHE, THUMB_WIDTH,
-                          VIDEO_THUMB_WIDTH, _copy_file, _ffmpeg_reduce,
-                          _image_cache_key, _image_lock, _pil_reduce,
-                          _thumb_jpeg, _thumb_source, _write_atomic, image_meta,
-                          image_size, pil_image, pil_open, prune_image_cache,
-                          scaled_image, video_thumb)
+                          IMAGE_SEMAPHORE, IMAGE_SIZE_CACHE, TAKEN_CACHE,
+                          THUMB_WIDTH, VIDEO_THUMB_WIDTH, _copy_file,
+                          _ffmpeg_reduce, _image_cache_key, _image_lock,
+                          _pil_reduce, _thumb_jpeg, _thumb_source,
+                          _write_atomic, image_meta, image_size, image_taken,
+                          pil_image, pil_open, prune_image_cache,
+                          scaled_image, taken_epoch, video_thumb)
 
 # the subtitle file that belongs to a video
 from myftp.subtitles import (SUBTITLE_EXTS, SUBTITLE_FOLDER_NAMES,

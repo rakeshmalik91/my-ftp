@@ -30,7 +30,7 @@ single page architecture
 - folder view & common
   - [ ] show in app progressbar while zipping for download
   - [ ] for touch screen devices: keep screen live until download completes
-  - [ ] during any grouping/sorting, for any image file prioritize 'date taken' over 'last modified date'
+  - [x] during any grouping/sorting, for any image file prioritize 'date taken' over 'last modified date'
   - [x] touch device: after select mode starts on tap hold, drag to select multiple at once (the sweep takes the whole range from the tile the press started on to the tile under the finger, the way Shift-click counts, so a drag from item 5 to item 10 takes 5,6,7,8,9,10 and not just its ends; the tiles stop panning while the mode is on - only a drag that starts on the folder's blank space still scrolls - because a browser otherwise takes the finger for a scroll, cancels the pointer mid-box and the sweep dies with it, so the move is held back while the box is being dragged; and the click a hold or a sweep grows out of is killed rather than merely swallowed, so a phone never follows the tile's link after the finger lifts)
   - [x] add a group last 365 days (DATE_GROUPS gains "Last 365 Days" between "Last 90 Days" and "Older")
   - [x] add a group last 730 days (DATE_GROUPS gains "Last 730 Days" between "Last 365 Days" and "Older")

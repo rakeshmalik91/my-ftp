@@ -50,6 +50,25 @@ Metadata fetched on-demand via `?meta=1` endpoint, cached in browser for session
 
 Downloads **full-size embedded preview** as `NAME.jpg` (raw files only).
 
+### Date Taken in the Listing
+
+`image_taken(path)` in `scripts/myftp/images.py` reads only
+`DateTimeOriginal` - no dimensions, no rows - and is what a listing's date
+groups and Date sort order an image by. It reads the file's own header and
+never decodes, so it is cheap enough to run over a whole folder, and it is
+cached per file version like every other per-file answer:
+
+| Format | Where the date is read from |
+|--------|-----------------------------|
+| JPEG | APP1 segment (the walk stops at the scan) |
+| TIFF / camera raw (ARW, DNG, CR2, NEF...) | IFDs, by offset |
+| PNG | `eXIf` chunk |
+| other | not read: the file keeps its modification time |
+
+A camera raw file whose block the built-in reader cannot reach falls back to
+ExifTool, sharing its tag cache with the details panel, so a file whose panel
+has been opened already costs nothing.
+
 ## Video/Audio Metadata (ffprobe)
 
 ### Source
@@ -90,7 +109,7 @@ PDF.js (`pdfDocument.getMetadata()`)
 |------|------|
 | `scripts/myftp/exif.py` | EXIF/TIFF parsing, ExifTool wrapper |
 | `scripts/myftp/media.py` | ffprobe wrapper, metadata normalization |
-| `scripts/myftp/images.py` | Preview extraction |
+| `scripts/myftp/images.py` | Preview extraction, `image_taken` |
 | `scripts/myftp/kinds.py` | Type detection for routing |
 
 ## Server Endpoint

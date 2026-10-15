@@ -376,6 +376,118 @@ class ImageMetaTests(unittest.TestCase):
         _shutil.rmtree(self.root, ignore_errors=True)
 
 
+class TakenTimeTests(unittest.TestCase):
+    """The date an image was taken, read from its own header."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-taken-")
+        images.TAKEN_CACHE.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def write(self, name, blob):
+        path = os.path.join(self.root, name)
+        with open(path, "wb") as f:
+            f.write(blob)
+        return path
+
+    def test_a_jpegs_exif_is_the_date_it_was_taken(self):
+        path = self.write("shot.jpg", fixtures.exif_jpeg())
+        self.assertEqual(serve.image_taken(path),
+                         datetime(2024, 5, 17, 14, 32, 8).timestamp())
+
+    def test_a_raw_files_exif_is_the_date_it_was_taken(self):
+        path = self.write("DSC0001.ARW", fixtures.raw_with_preview())
+        self.assertEqual(serve.image_taken(path),
+                         datetime(2026, 2, 26, 15, 6, 21).timestamp())
+
+    def test_a_raw_file_the_header_cannot_read_falls_back_to_exiftool(self):
+        # A camera's raw block is not always where the built-in reader can
+        # reach it, and ExifTool reads every camera's flavour of it - the
+        # same reader the details panel prefers for a raw file.
+        path = self.write("DSC0002.ARW", b"II\x00\x00" + b"\x00" * 64)
+        self.assertIsNone(images._taken_time(path))
+        saved = images.exiftool_tags
+        images.exiftool_tags = lambda p, tags: (
+            {"DateTimeOriginal": "2021:07:04 08:09:10"} if p == path else None)
+        try:
+            self.assertEqual(serve.image_taken(path),
+                             datetime(2021, 7, 4, 8, 9, 10).timestamp())
+        finally:
+            images.exiftool_tags = saved
+
+    def test_a_jpeg_the_header_cannot_read_does_not_call_exiftool(self):
+        # only a raw file falls back: a JPEG's APP1 segment is all there is
+        path = self.write("plain.jpg", fixtures.tiny_jpeg(320, 200))
+        calls = []
+        saved = images.exiftool_tags
+        images.exiftool_tags = lambda p, tags: calls.append(p) or None
+        try:
+            self.assertIsNone(serve.image_taken(path))
+        finally:
+            images.exiftool_tags = saved
+        self.assertEqual(calls, [])
+
+    def test_a_stamp_with_a_trailing_zone_is_still_a_date(self):
+        # ExifTool prints the zone some cameras write after the stamp
+        self.assertEqual(
+            serve.taken_epoch("2024:05:17 14:32:08+05:30"),
+            datetime(2024, 5, 17, 14, 32, 8).timestamp())
+
+    def test_a_pngs_exif_chunk_is_the_date_it_was_taken(self):
+        path = self.write("shot.png", fixtures.png_with_exif())
+        self.assertEqual(serve.image_taken(path),
+                         datetime(2024, 5, 17, 14, 32, 8).timestamp())
+
+    def test_an_image_without_exif_has_no_date_taken(self):
+        # a screenshot or a scan: the modification time is all there is
+        for name, blob in (("plain.jpg", fixtures.tiny_jpeg(320, 200)),
+                           ("plain.png", fixtures.png(800, 600)),
+                           ("plain.gif", fixtures.gif(320, 240))):
+            path = self.write(name, blob)
+            self.assertIsNone(serve.image_taken(path), name)
+
+    def test_only_an_image_has_a_date_taken(self):
+        path = self.write("note.txt", b"hello")
+        self.assertIsNone(serve.image_taken(path))
+
+    def test_the_null_date_some_cameras_write_is_not_a_date(self):
+        # "0000:00:00 00:00:00" is what a camera with no clock leaves behind
+        path = self.write("blank.jpg",
+                          fixtures.exif_jpeg(taken="0000:00:00 00:00:00"))
+        self.assertIsNone(serve.image_taken(path))
+
+    def test_sub_seconds_are_dropped(self):
+        path = self.write("fine.jpg",
+                          fixtures.exif_jpeg(taken="2024:05:17 14:32:08.500"))
+        self.assertEqual(serve.image_taken(path),
+                         datetime(2024, 5, 17, 14, 32, 8).timestamp())
+
+    def test_a_date_without_a_time_is_still_a_date(self):
+        path = self.write("day.jpg",
+                          fixtures.exif_jpeg(taken="2024:05:17"))
+        self.assertEqual(serve.image_taken(path),
+                         datetime(2024, 5, 17).timestamp())
+
+    def test_the_answer_is_cached_until_the_file_changes(self):
+        path = self.write("shot.jpg", fixtures.exif_jpeg())
+        first = serve.image_taken(path)
+        images.TAKEN_CACHE.clear()
+        self.assertEqual(serve.image_taken(path), first)
+        # the same file rewritten is a new version, so its date is read again
+        with open(path, "wb") as f:
+            f.write(fixtures.exif_jpeg(taken="2025:01:02 03:04:05"))
+        stamp = datetime(2025, 1, 2).timestamp()
+        os.utime(path, (stamp, stamp))
+        self.assertEqual(serve.image_taken(path),
+                         datetime(2025, 1, 2, 3, 4, 5).timestamp())
+
+    def test_a_missing_file_has_no_date_taken(self):
+        self.assertIsNone(serve.image_taken(
+            os.path.join(self.root, "gone.jpg")))
+
+
 class ImageDecodeThrottleTests(unittest.TestCase):
     """A folder of images fires one decode request per tile at once; the decode
     semaphore must keep that under control without ever deadlocking, so a big

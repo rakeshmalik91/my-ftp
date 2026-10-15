@@ -15,6 +15,9 @@ Available in **image folders only** (contact sheet view). Started via **Play Sli
 ## Behavior
 
 - Cycles through **all images** in folder
+- **Opens on the image the listing puts first** (`ordered_images`), then keeps
+  to that order - so a folder of copied raw files starts on the newest shot
+  rather than on whichever name sorts first
 - **Respects sort order** (Name / Size / Date)
 - **Respects search filter** (only matched images)
 - **Folders never mixed in**
@@ -51,7 +54,8 @@ Semi-transparent overlay with:
 |------|------|
 | `static/image-viewer.js` | Slideshow logic (reuses image viewer) |
 | `static/listing.js` | Slideshow button, detection |
-| `scripts/myftp/views.py` | Slideshow template |
+| `scripts/myftp/views.py` | `ordered_images`, slideshow template |
+| `scripts/myftp/handler.py` | `?slideshow=1` redirect to the first image |
 
 ## Image Loading
 

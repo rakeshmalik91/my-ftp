@@ -92,7 +92,7 @@ the right, a compact sort control, the folder download and the dialog buttons:
 | **←** | back to the folder this page came from, with its sort and its search |
 | Sort | `Name / Size / Date` picker plus an arrow to reverse the order |
 | Search | filters the listing as you type; it lives in the URL, so every way out of a folder - the **←** button, `Esc` from the image viewer, `Backspace` anywhere, the browser's own Back - lands back on the listing still filtered |
-| **Play Slideshow** | image folders only: plays every image in the folder as a slideshow (see below) |
+| **Play Slideshow** | image folders only: plays every image in the folder as a slideshow, starting on the one the listing puts first (see below) |
 | Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder) |
 | About | opens a popup with version, served folder, address, Python and licence |
 | Logs | opens a popup with the rolling log files (see below) |
@@ -111,12 +111,25 @@ used so the iOS toolbar cannot change the layout height.
 
 ### Listing
 
-Files are grouped by modification date - **Today**, **Yesterday**, **Last 7
-Days**, **Last 1 Month**, **Last 3 Months**, **Last 1 Year**, **Last 2 Years**,
-**Last 5 Years**, **Older** - newest group first, each
+Files are grouped by the date they belong to - **Today**, **Yesterday**,
+**Last 7 Days**, **Last 1 Month**, **Last 3 Months**, **Last 1 Year**,
+**Last 2 Years**, **Last 5 Years**, **Older** - newest group first, each
 one collapsible (click the header; the state is not remembered between visits).
 Inside a group folders are listed first, then files, ordered by the sort control
 in the header (the choice is remembered in `assets\view-config.json`).
+
+An image is grouped by the day it was **taken** rather than by the day the file
+system last touched it: a photo copied off a card, synced from a phone or
+renamed by hand keeps the date the camera wrote into it (EXIF's
+`DateTimeOriginal`), while its modification time moves to the day of the copy.
+The date is read from the file's own header - a JPEG's EXIF segment, the IFDs of
+a TIFF or a camera raw file (ARW, DNG, CR2, NEF...), a PNG's `eXIf` chunk - so
+nothing is decoded and no external tool runs, and it is cached per file version
+so a folder costs one header read per photo the first time and nothing after
+that. A camera raw file whose block the built-in reader cannot reach falls back
+to ExifTool, the same reader the details panel prefers. A file with no date
+taken - a screenshot, a scan, an image pasted together, anything that is not an
+image - keeps its modification time, and the details panel still reports both.
 
 Each entry is a small row of icon + name + size (dimmed), laid out in a
 multi-column grid, with the full name, size and modification date as a
@@ -148,7 +161,8 @@ file as it grows, and offers Raw and Download views.
 
 ### Listing
 
-- Files are grouped by modification date (Today / Yesterday / Last 7 Days /
+- Files are grouped by the date they belong to - the day an image was taken,
+  the day anything else was last modified (Today / Yesterday / Last 7 Days /
   Last 1 Month / Last 3 Months / Last 1 Year / Last 2 Years / Last 5 Years /
   Older), each group collapsible, with folders listed above files inside a
   group.
@@ -156,7 +170,8 @@ file as it grows, and offers Raw and Download views.
   choice is kept in the browser's `localStorage` (per device, per browser) and
   re-applied on the next visit, with the server-side `assets\view-config.json`
   used as the default for a fresh browser. `?sort=size&order=desc` in the URL
-  still works.
+  still works. Date sorts an image by the day it was taken, everything else by
+  its modification time.
 - Which date groups are collapsed is remembered in `localStorage` too.
 - Dot files (`.env`, `.git/`, ...) and Windows clutter (`desktop.ini`,
   `Thumbs.db`, ...) are not listed. They stay reachable by direct URL.
@@ -226,7 +241,6 @@ arrows on the sides, the `Left`/`Right` keys (desktop) and a horizontal swipe
 a `3 / 57` counter in the corner. The order matches the listing's sort (Name,
 Size or Date), folders are never mixed in, and the address bar and page title
 follow the image you are on.
-
 **A search stays in force.** Every walker through a folder follows what the
 listing showed, not whatever is in it: the image viewer's arrows, the video
 player's arrows, a slideshow and the music queue's previous/next all step
