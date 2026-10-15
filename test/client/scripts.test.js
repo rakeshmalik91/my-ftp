@@ -40,15 +40,24 @@ Object.keys(hooks).forEach(name => {
   console.log("ok 2  " + name + " keeps its hooks");
 });
 
-/* a few control ids are rendered into placeholders by serve.py (the search
+/* a few control ids are rendered into placeholders by the server (the search
    box, the sort box) rather than living literally in the template, so the
-   scripts that drive them can still be sure the server emits them */
+   scripts that drive them can still be sure the server emits them. They are
+   rendered by the myftp package that serve.py is a facade over, so both are
+   read here. */
 const root = path.join(__dirname, "..", "..");
-const serve = fs.readFileSync(path.join(root, "scripts", "serve.py"), "utf8");
+const serverSources = ["serve.py"].concat(
+  fs.readdirSync(path.join(root, "scripts", "myftp"))
+    .filter(name => name.endsWith(".py")));
+const serve = serverSources
+  .map(name => fs.readFileSync(
+    path.join(root, "scripts", name.endsWith("serve.py") ? "" : "myftp",
+              name), "utf8"))
+  .join("\n");
 ["folder-search", "sort-key", "sort-dir"].forEach(id => {
   assert.ok(serve.includes(id),
-            "serve.py no longer renders the #" + id + " control");
-  console.log("ok 3  serve.py still renders #" + id);
+            "the server no longer renders the #" + id + " control");
+  console.log("ok 3  the server still renders #" + id);
 });
 
 console.log("\nclient: static scripts and templates - all assertions passed");

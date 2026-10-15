@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "scripts"))
 import serve                                    # noqa: E402
 import fixtures                                 # noqa: E402
+from myftp import handler, state, transcode  # noqa: E402
 
 
 def start_server(shares):
@@ -33,10 +34,10 @@ def start_server(shares):
     names = {}
     for name, path in shares.items():
         names[name] = os.path.abspath(path)
-    serve.SHARES.clear()
-    serve.SHARE_LOOKUP.clear()
-    serve.SHARES.update(names)
-    serve.SHARE_LOOKUP.update({n.lower(): n for n in names})
+    state.SHARES.clear()
+    state.SHARE_LOOKUP.clear()
+    state.SHARES.update(names)
+    state.SHARE_LOOKUP.update({n.lower(): n for n in names})
     httpd = serve.Server(("127.0.0.1", 0), serve.Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -289,15 +290,15 @@ class DateGroupPageTests(unittest.TestCase):
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-groups-")
-        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP))
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP))
         self.base, self.stop = start_server({"Stuff": self.root})
 
     def tearDown(self):
         self.stop()
         shutil.rmtree(self.root, ignore_errors=True)
         shares, lookup = self._saved
-        serve.SHARES.clear(); serve.SHARES.update(shares)
-        serve.SHARE_LOOKUP.clear(); serve.SHARE_LOOKUP.update(lookup)
+        state.SHARES.clear(); state.SHARES.update(shares)
+        state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
 
     def get(self, url):
         with urllib.request.urlopen(self.base + url, timeout=30) as res:
@@ -586,35 +587,35 @@ class UploadFolderTests(unittest.TestCase):
         self.uploads = os.path.join(self.root, "UPLOADS")
         os.makedirs(self.served)
         os.makedirs(self.uploads)
-        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP),
-                       set(serve.HIDDEN_SHARES), serve.UPLOAD_ROOT)
-        serve.SHARES.clear()
-        serve.SHARE_LOOKUP.clear()
-        serve.SHARES.update({"MyStuff": self.served})
-        serve.SHARE_LOOKUP.update({"mystuff": "MyStuff"})
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP),
+                       set(state.HIDDEN_SHARES), state.UPLOAD_ROOT)
+        state.SHARES.clear()
+        state.SHARE_LOOKUP.clear()
+        state.SHARES.update({"MyStuff": self.served})
+        state.SHARE_LOOKUP.update({"mystuff": "MyStuff"})
         # this is what main() does for --upload / its default
-        serve.UPLOAD_ROOT = self.uploads
-        serve.SHARES[serve.UPLOAD_SHARE_NAME] = self.uploads
-        serve.SHARE_LOOKUP[serve.UPLOAD_SHARE_NAME.lower()] = \
+        state.UPLOAD_ROOT = self.uploads
+        state.SHARES[serve.UPLOAD_SHARE_NAME] = self.uploads
+        state.SHARE_LOOKUP[serve.UPLOAD_SHARE_NAME.lower()] = \
             serve.UPLOAD_SHARE_NAME
-        serve.HIDDEN_SHARES.add(serve.UPLOAD_SHARE_NAME)
+        state.HIDDEN_SHARES.add(serve.UPLOAD_SHARE_NAME)
         self.base, stop = start_server({"MyStuff": self.served})
         # start_server resets SHARES; re-apply the hidden uploads registration
-        serve.UPLOAD_ROOT = self.uploads
-        serve.SHARES[serve.UPLOAD_SHARE_NAME] = self.uploads
-        serve.SHARE_LOOKUP[serve.UPLOAD_SHARE_NAME.lower()] = \
+        state.UPLOAD_ROOT = self.uploads
+        state.SHARES[serve.UPLOAD_SHARE_NAME] = self.uploads
+        state.SHARE_LOOKUP[serve.UPLOAD_SHARE_NAME.lower()] = \
             serve.UPLOAD_SHARE_NAME
-        serve.HIDDEN_SHARES.add(serve.UPLOAD_SHARE_NAME)
+        state.HIDDEN_SHARES.add(serve.UPLOAD_SHARE_NAME)
         self.stop = stop
 
     def tearDown(self):
         self.stop()
         shutil.rmtree(self.root, ignore_errors=True)
         shares, lookup, hidden, upload_root = self._saved
-        serve.SHARES.clear(); serve.SHARES.update(shares)
-        serve.SHARE_LOOKUP.clear(); serve.SHARE_LOOKUP.update(lookup)
-        serve.HIDDEN_SHARES.clear(); serve.HIDDEN_SHARES.update(hidden)
-        serve.UPLOAD_ROOT = upload_root
+        state.SHARES.clear(); state.SHARES.update(shares)
+        state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
+        state.HIDDEN_SHARES.clear(); state.HIDDEN_SHARES.update(hidden)
+        state.UPLOAD_ROOT = upload_root
 
     def get(self, url, method="GET", data=None):
         req = urllib.request.Request(self.base + url, method=method, data=data)
@@ -740,15 +741,15 @@ class ThumbFitTests(unittest.TestCase):
         Image.new("RGB", (2000, 1200), (30, 90, 160)).save(self.large, "PNG")
         with open(os.path.join(self.pics, "cam.ARW"), "wb") as f:
             f.write(fixtures.raw_with_preview())   # raw file with a preview JPEG
-        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP))
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP))
         self.base, self.stop = start_server({"Pics": self.pics})
 
     def tearDown(self):
         self.stop()
         shutil.rmtree(self.root, ignore_errors=True)
         shares, lookup = self._saved
-        serve.SHARES.clear(); serve.SHARES.update(shares)
-        serve.SHARE_LOOKUP.clear(); serve.SHARE_LOOKUP.update(lookup)
+        state.SHARES.clear(); state.SHARES.update(shares)
+        state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
 
     def fetch(self, url):
         with urllib.request.urlopen(self.base + url, timeout=60) as res:
@@ -794,19 +795,21 @@ class TranscodeTests(HttpCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="myftp-conv-")
-        self.saved = (serve.CONVERT_DIR, serve.start_conversion)
-        serve.CONVERT_DIR = self.dir
+        self.saved = (transcode.CONVERT_DIR, handler.start_conversion)
+        transcode.CONVERT_DIR = self.dir
         self.started = []
-        serve.start_conversion = lambda path, target, ffmpeg: \
+        # patched where the handler resolves it: handler.py called it at import
+        # time, the way serve.py used to call it inside itself
+        handler.start_conversion = lambda path, target, ffmpeg: \
             self.started.append(target)
 
     def tearDown(self):
-        (serve.CONVERT_DIR, serve.start_conversion) = self.saved
+        (transcode.CONVERT_DIR, handler.start_conversion) = self.saved
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def without_ffmpeg(self):
-        saved = serve.shutil.which
-        serve.shutil.which = lambda name, **kw: \
+        saved = shutil.which
+        shutil.which = lambda name, **kw: \
             None if name == "ffmpeg" else saved(name, **kw)
         return saved
 
@@ -820,7 +823,7 @@ class TranscodeTests(HttpCase):
             status, _, body = self.get("/Downloads/mixed/film.mkv"
                                       "?raw=1&transcode=1")
         finally:
-            serve.shutil.which = saved
+            shutil.which = saved
         self.assertEqual(status, 501)
         self.assertIn("ffmpeg", json.loads(body)["error"].lower())
 
@@ -828,7 +831,7 @@ class TranscodeTests(HttpCase):
         status, _, _ = self.get("/Downloads/gone.mkv?raw=1&transcode=1")
         self.assertEqual(status, 404)
 
-    @unittest.skipUnless(serve.shutil.which("ffmpeg"), "ffmpeg not installed")
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
     def test_a_file_that_is_not_ready_yet_reports_its_progress(self):
         status, headers, body = self.get("/Downloads/mixed/film.mkv"
                                       "?raw=1&transcode=1")
@@ -839,7 +842,7 @@ class TranscodeTests(HttpCase):
         self.assertTrue(0 <= payload["progress"] < 1, payload)
         self.assertEqual(self.started, [self.target_of("mixed/film.mkv")])
 
-    @unittest.skipUnless(serve.shutil.which("ffmpeg"), "ffmpeg not installed")
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
     def test_the_status_poll_answers_json(self):
         status, _, body = self.get("/Downloads/mixed/film.mkv?raw=1"
                                    "&transcode=1&status=1")
@@ -1099,18 +1102,18 @@ class UploadPostEdgeTests(unittest.TestCase):
         self.docs = os.path.join(self.root, "Docs")
         os.makedirs(self.uploads)
         os.makedirs(self.docs)
-        self._saved = (dict(serve.SHARES), dict(serve.SHARE_LOOKUP),
-                       serve.UPLOAD_ROOT)
-        serve.SHARES.clear()
-        serve.SHARE_LOOKUP.clear()
-        serve.SHARES.update({"Docs": self.docs})
-        serve.SHARE_LOOKUP["docs"] = "Docs"
-        serve.UPLOAD_ROOT = self.uploads
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP),
+                       state.UPLOAD_ROOT)
+        state.SHARES.clear()
+        state.SHARE_LOOKUP.clear()
+        state.SHARES.update({"Docs": self.docs})
+        state.SHARE_LOOKUP["docs"] = "Docs"
+        state.UPLOAD_ROOT = self.uploads
         self.base, self.stop = start_server({"Docs": self.docs})
 
     def tearDown(self):
         self.stop()
-        (serve.SHARES, serve.SHARE_LOOKUP, serve.UPLOAD_ROOT) = \
+        (state.SHARES, state.SHARE_LOOKUP, state.UPLOAD_ROOT) = \
             (self._saved[0], self._saved[1], self._saved[2])
         shutil.rmtree(self.root, ignore_errors=True)
 
@@ -1160,12 +1163,12 @@ class UploadPostEdgeTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.uploads, "empty.txt")))
 
     def test_no_uploads_folder_is_a_bad_request(self):
-        serve.UPLOAD_ROOT = None
+        state.UPLOAD_ROOT = None
         try:
             status, body = self.post(
                 "/?share=%s" % urllib.parse.quote("x.txt"), b"body")
         finally:
-            serve.UPLOAD_ROOT = self.uploads
+            state.UPLOAD_ROOT = self.uploads
         self.assertEqual(status, 400)
         self.assertIn("uploads folder", json.loads(body)["error"])
 

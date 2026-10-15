@@ -27,7 +27,8 @@ Windows shortcuts:
 | `tray.bat` | checks for Python and PySide6, then starts `tray.pyw` |
 | `scripts/icon.py` | `python scripts\icon.py` regenerates `my-ftp.ico` and `docs/icon.png` |
 
-Only `scripts/serve.py`, `scripts/icon.py`, `run.bat` and `stop.bat` are needed for a plain
+Only `scripts/serve.py` (and the `scripts/myftp/` package it runs from),
+`scripts/icon.py`, `run.bat` and `stop.bat` are needed for a plain
 HTTP share - they use nothing outside the standard library.
 
 ## Reaching it from other devices

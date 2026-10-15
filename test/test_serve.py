@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "scripts"))
 import serve                                    # noqa: E402
 import fixtures                                 # noqa: E402
+from myftp import exif, images, kinds, state, transcode  # noqa: E402
 
 HAVE_FFMPEG = shutil.which("ffmpeg") is not None
 
@@ -396,7 +397,7 @@ class ImageDecodeThrottleTests(unittest.TestCase):
             permits = max(1, (os.cpu_count() or 2) - 1)
             seen = {"now": 0, "max": 0}
             guard = threading.Lock()
-            real = serve._pil_reduce
+            real = images._pil_reduce
 
             def wrapper(source, width, target):
                 with guard:
@@ -419,7 +420,7 @@ class ImageDecodeThrottleTests(unittest.TestCase):
                 except Exception as err:               # pragma: no cover
                     errors.append(err)
 
-            serve._pil_reduce = wrapper
+            images._pil_reduce = wrapper
             try:
                 threads = [threading.Thread(target=work, args=(i,))
                            for i in range(len(paths))]
@@ -428,7 +429,7 @@ class ImageDecodeThrottleTests(unittest.TestCase):
                 for t in threads:
                     t.join(timeout=30)
             finally:
-                serve._pil_reduce = real
+                images._pil_reduce = real
 
             self.assertEqual(errors, [])
             self.assertTrue(all(not t.is_alive() for t in threads),
@@ -470,35 +471,35 @@ class ThumbSourceTests(unittest.TestCase):
             self.assertTrue(f.read().startswith(b"\xff\xd8"))
 
     def test_exiftool_reads_the_preview_directly(self):
-        if not (serve.EXIFTOOL and os.path.exists(serve.EXIFTOOL)):
+        if not (exif.EXIFTOOL and os.path.exists(exif.EXIFTOOL)):
             self.skipTest("ExifTool is not installed")
         data = serve.exiftool_preview(self.arw)
         self.assertIsNotNone(data)
         self.assertTrue(data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"))
 
     def test_exiftool_is_none_when_unavailable(self):
-        saved = serve.EXIFTOOL
-        serve.EXIFTOOL = ""
+        saved = exif.EXIFTOOL
+        exif.EXIFTOOL = ""
         try:
             self.assertIsNone(serve.exiftool_preview(self.arw))
         finally:
-            serve.EXIFTOOL = saved
+            exif.EXIFTOOL = saved
 
     def test_raw_size_is_the_sensor_size(self):
-        serve.IMAGE_SIZE_CACHE.clear()
+        images.IMAGE_SIZE_CACHE.clear()
         self.assertEqual(serve.image_size(self.arw), (9504, 6336))
 
     def test_raw_meta_reports_sensor_size_and_iso(self):
-        serve.IMAGE_CACHE.clear()
+        images.IMAGE_CACHE.clear()
         rows = serve.image_meta(self.arw)["rows"]
         by = {label: value for label, value in rows}
         self.assertIn("9504", by["Dimensions"])
         self.assertEqual(by["ISO"], "800")
 
     def test_exiftool_meta_reads_exif(self):
-        if not (serve.EXIFTOOL and os.path.exists(serve.EXIFTOOL)):
+        if not (exif.EXIFTOOL and os.path.exists(exif.EXIFTOOL)):
             self.skipTest("ExifTool is not installed")
-        serve.EXIFTAG_CACHE.clear()
+        exif.EXIFTAG_CACHE.clear()
         rows = serve.exiftool_meta(self.arw)
         by = {label: value for label, value in rows}
         self.assertEqual(by["ISO"], "800")
@@ -704,8 +705,8 @@ class TextSniffingTests(unittest.TestCase):
             # a second sniff of the untouched file is the same answer, and the
             # cache holds it
             self.assertTrue(serve.looks_like_text(path))
-            self.assertIn(path, serve.TEXT_CACHE)
-            self.assertEqual(serve.TEXT_CACHE[path][1], True)
+            self.assertIn(path, kinds.TEXT_CACHE)
+            self.assertEqual(kinds.TEXT_CACHE[path][1], True)
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
@@ -1096,12 +1097,12 @@ class SubtitleLookupTests(unittest.TestCase):
 class ConversionCacheTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-conv-")
-        self.saved = (serve.CONVERT_DIR, serve.CONVERT_LOCK)
-        serve.CONVERT_DIR = os.path.join(self.root, "convert")
-        os.makedirs(serve.CONVERT_DIR, exist_ok=True)
+        self.saved = (transcode.CONVERT_DIR, transcode.CONVERT_LOCK)
+        transcode.CONVERT_DIR = os.path.join(self.root, "convert")
+        os.makedirs(transcode.CONVERT_DIR, exist_ok=True)
 
     def tearDown(self):
-        (serve.CONVERT_DIR, serve.CONVERT_LOCK) = self.saved
+        (transcode.CONVERT_DIR, transcode.CONVERT_LOCK) = self.saved
         shutil.rmtree(self.root, ignore_errors=True)
 
     def make_source(self):
@@ -1113,7 +1114,7 @@ class ConversionCacheTests(unittest.TestCase):
     def test_the_target_is_named_after_the_file_and_its_version(self):
         src = self.make_source()
         target = serve.conversion_target(src)
-        self.assertTrue(target.startswith(serve.CONVERT_DIR))
+        self.assertTrue(target.startswith(transcode.CONVERT_DIR))
         self.assertTrue(target.endswith(".mp4"))
         # the same file gives the same target, so the copy is reused
         self.assertEqual(target, serve.conversion_target(src))
@@ -1133,18 +1134,18 @@ class ConversionCacheTests(unittest.TestCase):
         self.assertFalse(serve.conversion_ready(""))
         self.assertFalse(serve.conversion_ready(None))
         self.assertFalse(serve.conversion_ready(
-            os.path.join(serve.CONVERT_DIR, "gone.mp4")))
-        empty = os.path.join(serve.CONVERT_DIR, "empty.mp4")
+            os.path.join(transcode.CONVERT_DIR, "gone.mp4")))
+        empty = os.path.join(transcode.CONVERT_DIR, "empty.mp4")
         open(empty, "wb").close()
         self.assertFalse(serve.conversion_ready(empty))
-        full = os.path.join(serve.CONVERT_DIR, "full.mp4")
+        full = os.path.join(transcode.CONVERT_DIR, "full.mp4")
         with open(full, "wb") as f:
             f.write(b"x")
         self.assertTrue(serve.conversion_ready(full))
 
     def test_progress_is_full_when_ready(self):
         src = self.make_source()
-        target = os.path.join(serve.CONVERT_DIR, "a.mp4")
+        target = os.path.join(transcode.CONVERT_DIR, "a.mp4")
         with open(target, "wb") as f:
             f.write(b"x")
         self.assertEqual(serve.conversion_progress(src, target), 1.0)
@@ -1153,7 +1154,7 @@ class ConversionCacheTests(unittest.TestCase):
         src = self.make_source()
         with open(src, "wb") as f:
             f.write(b"\x00" * 100)
-        target = os.path.join(serve.CONVERT_DIR, "a.mp4")
+        target = os.path.join(transcode.CONVERT_DIR, "a.mp4")
         with open(target + ".part", "wb") as f:
             f.write(b"\x00" * 50)
         self.assertAlmostEqual(serve.conversion_progress(src, target), 0.5)
@@ -1162,7 +1163,7 @@ class ConversionCacheTests(unittest.TestCase):
         src = self.make_source()
         with open(src, "wb") as f:
             f.write(b"\x00" * 10)
-        target = os.path.join(serve.CONVERT_DIR, "a.mp4")
+        target = os.path.join(transcode.CONVERT_DIR, "a.mp4")
         with open(target + ".part", "wb") as f:
             f.write(b"\x00" * 10)
         self.assertEqual(serve.conversion_progress(src, target), 0.99)
@@ -1170,22 +1171,22 @@ class ConversionCacheTests(unittest.TestCase):
     def test_progress_of_a_missing_source(self):
         self.assertEqual(
             serve.conversion_progress(os.path.join(self.root, "gone.mkv"),
-                                      os.path.join(serve.CONVERT_DIR, "a.mp4")),
+                                      os.path.join(transcode.CONVERT_DIR, "a.mp4")),
             0.0)
 
 
 class ViewConfigTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-viewcfg-")
-        self.saved = serve.VIEW_CONFIG
-        serve.VIEW_CONFIG = os.path.join(self.root, "view-config.json")
+        self.saved = state.VIEW_CONFIG
+        state.VIEW_CONFIG = os.path.join(self.root, "view-config.json")
 
     def tearDown(self):
-        serve.VIEW_CONFIG = self.saved
+        state.VIEW_CONFIG = self.saved
         shutil.rmtree(self.root, ignore_errors=True)
 
     def write_config(self, text):
-        with open(serve.VIEW_CONFIG, "w", encoding="utf-8") as f:
+        with open(state.VIEW_CONFIG, "w", encoding="utf-8") as f:
             f.write(text)
 
     def test_the_defaults(self):
@@ -1211,7 +1212,7 @@ class ViewConfigTests(unittest.TestCase):
                          {"sort": "name", "order": "asc"})
 
     def test_a_missing_file_falls_back(self):
-        os.remove(serve.VIEW_CONFIG) if os.path.exists(serve.VIEW_CONFIG) else None
+        os.remove(state.VIEW_CONFIG) if os.path.exists(state.VIEW_CONFIG) else None
         self.assertEqual(serve.load_view_config(),
                          {"sort": "name", "order": "asc"})
 
@@ -1222,8 +1223,8 @@ class ViewConfigTests(unittest.TestCase):
                          {"sort": "mtime", "order": "desc"})
 
     def test_a_save_to_an_unreachable_place_fails_softly(self):
-        serve.VIEW_CONFIG = os.path.join(self.root, "a-directory")
-        os.makedirs(serve.VIEW_CONFIG)
+        state.VIEW_CONFIG = os.path.join(self.root, "a-directory")
+        os.makedirs(state.VIEW_CONFIG)
         self.assertFalse(serve.save_view_config({"sort": "name"}))
 
 

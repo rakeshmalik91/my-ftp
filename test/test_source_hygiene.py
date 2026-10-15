@@ -240,9 +240,11 @@ class UndefinedNameTests(unittest.TestCase):
             if relative.endswith((".py", ".pyw")):
                 found.append(os.path.join(REPO, relative))
         for folder in ("scripts", "test"):
-            for name in sorted(os.listdir(os.path.join(REPO, folder))):
-                if name.endswith((".py", ".pyw")):
-                    found.append(os.path.join(REPO, folder, name))
+            for base, dirnames, names in os.walk(os.path.join(REPO, folder)):
+                dirnames[:] = [d for d in sorted(dirnames) if d != "__pycache__"]
+                for name in sorted(names):
+                    if name.endswith((".py", ".pyw")):
+                        found.append(os.path.join(base, name))
         return found
 
     def test_no_file_reads_a_name_it_never_binds(self):

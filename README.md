@@ -56,7 +56,7 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
 | Path | Contents |
 | --- | --- |
 | `assets/` | `my-ftp.ico`, `icon.png`, screenshots, generated config (`view-config.json`, `tray-config.json`) |
-| `scripts/` | `serve.py`, `icon.py` and the rolling logs |
+| `scripts/` | `serve.py` (the entry point), the `myftp/` package it is a facade over, `utils/icon.py` and the rolling logs |
 | `static/` | bundled PDF.js, `pdf-viewer.js`, `video-player.js`, `image-viewer.js`, `share.js` |
 | `docs/` | detailed documentation |
 | `test/` | the test suite (`run_tests.py`, `test_serve.py`, `test_http.py`, `client/`) |

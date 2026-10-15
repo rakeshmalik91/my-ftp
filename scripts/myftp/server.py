@@ -1,0 +1,159 @@
+"""The server process: command line, binding and the serving loop.
+
+main() is what `python serve.py` runs: it reads the served folders, decides
+where uploads land, opens the debug log, refuses to start a second server on
+a port that is already taken, and then serves.
+"""
+import argparse
+import json
+import os
+import sys
+import traceback
+
+from http.server import ThreadingHTTPServer
+
+from myftp import state
+from myftp.handler import Handler
+from myftp.net import lan_addresses, port_in_use
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if state.LOG.handlers:
+            state.LOG.error("Unhandled server error from %s\n%s",
+                            client_address, traceback.format_exc())
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Serve local folders with in-browser media previews.")
+    parser.add_argument("folder", nargs="?", default=None,
+                        help="Folder to share, named after it (default: the "
+                             "current directory; ignored when --share is used)")
+    parser.add_argument("--share", action="append", default=[],
+                        metavar="NAME=PATH",
+                        help="Serve PATH under the name NAME; repeat for more "
+                             "folders")
+    parser.add_argument("--shares", metavar="FILE", default=None,
+                        help="JSON file of {name: path} pairs to serve")
+    parser.add_argument("--upload", metavar="PATH", default=None,
+                        help="Folder uploads land in (default: the first "
+                             "served folder/" + state.SHARE_DIR_NAME + ")")
+    parser.add_argument("--host", default="0.0.0.0",
+                        help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=8999, help="Port (default: 8999)")
+    parser.add_argument("--force", action="store_true",
+                        help="Start even if the port already has a listener")
+    parser.add_argument("--log", metavar="FILE", default=state.DEFAULT_LOG,
+                        help="Debug log file (default: logs/serve-debug.log "
+                             "next to serve.py, or 'none' to disable)")
+    args = parser.parse_args()
+
+    shares = {}
+    if args.shares:
+        try:
+            with open(args.shares, "r", encoding="utf-8") as f:
+                shares = json.load(f)
+        except (OSError, ValueError) as exc:
+            sys.exit(f"error: could not read {args.shares}: {exc}")
+        if not isinstance(shares, dict):
+            sys.exit(f"error: {args.shares} must map names to folder paths")
+    for entry in args.share:
+        name, sep, path = entry.partition("=")
+        if not sep or not name or not path:
+            sys.exit(f"error: --share expects NAME=PATH, got '{entry}'")
+        shares[name] = path
+    if not shares:
+        folder = os.path.abspath(os.path.expanduser(
+            args.folder or "."))
+        shares[os.path.basename(folder) or "folder"] = folder
+
+    for name, path in list(shares.items()):
+        real = os.path.abspath(os.path.expanduser(path))
+        # names are unique per folder, each one its own top level URL
+        shares[name] = real
+    if len(set(n.lower() for n in shares)) != len(shares):
+        sys.exit("error: served folder names must be unique")
+    state.SHARES.update(shares)
+    state.SHARE_LOOKUP.update({name.lower(): name for name in shares})
+
+    # The uploads folder: one configurable destination for every upload,
+    # defaulting to <first served folder>/UPLOADS. It is served silently under
+    # a hidden name so it can be browsed (/__uploads__/) without showing up as
+    # a mounted folder anywhere.
+    if args.upload:
+        upload_root = os.path.abspath(os.path.expanduser(args.upload))
+    else:
+        first = next(iter(state.SHARES.values()), None)
+        upload_root = (os.path.join(first, state.SHARE_DIR_NAME) if first
+                       else os.path.join(os.getcwd(), state.SHARE_DIR_NAME))
+    state.UPLOAD_ROOT = upload_root
+    state.SHARES[state.UPLOAD_SHARE_NAME] = upload_root
+    state.SHARE_LOOKUP[state.UPLOAD_SHARE_NAME.lower()] = \
+        state.UPLOAD_SHARE_NAME
+    state.HIDDEN_SHARES.add(state.UPLOAD_SHARE_NAME)
+    try:
+        os.makedirs(upload_root, exist_ok=True)
+    except OSError as exc:
+        print("warning: could not create the uploads folder %s: %s"
+              % (upload_root, exc))
+
+    # A folder that is not there right now (an unplugged drive) still gets
+    # served: it shows on the home page marked "not available" and opens as
+    # an "not available" page, so nothing has to be reconfigured when the
+    # drive comes back.
+    for name, path in state.SHARES.items():
+        if not os.path.isdir(path):
+            print("warning: /%s -> %s is not available (missing folder)"
+                  % (name, path))
+
+    log_path = None
+    if args.log.strip().lower() != "none":
+        log_path = state.resolve_log_path(args.log)
+        if log_path:
+            state.setup_logging(log_path)
+        else:
+            print("warning: could not open a log file; running without one.")
+
+    if port_in_use(args.host, args.port) and not args.force:
+        sys.exit(f"error: port {args.port} is already in use by another server.\n"
+                 f"       Close it (or run stop.bat, or pick --port N), then run again.\n"
+                 f"       Use --force only if you know it is not a serve.py instance.")
+
+    try:
+        server = Server((args.host, args.port), Handler)
+    except OSError as exc:
+        sys.exit(f"error: could not bind {args.host}:{args.port} - {exc}")
+
+    addresses = [f"http://127.0.0.1:{args.port}/"] + [
+        f"http://{ip}:{args.port}/" for ip in lan_addresses(args.port)]
+    if len(state.SHARES) == 1:
+        print(f"Serving  {list(state.SHARES.values())[0]}")
+    else:
+        print("Serving")
+        for name, path in state.SHARES.items():
+            print(f"  /{name}  ->  {path}")
+    for url in addresses:
+        print(f"  {url}")
+    if len(addresses) == 1:
+        print("  (no LAN IP found - other devices may not be reachable)")
+    print("Press Ctrl+C to stop.\n")
+    if log_path:
+        print(f"Debug log: {log_path}\n")
+
+    if state.LOG.handlers:
+        state.LOG.info("Started serving %s on %s (pid %d)",
+                       ", ".join("/%s->%s" % kv
+                                 for kv in state.SHARES.items()),
+                       ", ".join(addresses), os.getpid())
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        if state.LOG.handlers:
+            state.LOG.info("Stopped by user")
+        print("\nStopped.")
+    finally:
+        server.server_close()
