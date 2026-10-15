@@ -202,8 +202,11 @@ An in-depth review of existing repository documentation (`docs/` and `docs/featu
 ### Priority 2: Security & Resource Hardening
 1. **Thread Pool Bounding**:
    - Replace or augment `ThreadingHTTPServer` with a bounded worker thread pool (or connection semaphore) to prevent connection flooding attacks from exhausting OS threads.
-2. **Upload Quotas & Disk Headroom**:
-   - Add an optional upload limit check in `_do_post` (e.g. check `shutil.disk_usage(state.UPLOAD_ROOT).free` before accepting large streams).
+2. **Upload Quotas & Disk Headroom (Completed)**:
+   - Implemented upload size quota check (`state.MAX_UPLOAD_SIZE`, configured via `--max-upload <bytes>`) returning HTTP `413 Payload Too Large`.
+   - Implemented filesystem headroom safety checks (`shutil.disk_usage(state.UPLOAD_ROOT).free < length + state.MIN_DISK_HEADROOM`) returning HTTP `507 Insufficient Storage` before accepting incoming payload streams.
+   - Cleaned up partial files if OS-level write errors occur during transfer.
+   - Verified with unit tests in `test/test_http.py` and `test/test_server.py`.
 3. **Standard Security Headers (Completed)**:
    - Injected baseline security headers on all responses via [`Handler.end_headers()`](file:///d:/Projects/my-ftp/scripts/myftp/handler.py#L177):
      - `X-Content-Type-Options: nosniff`

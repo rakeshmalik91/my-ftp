@@ -45,6 +45,7 @@ class MainCase(unittest.TestCase):
         self.log = os.path.join(self.root, "serve-debug.log")
         self.saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP),
                       set(state.HIDDEN_SHARES), state.UPLOAD_ROOT,
+                      state.MAX_UPLOAD_SIZE,
                       server_module.Server, server_module.port_in_use,
                       server_module.lan_addresses,
                       (state.LOG.level, state.LOG.propagate,
@@ -53,14 +54,16 @@ class MainCase(unittest.TestCase):
         state.SHARE_LOOKUP.clear()
         state.HIDDEN_SHARES.clear()
         state.UPLOAD_ROOT = None
+        state.MAX_UPLOAD_SIZE = None
 
     def tearDown(self):
-        (shares, lookup, hidden, upload_root, server, port, lan,
+        (shares, lookup, hidden, upload_root, max_upload, server, port, lan,
          (level, propagate, handlers), argv) = self.saved
         state.SHARES.clear(); state.SHARES.update(shares)
         state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
         state.HIDDEN_SHARES.clear(); state.HIDDEN_SHARES.update(hidden)
         state.UPLOAD_ROOT = upload_root
+        state.MAX_UPLOAD_SIZE = max_upload
         server_module.Server = server
         server_module.port_in_use = port
         server_module.lan_addresses = lan
@@ -127,6 +130,12 @@ class ShareArgumentTests(MainCase):
         out = self.share([folder, "--log", "none"])
         self.assertEqual(list(state.SHARES)[0], "My Music")
         self.assertIn("My Music", out)
+
+    def test_max_upload_size_cli_option(self):
+        folder = os.path.join(self.root, "folder")
+        os.makedirs(folder)
+        self.share([folder, "--max-upload", "1048576", "--log", "none"])
+        self.assertEqual(state.MAX_UPLOAD_SIZE, 1048576)
 
     def test_several_shares_are_listed_one_each(self):
         one = os.path.join(self.root, "one")

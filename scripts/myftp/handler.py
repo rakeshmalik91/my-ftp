@@ -20,7 +20,8 @@ from myftp.images import (IMAGE_CACHE_DIR, IMAGE_SEMAPHORE, THUMB_WIDTH,
                           image_orientation, prune_image_cache, scaled_image,
                           video_thumb)
 from myftp.kinds import (EXTRA_MIME, NATIVE_IMAGE_EXTS, PREVIEWABLE,
-                         file_kind, is_hidden_name, safe_upload_path)
+                         file_kind, human_size, is_hidden_name,
+                         safe_upload_path)
 from myftp.listing import INFER_VERSION, album_art, folder_is_image, \
     folder_is_music
 from myftp.media import media_meta
@@ -915,6 +916,18 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         if length <= 0:
             return self.refuse(400, "empty upload")
 
+        if state.MAX_UPLOAD_SIZE is not None and length > state.MAX_UPLOAD_SIZE:
+            return self.refuse(413, "upload exceeds maximum allowed size (%s)"
+                               % human_size(state.MAX_UPLOAD_SIZE))
+
+        try:
+            usage = shutil.disk_usage(state.UPLOAD_ROOT)
+            headroom = getattr(state, "MIN_DISK_HEADROOM", 50 * 1024 * 1024)
+            if usage.free < length + headroom:
+                return self.refuse(507, "insufficient disk space")
+        except OSError:
+            pass
+
         written = 0
         try:
             with open(dest, "wb") as f:
@@ -925,6 +938,10 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                     f.write(chunk)
                     written += len(chunk)
         except OSError as exc:
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
             return self.send_json(500, {"error": "cannot write file: %s" % exc})
 
         if written != length:

@@ -59,6 +59,10 @@ SHARE_ICON = "\U0001F5A5"
 SORT_COLUMNS = ("name", "size", "mtime")
 SORT_ORDERS = ("asc", "desc")
 
+# Upload quota and disk headroom constraints
+MIN_DISK_HEADROOM = 50 * 1024 * 1024  # 50 MB minimum free disk headroom after upload
+MAX_UPLOAD_SIZE = None                # None = unlimited, otherwise max upload size in bytes
+
 
 def setup_logging(path):
     """Send every request line, warning and traceback to a daily rolling log.

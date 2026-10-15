@@ -46,6 +46,8 @@ def main():
     parser.add_argument("--port", type=int, default=8999, help="Port (default: 8999)")
     parser.add_argument("--force", action="store_true",
                         help="Start even if the port already has a listener")
+    parser.add_argument("--max-upload", type=int, default=None,
+                        help="Maximum upload file size in bytes (default: unlimited)")
     parser.add_argument("--log", metavar="FILE", default=state.DEFAULT_LOG,
                         help="Debug log file (default: logs/serve-debug.log "
                              "next to serve.py, or 'none' to disable)")
@@ -90,6 +92,8 @@ def main():
         upload_root = (os.path.join(first, state.SHARE_DIR_NAME) if first
                        else os.path.join(os.getcwd(), state.SHARE_DIR_NAME))
     state.UPLOAD_ROOT = upload_root
+    if args.max_upload is not None:
+        state.MAX_UPLOAD_SIZE = args.max_upload
     state.SHARES[state.UPLOAD_SHARE_NAME] = upload_root
     state.SHARE_LOOKUP[state.UPLOAD_SHARE_NAME.lower()] = \
         state.UPLOAD_SHARE_NAME

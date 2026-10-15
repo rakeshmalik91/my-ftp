@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -889,6 +890,33 @@ class UploadFolderTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(landed))
         with open(landed, "rb") as f:
             self.assertEqual(f.read(), payload)
+
+    def test_upload_rejected_when_exceeding_max_upload_size(self):
+        old_max = state.MAX_UPLOAD_SIZE
+        try:
+            state.MAX_UPLOAD_SIZE = 5
+            status, _, body = self.get(
+                "/%s/?share=%s" % (serve.UPLOAD_SHARE_NAME,
+                                   urllib.parse.quote("too_big.txt")),
+                method="POST", data=b"more than 5 bytes")
+            self.assertEqual(status, 413)
+            data = json.loads(body.decode("utf-8"))
+            self.assertIn("upload exceeds maximum allowed size", data.get("error", ""))
+        finally:
+            state.MAX_UPLOAD_SIZE = old_max
+
+    def test_upload_rejected_when_insufficient_disk_headroom(self):
+        import collections
+        fake_usage = collections.namedtuple("usage", ["total", "used", "free"])(
+            100 * 1024 * 1024, 99 * 1024 * 1024, 1024)  # 1 KB free
+        with mock.patch("shutil.disk_usage", return_value=fake_usage):
+            status, _, body = self.get(
+                "/%s/?share=%s" % (serve.UPLOAD_SHARE_NAME,
+                                   urllib.parse.quote("no_space.txt")),
+                method="POST", data=b"some bytes")
+            self.assertEqual(status, 507)
+            data = json.loads(body.decode("utf-8"))
+            self.assertEqual(data.get("error"), "insufficient disk space")
 
     def test_about_does_not_list_the_uploads_folder(self):
         _, _, body = self.get("/?about=1&json=1")
