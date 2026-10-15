@@ -171,6 +171,24 @@ Full touch support across all views: listings, image viewer, video player, music
 - Inputs scroll into view
 - No fixed positioning conflicts
 
+## Screen While Downloading
+
+A zip of a whole folder takes minutes, and a phone set down to wait dims and
+locks long before that, hiding the progress it was watching.
+
+- The app asks the screen to stay awake for as long as it is watching a
+  download, and releases it the moment that is over
+- The Screen Wake Lock API (`navigator.wakeLock`) is used wherever a browser
+  has it - it needs a secure context, so https or localhost only
+- Every plain-http LAN address this server is reached on is **not** a secure
+  context, so on a phone the API is not there at all: a silent one-pixel
+  looping video (`static/keep-awake.mp4`, `static/wake-keep.js`) is played
+  instead, because a screen with a video on it does not dim
+- The clip is 1x1px, almost transparent, behind the page, muted and looping:
+  it shows nothing and is dropped when the download ends
+- A lock the browser drops on its own (battery saver, another app taking the
+  screen) is asked for again when the page comes back
+
 ## Vibration API
 
 Used for feedback:

@@ -75,14 +75,16 @@ class Node {
   }
   /* A browser parses markup into nodes, which the stub cannot do; what it can
      do honestly is that setting it to "" empties the node, which is what every
-     script that rebuilds a list relies on. */
+     script that rebuilds a list relies on. The small amount of markup the
+     app's own scripts build is parsed too - see parseMarkup - so a card built
+     from a string answers querySelector, classList and textContent the way a
+     real one does. */
   get innerHTML() { return this._html || ""; }
   set innerHTML(markup) {
     this._html = String(markup == null ? "" : markup);
-    if (!this._html) {
-      this.childNodes.splice(0, this.childNodes.length).forEach(
-          node => { node.parentNode = null; });
-    }
+    this.childNodes.splice(0, this.childNodes.length).forEach(
+        node => { node.parentNode = null; });
+    parseMarkup(this._html).forEach(node => this.appendChild(node));
   }
   setAttribute(name, value) {
     this.attributes[name] = String(value);
@@ -101,6 +103,10 @@ class Node {
   addEventListener(type, fn) {
     (this._listeners[type] = this._listeners[type] || []).push(fn);
   }
+  /* pointer capture keeps a drag alive off the element that started it; the
+     stub has no real pointer, so it is simply allowed */
+  setPointerCapture() {}
+  releasePointerCapture() {}
   removeEventListener(type, fn) {
     const all = this._listeners[type] || [];
     const at = all.indexOf(fn);
@@ -169,7 +175,32 @@ class Node {
   }
   get src() { return this.getAttribute("src") || ""; }
   set src(value) { this.setAttribute("src", value); }
+  /* an anchor's href is its attribute, as it is in a real DOM: the download
+     scripts set the property and the tests read the attribute */
+  get href() { return this.getAttribute("href") || ""; }
+  set href(value) { this.setAttribute("href", value); }
+  get download() { return this.getAttribute("download") || ""; }
+  set download(value) { this.setAttribute("download", value); }
   removeAttribute(name) { delete this.attributes[name]; }
+  /* ChildNode.remove(): take this node out of its parent, as in a browser */
+  remove() {
+    if (!this.parentNode) return;
+    const kids = this.parentNode.childNodes;
+    const at = kids.indexOf(this);
+    if (at !== -1) kids.splice(at, 1);
+    this.parentNode = null;
+  }
+  /* a.click() in a browser starts the download the element names: it fires a
+     click on itself, and the document records the element so a test can see
+     what a script asked the browser to take */
+  click() {
+    this.dispatchEvent({type: "click", target: this, button: 0,
+                        defaultPrevented: false,
+                        preventDefault: function () {}});
+    let node = this;
+    while (node && !(node instanceof Document)) node = node.parentNode;
+    if (node) node.clickedNodes.push(this);
+  }
   /* className is the same thing as classList in a real DOM, so writing one
      has to update the other */
   get className() { return this._className || ""; }
@@ -180,6 +211,97 @@ class Node {
   }
 }
 
+/* The few entities the app's own markup uses. */
+const ENTITIES = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0",
+  times: "\u00d7", hellip: "\u2026", mdash: "\u2014", ndash: "\u2013",
+  copy: "\u00a9", check: "\u2713", cross: "\u2717", middot: "\u00b7",
+  bull: "\u2022", lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c",
+  rdquo: "\u201d", dash: "\u2013"
+};
+const VOID_TAGS = new Set(["br", "hr", "img", "input", "meta", "link",
+                           "source", "area", "base", "col", "embed", "wbr"]);
+
+function decodeEntities(text) {
+  return text.replace(/&(#[0-9]+|#x[0-9a-f]+|[a-z]+);/gi, function (whole, body) {
+    if (body.charAt(0) === "#") {
+      const code = body.charAt(1) === "x" || body.charAt(1) === "X"
+        ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      return isNaN(code) ? whole : String.fromCodePoint(code);
+    }
+    const named = ENTITIES[body.toLowerCase()];
+    return named === undefined ? whole : named;
+  });
+}
+
+function tagNameOf(raw) {
+  const end = raw.search(/[\s/>]/);
+  return (end === -1 ? raw : raw.slice(0, end)).toLowerCase();
+}
+
+function readAttributes(raw, node) {
+  const pattern = /([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let hit;
+  while ((hit = pattern.exec(raw)) !== null) {
+    const value = hit[2] !== undefined ? hit[2]
+      : hit[3] !== undefined ? hit[3]
+      : hit[4] !== undefined ? hit[4] : "";
+    node.setAttribute(hit[1], decodeEntities(value));
+  }
+}
+
+/* The app's scripts build a card from a string and then query inside it, so
+   the stub parses that markup into nodes: tags, attributes, text and the
+   entities above. Not a browser's parser - comments, doctypes and unclosed
+   tags are simply not modelled - but the result answers the same selectors. */
+function parseMarkup(markup) {
+  const roots = [];
+  const stack = [];
+  let at = 0;
+  const append = function (node) {
+    const parent = stack[stack.length - 1];
+    if (parent) parent.appendChild(node);
+    else roots.push(node);
+  };
+  const pushText = function (text) {
+    if (!text) return;
+    const node = new Node("#text");
+    node.textContent = decodeEntities(text);
+    append(node);
+  };
+  while (at < markup.length) {
+    const lt = markup.indexOf("<", at);
+    if (lt === -1) { pushText(markup.slice(at)); break; }
+    if (lt > at) pushText(markup.slice(at, lt));
+    if (markup.startsWith("<!--", lt)) {
+      const end = markup.indexOf("-->", lt);
+      at = end === -1 ? markup.length : end + 3;
+      continue;
+    }
+    const gt = markup.indexOf(">", lt);
+    if (gt === -1) break;
+    const raw = markup.slice(lt + 1, gt).trim();
+    if (raw.charAt(0) === "/") {
+      const name = raw.slice(1).trim().toLowerCase();
+      for (let depth = stack.length - 1; depth >= 0; depth--) {
+        if (stack[depth].tagName.toLowerCase() === name) {
+          stack.length = depth;
+          break;
+        }
+      }
+    } else {
+      const node = new Node(tagNameOf(raw));
+      readAttributes(raw, node);
+      append(node);
+      if (!raw.endsWith("/") && !VOID_TAGS.has(node.tagName.toLowerCase())) {
+        stack.push(node);
+      }
+    }
+    at = gt + 1;
+  }
+  return roots;
+}
+
 function matches(node, part) {
   if (part.startsWith("#")) return node.getAttribute("id") === part.slice(1);
   if (part.startsWith(".")) {
@@ -187,6 +309,18 @@ function matches(node, part) {
     return part.slice(1).split(".")
       .every(cls => node.classList.contains(cls));
   }
+  /* an attribute selector, [data-mp-dl] or a[href]: present, whatever the
+     value is, unless one is asked for - the way a browser matches it */
+  const bracket = part.indexOf("[");
+  if (bracket === 0) {
+    const inner = part.slice(1, -1);
+    const eq = inner.indexOf("=");
+    if (eq === -1) return node.hasAttribute(inner);
+    const want = inner.slice(eq + 1).replace(/^["']|["']$/g, "");
+    return node.getAttribute(inner.slice(0, eq)) === want;
+  }
+  if (bracket > 0) return matches(node, part.slice(0, bracket))
+                         && matches(node, part.slice(bracket));
   const dot = part.indexOf(".");
   if (dot > 0) return matches(node, part.slice(0, dot))
                          && matches(node, part.slice(dot));
@@ -217,6 +351,8 @@ class Document extends Node {
      super("body");
      this.body = this;
      this.documentElement = this;
+     /* every element a script asked the browser to click, in order */
+     this.clickedNodes = [];
    }
    createElement(tag) { return new Node(tag); }
    createTextNode(text) {

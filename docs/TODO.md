@@ -1,3 +1,14 @@
+# TODO list
+
+---
+
+* Pick feature, enhancements, fixes from here.
+* Commit after each features or set of fixes/enhancements, dont push
+* Add latest changes at top
+* Only for AGENTS: Do not add any new details here. only use this for checking/unchecking the TODO list. Or any correction, if required
+
+---
+
 single page architecture
   - [x] convert the whole webapp to a single page so the audio player features work correctly: navigation fetches the next page and swaps only the changing region (#spa-view), while the player and the modals live in a persistent layer (#spa-persist), so the very same <audio> element keeps playing across folders/files, the address bar stays truthful on every state (folder, sort, order, q, play/shuffle/seed/i, file, viewer hash) via pushState/replaceState, and Back/Forward re-mount the right view. serve.py still renders complete pages, so cold load, refresh and shared links work; each view/list/dialog became a mount/unmount component (static/spa.js router + listing/image/video/pdf/text/music modules + delegated header/share/dialog/Details helpers).
 
@@ -28,8 +39,8 @@ single page architecture
   - [x] limit 1000 songs in a playlist, starting shuffle play from root folder takes forever (MUSIC_TRACK_LIMIT=1000; durations probed off-page via ?durations=1 so opening stays instant)
 
 - folder view & common
-  - [ ] show in app progressbar while zipping for download
-  - [ ] for touch screen devices: keep screen live until download completes
+  - [x] show in app progressbar while zipping for download
+  - [x] for touch screen devices: keep screen live until download completes
   - [x] during any grouping/sorting, for any image file prioritize 'date taken' over 'last modified date'
   - [x] touch device: after select mode starts on tap hold, drag to select multiple at once (the sweep takes the whole range from the tile the press started on to the tile under the finger, the way Shift-click counts, so a drag from item 5 to item 10 takes 5,6,7,8,9,10 and not just its ends; the tiles stop panning while the mode is on - only a drag that starts on the folder's blank space still scrolls - because a browser otherwise takes the finger for a scroll, cancels the pointer mid-box and the sweep dies with it, so the move is held back while the box is being dragged; and the click a hold or a sweep grows out of is killed rather than merely swallowed, so a phone never follows the tile's link after the finger lifts)
   - [x] add a group last 365 days (DATE_GROUPS gains "Last 365 Days" between "Last 90 Days" and "Older")

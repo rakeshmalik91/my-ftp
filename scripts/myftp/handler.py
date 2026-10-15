@@ -64,8 +64,9 @@ def parse_range(header, size):
 class _ZipWriter:
     """Non-seekable wrapper so zipfile streams straight to the client."""
 
-    def __init__(self, handler):
+    def __init__(self, handler, job=None):
         self.handler = handler
+        self.job = job
         self.count = 0
 
     def write(self, data):
@@ -73,6 +74,8 @@ class _ZipWriter:
             return 0
         self.handler.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
         self.count += len(data)
+        if self.job is not None:
+            self.job.bytes += len(data)
         return len(data)
 
     def flush(self):
@@ -86,6 +89,34 @@ class _ZipWriter:
 
     def tell(self):
         return self.count
+
+
+# One entry per archive the browser is taking right now, keyed by the token
+# its download URL carries (?zipjob=). A zip is streamed, so its size is not
+# known until it is finished and there is no content length for the browser's
+# own download bar to watch: the app asks the server how far it has got
+# instead. An entry is dropped the moment its archive ends, so nothing here
+# outlives the download it describes.
+ZIP_JOBS = {}
+# a token is only ever a dictionary key, so it is kept short and plain
+ZIP_TOKEN_MAX = 64
+
+
+def zip_job_token(raw):
+    """The ?zipjob= token, or "" when it is not usable as a key."""
+    token = (raw or "")[:ZIP_TOKEN_MAX]
+    return token if all(c.isalnum() or c in "-_" for c in token) else ""
+
+
+class _ZipJob:
+    """How far one streaming archive has got, for the progress poll."""
+
+    def __init__(self):
+        self.bytes = 0        # written to the socket so far
+        self.entries = 0      # files added to the archive so far
+
+    def as_json(self):
+        return {"bytes": self.bytes, "entries": self.entries}
 
 
 class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
@@ -207,9 +238,18 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             self.send_error(404, "File not found")
 
     # ---- folder download (zip) ------------------------------------------
-    def _zip_response(self, base, add_entries):
-        """Stream a zip of whatever `add_entries(zf)` adds, named after `base`."""
+    def _zip_response(self, base, add_entries, token=""):
+        """Stream a zip of whatever `add_entries(zf)` adds, named after `base`.
+
+        With a ?zipjob= token the archive says how far it has got while it
+        streams - see ZIP_JOBS - so the app can draw a bar over work the
+        browser's own download box cannot see.
+        """
         import zipfile
+        job = None
+        if token:
+            job = _ZipJob()
+            ZIP_JOBS[token] = job
         try:
             self.wfile.write(
                 b"HTTP/1.1 200 OK\r\n"
@@ -225,25 +265,31 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                            urllib.parse.quote(base or "folder")
                            .encode("ascii", "ignore") or b"folder"))
         except OSError:
+            ZIP_JOBS.pop(token, None)
             return
         self.wfile.flush()
         self.close_connection = True
         sent = 0
         try:
-            writer = _ZipWriter(self)
+            writer = _ZipWriter(self, job)
             with zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED) as zf:
-                sent = add_entries(zf)
+                sent = add_entries(zf, job)
             self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
+        finally:
+            # the archive is over, so the token stops meaning anything: the
+            # poll that comes back empty reads that as a finished download
+            if token:
+                ZIP_JOBS.pop(token, None)
         if LOG.handlers:
             LOG.info("zipped %d entries from %s", sent, base)
 
-    def send_folder_zip(self, dir_path, rel):
+    def send_folder_zip(self, dir_path, rel, token=""):
         base = os.path.basename(rel) or os.path.basename(
             os.path.normpath(dir_path)) or "root"
 
-        def add(zf):
+        def add(zf, job):
             sent = 0
             for root, dirnames, filenames in os.walk(dir_path):
                 dirnames[:] = sorted(
@@ -261,20 +307,22 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                     try:
                         zf.write(full, arcname=arc)
                         sent += 1
+                        if job is not None:
+                            job.entries = sent
                     except OSError:
                         continue
             return sent
 
-        self._zip_response(base, add)
+        self._zip_response(base, add, token)
 
-    def send_paths_zip(self, paths, base):
+    def send_paths_zip(self, paths, base, token=""):
         """?zip=1&p=<virtual rel>&... - zip only the chosen items (files or
         whole folders), each under its own name; a folder keeps its subtree.
         Paths are resolved against the served folders, so nothing outside them
         can be pulled in."""
         base = base or "selection"
 
-        def add(zf):
+        def add(zf, job):
             sent = 0
             for rel in paths:
                 r, full = self.split_url("/" + rel.lstrip("/"))
@@ -296,17 +344,35 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                             try:
                                 zf.write(one, arcname=arc)
                                 sent += 1
+                                if job is not None:
+                                    job.entries = sent
                             except OSError:
                                 continue
                 elif os.path.isfile(full):
                     try:
                         zf.write(full, arcname=os.path.basename(full))
                         sent += 1
+                        if job is not None:
+                            job.entries = sent
                     except OSError:
                         continue
             return sent
 
-        self._zip_response(base, add)
+        self._zip_response(base, add, token)
+
+    def send_zip_progress(self, token):
+        """?zipprogress=<token> - how far the streaming archive has got.
+
+        The zip's size is not known until it is done, so the app polls this
+        while the browser takes the file and draws its own bar over the
+        answer. A token with no archive behind it - the zip it named has
+        finished, or it never started - is 404, which is what "done" looks
+        like from out here.
+        """
+        job = ZIP_JOBS.get(token)
+        if job is None:
+            return self.send_json(404, {"error": "no such zip"})
+        return self.send_json(200, job.as_json())
 
     # ---- download confirmation: what a download would total --------------
     def _size_of_paths(self, rels):
@@ -615,14 +681,21 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             url_path = urllib.parse.urlsplit(self.path).path
             if folder_query.get("sizecheck"):
                 return self.send_sizecheck(full, folder_query)
+            if folder_query.get("zipprogress"):
+                # asked before the zip itself, so a URL that still carries
+                # both answers the poll instead of starting a second archive
+                return self.send_zip_progress(zip_job_token(
+                    (folder_query.get("zipprogress") or [""])[0]))
             if folder_query.get("zip"):
                 # download the whole folder as a zip archive, or just the
                 # selected items when the browser asks for them by path
+                token = zip_job_token(
+                    (folder_query.get("zipjob") or [""])[0])
                 chosen = folder_query.get("p") or []
                 if chosen:
                     return self.send_paths_zip(
-                        chosen, os.path.basename(rel) or "selection")
-                return self.send_folder_zip(full, rel)
+                        chosen, os.path.basename(rel) or "selection", token)
+                return self.send_folder_zip(full, rel, token)
             if folder_query.get("meta"):
                 # the details pane asks about folders too, for their cover art
                 return self.send_file_meta(full)

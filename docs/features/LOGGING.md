@@ -127,6 +127,7 @@ Filter for:
 - `X-SPA-Fetch: 1` - SPA fragment requests
 - `?meta=1` - Metadata requests
 - `?zip=1` - Zip downloads
+- `?zipprogress=` - Zip progress polls
 - `/__uploads__/` - Upload requests
 
 ## Debugging Tray App

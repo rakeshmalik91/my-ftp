@@ -1115,6 +1115,111 @@ class ParseRangeTests(unittest.TestCase):
         self.assertIsNone(serve.parse_range("bytes=-0", 100))
 
 
+class ZipJobTests(unittest.TestCase):
+    """The token a zip download carries, and the job it names."""
+
+    def setUp(self):
+        self.saved = dict(serve.ZIP_JOBS)
+
+    def tearDown(self):
+        serve.ZIP_JOBS.clear()
+        serve.ZIP_JOBS.update(self.saved)
+
+    def socket(self, token=None):
+        """a handler far enough built to stream one archive."""
+        seen = []
+
+        class Sink:
+            """the socket: every chunk it is handed is one the job counts"""
+
+            def __init__(self):
+                self.data = b""
+
+            def write(self, blob):
+                job = serve.ZIP_JOBS.get(token) if token else None
+                if job and job.bytes:
+                    seen.append(dict(job.as_json()))
+                self.data += blob
+
+            def flush(self):
+                pass
+
+        handler = serve.Handler.__new__(serve.Handler)
+        handler.wfile = Sink()
+        handler.close_connection = False
+        return handler, seen
+
+    def test_a_plain_token_survives(self):
+        self.assertEqual(serve.zip_job_token("abc123"), "abc123")
+        self.assertEqual(serve.zip_job_token("a-b_c"), "a-b_c")
+
+    def test_a_long_token_is_trimmed(self):
+        self.assertEqual(serve.zip_job_token("x" * 500),
+                         "x" * serve.ZIP_TOKEN_MAX)
+
+    def test_rubbish_is_not_a_token(self):
+        # a token is only ever a dictionary key, so nothing else gets in
+        for raw in ("", None, "../etc/passwd", "a b", "tok=1", "a%00b"):
+            self.assertEqual(serve.zip_job_token(raw), "", repr(raw))
+
+    def test_a_fresh_job_reports_nothing_written(self):
+        self.assertEqual(serve._ZipJob().as_json(),
+                         {"bytes": 0, "entries": 0})
+
+    def test_the_writer_streams_chunks_and_feeds_the_job(self):
+        job = serve._ZipJob()
+        sink = self.socket()[0]
+        writer = serve._ZipWriter(sink, job)
+        writer.write(b"12345")
+        writer.write(b"")            # a zipfile close writes nothing
+        writer.write(b"678")
+        self.assertEqual(job.bytes, 8)
+        self.assertEqual(writer.tell(), 8)
+        # each write is one chunk, as the socket has always been fed
+        self.assertEqual(sink.wfile.data, b"5\r\n12345\r\n" + b"3\r\n678\r\n")
+        # a download with no token to feed reports nothing at all
+        plain = serve._ZipWriter(self.socket()[0])
+        plain.write(b"12345")
+        self.assertEqual(plain.tell(), 5)
+        self.assertEqual(plain.job, None)
+
+    def test_the_writer_is_not_seekable_so_zipfile_streams(self):
+        writer = serve._ZipWriter(self.socket()[0])
+        self.assertFalse(writer.seekable())
+        self.assertEqual(writer.tell(), 0)
+
+    def test_the_job_counts_up_while_the_archive_streams(self):
+        root = tempfile.mkdtemp(prefix="myftp-zipjob-")
+        try:
+            for name in ("a.bin", "b.bin"):
+                with open(os.path.join(root, name), "wb") as f:
+                    f.write(b"x" * 32)
+            handler, seen = self.socket("tok")
+            serve.Handler.send_folder_zip(handler, root, "Zip", "tok")
+            # every file added and every byte written is counted as it goes
+            self.assertTrue(seen)
+            self.assertEqual(seen[-1]["entries"], 2)
+            self.assertGreater(seen[-1]["bytes"], 0)
+            # and the token stops meaning anything when the archive ends
+            self.assertIsNone(serve.ZIP_JOBS.get("tok"))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_a_download_with_no_token_registers_nothing(self):
+        root = tempfile.mkdtemp(prefix="myftp-zipjob-")
+        try:
+            with open(os.path.join(root, "a.bin"), "wb") as f:
+                f.write(b"x" * 32)
+            handler, seen = self.socket()
+            serve.Handler.send_folder_zip(handler, root, "Zip", "")
+            # a link followed without the app still works, and leaves nothing
+            # behind to be reaped later
+            self.assertEqual(serve.ZIP_JOBS, {})
+            self.assertEqual(seen, [])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class SubtitleLookupTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-subs-")

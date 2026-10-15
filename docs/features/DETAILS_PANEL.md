@@ -75,7 +75,7 @@ Missing values → row omitted.
 
 When folder selected:
 - Shows folder metadata (name, path, created, modified)
-- **Download** button → `?zip=1` (same as header)
+- **Download** button → `?zip=1` (same as header), with the same progress card
 - Cover art shown if present (`Folder.jpg`, `Cover.jpg`, etc.)
 
 ## Keyboard Navigation
@@ -103,6 +103,7 @@ When folder selected:
 | `?meta=1` | JSON metadata (media info, EXIF, PDF pages) |
 | `?raw=1` | Raw file bytes (for download) |
 | `?zip=1` | Folder as zip stream |
+| `?zipprogress=<token>` | How far a streaming zip has got |
 
 ## Performance
 

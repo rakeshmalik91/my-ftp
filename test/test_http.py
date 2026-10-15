@@ -882,6 +882,36 @@ class UploadFolderTests(unittest.TestCase):
         self.assertNotIn(self.uploads, info["serving"])
 
 
+class ZipProgressTests(HttpCase):
+    """?zipprogress=<token>: how far the streaming archive has got.
+
+    A zip is streamed, so it has no content length for the browser's own
+    download bar to watch: the app asks the server how far it has got
+    instead, and an archive that is no longer streaming is what a finished
+    download looks like from out there.
+    """
+
+    def poll(self, token):
+        status, _, body = self.get("/Downloads/music/?zipprogress=" + token)
+        return status, (json.loads(body.decode("utf-8")) if body else None)
+
+    def test_an_unknown_token_is_a_finished_download(self):
+        self.assertEqual(self.poll("nosuchtoken")[0], 404)
+
+    def test_a_rubbish_token_is_refused_the_same_way(self):
+        # a token is only a dictionary key, so it never reaches a path
+        status, _ = self.poll("..%2Fetc%2Fpasswd")
+        self.assertEqual(status, 404)
+
+    def test_the_poll_answers_instead_of_starting_a_second_archive(self):
+        # a download URL that still carries ?zip=1 must not build another
+        # archive when it is polled
+        status, _, body = self.get("/Downloads/music/?zip=1&zipprogress=never-ran")
+        self.assertEqual(status, 404)
+        self.assertEqual(serve.ZIP_JOBS.get("never-ran"), None)
+        self.assertNotIn(b"PK", body)
+
+
 class SelectionZipTests(HttpCase):
     """?zip=1&p=<virtual rel>... zips only the chosen items."""
 

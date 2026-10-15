@@ -108,7 +108,8 @@ from myftp.pages import (ABOUT_TEMPLATE, IMAGE_TEMPLATE, LOGS_TEMPLATE,
                          sibling_videos)
 
 # the HTTP handler: routing, byte ranges, uploads, zip
-from myftp.handler import Handler, _ZipWriter, parse_range
+from myftp.handler import (Handler, ZIP_JOBS, ZIP_TOKEN_MAX, _ZipJob,
+                           _ZipWriter, parse_range, zip_job_token)
 
 # this machine's addresses, and whether a port is taken
 from myftp.net import lan_addresses, port_in_use

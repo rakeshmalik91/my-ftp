@@ -85,6 +85,7 @@ flowchart TD
     Handler -->|/<share>/<path>| File[FileHandler\nFile serving]
     Handler -->|?raw=1| Raw[Raw file bytes]
     Handler -->|?zip=1| Zip[Folder as ZIP stream]
+    Handler -->|?zipprogress=| ZipProg[ZIP progress JSON]
     Handler -->|?meta=1| Meta[JSON metadata]
     Handler -->|?infer=1| Infer[Folder type detection]
     Handler -->|?durations=1| Durations[Audio durations]

@@ -93,7 +93,7 @@ the right, a compact sort control, the folder download and the dialog buttons:
 | Sort | `Name / Size / Date` picker plus an arrow to reverse the order |
 | Search | filters the listing as you type; it lives in the URL, so every way out of a folder - the **←** button, `Esc` from the image viewer, `Backspace` anywhere, the browser's own Back - lands back on the listing still filtered |
 | **Play Slideshow** | image folders only: plays every image in the folder as a slideshow, starting on the one the listing puts first (see below) |
-| Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder) |
+| Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder). A card in the corner counts the files as the server adds them - see below |
 | About | opens a popup with version, served folder, address, Python and licence |
 | Logs | opens a popup with the rolling log files (see below) |
 | Share | opens a dialog to upload files or a folder to the Uploads folder |
@@ -177,6 +177,15 @@ file as it grows, and offers Raw and Download views.
   `Thumbs.db`, ...) are not listed. They stay reachable by direct URL.
 - Each folder has a **Download** button in the header that streams the whole
   folder as a `.zip` (skipping hidden files).
+- A zip is streamed, so it has no size until it is finished: while the server
+  builds it, a card counts the files it has added against the total the
+  confirmation step already showed, with the bytes written beside them, and
+  closes itself when the archive is done. Drag it by its title bar to get it out
+  of the way (desktop only - a phone's card is a fixed sheet at the bottom).
+  The screen is also asked to stay awake for as long as the download is being
+  watched, so a phone set down to wait does not dim and lock; with no item
+  count to measure against - a single file, which the browser's own download bar
+  already measures - the card does not open at all.
 - The app icon is also the site favicon.
 
 ### Details pane
@@ -193,7 +202,8 @@ dates, path and a preview. Under it sit the **Open** and **Download** buttons,
 plus **Save as JPG** for camera raw, HEIC and TIFF files only - the button is
 not there at all for anything else (including folders and images the browser
 already shows). Download hands a file its raw bytes and a folder its `.zip`
-(the same archive the header's zip button builds).
+(the same archive the header's zip button builds), with the same confirmation
+and the same progress card.
 The preview draws images, video with controls, audio, and the **first page of a
 PDF** (rendered with the bundled PDF.js, with the page count listed alongside
 the metadata). One small `?meta=1` JSON request per file adds the media
@@ -228,7 +238,8 @@ always left alone, so opening a file still works exactly as before.
 
 The bar at the bottom counts what is picked and offers **Download** - a `.zip`
 of only those items, with the same size confirmation as every other download -
-and **Clear**. Touch also gets **Done**, which clears the selection and brings
+and the same progress card while the server builds it - and **Clear**. Touch
+also gets **Done**, which clears the selection and brings
 ordinary taps back; a tap on the folder's blank space does the same, and
 `Esc` clears with the keyboard. The selection is per folder: navigating away
 drops it along with the listing.

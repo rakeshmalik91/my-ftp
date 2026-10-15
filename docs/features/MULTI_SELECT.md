@@ -50,6 +50,10 @@ Appears at bottom when items selected:
 - Same archive format as header Download and Details panel
 - Size confirmation dialog before starting
 - Skips hidden files within selected folders
+- Progress card counts the files the server adds while it streams (the archive
+  has no size until it is done), polling `?zipprogress=<token>` against the
+  `?zipjob=` token the download URL carries; the card is dragged out of the way
+  by its title bar and closes itself once every file is in
 
 ## Per-Folder Scope
 
@@ -92,19 +96,25 @@ Appears at bottom when items selected:
 |------|------|
 | `static/select.js` | Selection logic, touch handling, range sweep |
 | `static/listing.js` | Integration with listing, selection rendering |
-| `scripts/myftp/handler.py` | `?zip=1` with file list parameter |
+| `scripts/myftp/handler.py` | `?zip=1` with file list parameter, `?zipprogress=` |
 
 ## Server Endpoint
 
 ```
-POST /share/path/?zip=1
-Content-Type: application/json
-Body: { "files": ["file1.jpg", "subdir/file2.mp4", ...] }
+GET /share/path/?zip=1&p=<virtual rel>&...&zipjob=<token>
+Content-Type: application/zip   (chunked, streamed)
 ```
+
+While that streams, `GET /share/path/?zipprogress=<token>` answers with
+`{"bytes": <written to the socket>, "entries": <files added>}`, and 404 once the
+archive is over - which is how the app's progress card knows the download
+finished.
 
 - Server streams ZIP with only listed files
 - Paths relative to folder
 - Folders included recursively
+- The token is only a dictionary key, so it is dropped as soon as its archive
+  ends and nothing is left behind to be reaped
 
 ## ZIP Format
 

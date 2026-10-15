@@ -104,7 +104,7 @@ Not listed (but reachable by direct URL):
 | **Sort** | Name / Size / Date + reverse |
 | **Search** | Live filter (in URL) |
 | **Play Slideshow** | Image folders only |
-| **Download** | Folder as `.zip` (not on Home) |
+| **Download** | Folder as `.zip` (not on Home), with a progress card |
 | **About** | Version, served folder, address, Python, licence |
 | **Logs** | Rolling log files popup |
 | **Share** | Upload dialog |
@@ -191,6 +191,7 @@ Drive not connected:
 | `?q=query` | Search filter |
 | `?infer=1` | Folder type detection (JSON) |
 | `?zip=1` | Folder as zip stream |
+| `?zipprogress=<token>` | How far a streaming zip has got (JSON) |
 
 ## Performance
 

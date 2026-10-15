@@ -89,6 +89,7 @@ pythonw tray.pyw              # tray app, no console
 | `?q=` | Search filter (rides along on navigation) |
 | `?raw=1` | Raw file bytes |
 | `?zip=1` | Folder/selection as zip |
+| `?zipprogress=<token>` | JSON: how far a streaming zip has got |
 | `?meta=1` | JSON metadata |
 | `?infer=1` | Image/music folder detection |
 | `?durations=1` | Audio track durations |

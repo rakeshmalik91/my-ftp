@@ -76,6 +76,7 @@ python scripts/serve.py --shares shares.json
 | `/__static__/` | `StaticHandler` | Static assets (JS, CSS, PDF.js) |
 | `?raw=1` | Raw file | Direct file bytes |
 | `?zip=1` | Zip stream | Folder as zip |
+| `?zipprogress=<tok>` | Zip progress | JSON: bytes, entries so far |
 | `?meta=1` | JSON metadata | Media/EXIF info |
 | `?infer=1` | Folder inference | Music/image folder detection |
 | `?durations=1` | Durations | Audio track durations |
