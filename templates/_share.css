@@ -117,7 +117,20 @@
           transition:opacity .2s}
  .vplayer.waiting .vp-spinner{opacity:1;animation:vp-spin .8s linear infinite}
  @keyframes vp-spin{to{transform:rotate(360deg)}}
- .vplayer:fullscreen{padding:0}
+  .vplayer:fullscreen{padding:0}
+  /* the walk-through arrows, laid over the picture the way the image viewer's
+     are. They have nothing to do in fullscreen, where the video already owns
+     the screen, so they step out of the way there. */
+  .vplayer .vp-nav{position:absolute;top:50%;transform:translateY(-50%);
+                   width:44px;height:64px;display:flex;align-items:center;
+                   justify-content:center;background:rgba(23,26,33,.7);
+                   border:1px solid #2b3240;border-radius:10px;color:#fff;
+                   font-size:22px;cursor:pointer;line-height:1;padding:0;z-index:2}
+  .vplayer .vp-nav:hover{background:rgba(37,43,55,.92)}
+  .vplayer .vp-nav[hidden]{display:none}
+  .vplayer .vp-arrow-prev{left:12px}
+  .vplayer .vp-arrow-next{right:12px}
+  .vplayer:fullscreen .vp-nav,.vplayer:-webkit-full-screen .vp-nav{display:none}
  .share-modal{position:fixed;inset:0;background:rgba(5,7,10,.72);
               display:flex;align-items:center;justify-content:center;
               padding:16px;z-index:50}

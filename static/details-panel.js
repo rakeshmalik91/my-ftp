@@ -380,8 +380,12 @@
         && (e.key === "ArrowDown" || e.key === "ArrowRight"
             || e.key === "ArrowUp" || e.key === "ArrowLeft"
             || e.key === " " || e.key === "Enter")) return;
-    var tiles = Array.prototype.slice.call(
-      document.querySelectorAll(".grid .tile"));
+    /* the arrows walk what the listing shows: a tile the search hid - and
+       with it, the group the search emptied - is not a stop, exactly as
+       selectFirst only ever picks a rendered tile */
+    var tiles = Array.prototype.filter.call(
+      document.querySelectorAll(".grid .tile"),
+      function (tile) { return tile.offsetParent !== null; });
     var at = tiles.indexOf(selected);
     if (e.key === "ArrowDown" || e.key === "ArrowRight") {
       e.preventDefault();

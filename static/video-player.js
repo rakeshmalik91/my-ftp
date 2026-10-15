@@ -251,16 +251,42 @@
     el.classList.add("show");
   }
 
-  /* the next / previous video in this folder */
+  /* The videos of this folder, as the listing showed them: a folder filtered
+     by search keeps that filter, so the arrows step through the matches the
+     search left behind, the way the listing's own name match does. */
   function videoList() {
-    return (window.VP_NAV && window.VP_NAV.videos) || [];
+    var list = (window.VP_NAV && window.VP_NAV.videos) || [];
+    var term = "";
+    try {
+      term = (new URLSearchParams(location.search).get("q") || "").trim();
+    } catch (err) { return list; }
+    if (!term) return list;
+    var needle = term.toLowerCase();
+    var kept = list.filter(function (v) {
+      return (v.name || "").toLowerCase().indexOf(needle) !== -1;
+    });
+    return kept.length ? kept : list;
   }
+
+  /* the file being played, by name: what the arrows count from */
+  function currentVideoName() {
+    var src = (window.VP_SRC || "").split("?")[0];
+    var name = src.split("/").pop();
+    try { return decodeURIComponent(name); } catch (err) { return name; }
+  }
+
+  /* the next / previous video of the filtered folder */
   function stepVideo(delta) {
-    var nav = window.VP_NAV;
     var list = videoList();
-    if (!nav || list.length < 2) return;
-    var i = (nav.index + delta + list.length) % list.length;
-    window.MYFTP.navigate(list[i].href, { push: true });
+    if (list.length < 2) return;
+    var name = currentVideoName();
+    var at = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === name) { at = i; break; }
+    }
+    if (at === -1) return;
+    window.MYFTP.navigate(
+      list[(at + delta + list.length) % list.length].href, { push: true });
   }
 
   /* ---- mount / unmount ------------------------------------------------ */
@@ -284,6 +310,8 @@
       play: document.getElementById("vp-play"),
       prev: document.getElementById("vp-prev"),
       next: document.getElementById("vp-next"),
+      arrowPrev: document.getElementById("vp-arrow-prev"),
+      arrowNext: document.getElementById("vp-arrow-next"),
       seek: document.getElementById("vp-seek"),
       buffered: document.getElementById("vp-buffered"),
       played: document.getElementById("vp-played"),
@@ -452,8 +480,16 @@
     ui.prev && (ui.prev.onclick = function () { stepVideo(-1); });
     ui.next && (ui.next.onclick = function () { stepVideo(1); });
     var manyVideos = videoList().length > 1;
-    if (ui.prev) ui.prev.hidden = !manyVideos;
-    if (ui.next) ui.next.hidden = !manyVideos;
+    [ui.prev, ui.arrowPrev].forEach(function (btn) {
+      if (!btn) return;
+      btn.onclick = function () { stepVideo(-1); };
+      btn.hidden = !manyVideos;
+    });
+    [ui.next, ui.arrowNext].forEach(function (btn) {
+      if (!btn) return;
+      btn.onclick = function () { stepVideo(1); };
+      btn.hidden = !manyVideos;
+    });
 
     wrap.onmousemove = function () { reveal(); scheduleHide(); };
     wrap.ontouchstart = function () { reveal(); scheduleHide(); };

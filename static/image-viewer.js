@@ -175,9 +175,12 @@
     }
     if (window.history && window.history.replaceState) {
       // a slideshow keeps ?slideshow=1 in the address bar so a refresh stays a
-      // slideshow, and Back leaves it rather than stepping through images
-      window.history.replaceState(null, "",
-        item.href + (slideshow ? "?slideshow=1" : ""));
+      // slideshow, and Back leaves it rather than stepping through images; the
+      // URL an entry carries is the listing it was opened from (sort, search),
+      // so the flag is appended to that rather than replacing it
+      var url = item.href;
+      if (slideshow) url += (url.indexOf("?") === -1 ? "?" : "&") + "slideshow=1";
+      window.history.replaceState(null, "", url);
     }
     // decode the neighbours ahead of time so the next move is instant
     [index + 1, index - 1].forEach(function (n) {
@@ -263,14 +266,34 @@
 
   /* ---- mount / unmount ------------------------------------------------ */
 
+  /* The arrows walk what the listing showed. A folder filtered by search
+     keeps that filter here, so the next image is the next match rather than the
+     next file the search had hidden: the listing's own rule is a case-folded
+     substring match on the name, which is what ?q= holds. */
+  function searchFiltered(items) {
+    var term = "";
+    try {
+      term = (new URLSearchParams(location.search).get("q") || "").trim();
+    } catch (err) { return items; }
+    if (!term) return items;
+    term = term.toLowerCase();
+    var kept = items.filter(function (item) {
+      return (item.name || "").toLowerCase().indexOf(term) !== -1;
+    });
+    // a file that no longer matches (the term moved on since) is still the
+    // one being looked at: fall back to the whole folder rather than lose it
+    return kept.length ? kept : items;
+  }
+
   function mount() {
     if (slideTimer) { clearTimeout(slideTimer); slideTimer = null; }
     nav = window.IMG_NAV;
     if (!nav || !nav.images || !nav.images.length) { mounted = false; return; }
     slideshow = !!nav.slideshow;
     slidePaused = false;
-    list = nav.images;
-    index = nav.index || 0;
+    list = searchFiltered(nav.images);
+    index = list.indexOf(nav.images[nav.index || 0]);
+    if (index === -1) index = 0;
     zoom = { live: false, z: 1, baseW: 0, baseH: 0, w: 0, h: 0, tx: 0, ty: 0 };
     pointers = new Map();
     pinch = null; drag = null; note = null;
@@ -428,8 +451,11 @@
       count.hidden = false;
     }
     if (window.history && window.history.replaceState) {
-      window.history.replaceState(null, "",
-        list[index].href + (slideshow ? "?slideshow=1" : ""));
+      var href = list[index].href;
+      if (slideshow) {
+        href += (href.indexOf("?") === -1 ? "?" : "&") + "slideshow=1";
+      }
+      window.history.replaceState(null, "", href);
     }
     // decode the neighbours ahead of time so the next move is instant
     [index + 1, index - 1].forEach(function (n) {
@@ -460,6 +486,16 @@
 
   /* ---- global listeners, registered once ----------------------------- */
 
+  /* Escape leaves the viewer for the folder the image was opened from: the
+     file's own URL is the folder's with one segment and the viewer hash on the
+     end, so the folder comes back with the sort and the search it was left
+     with. */
+  function openParentFolder() {
+    var parent = location.pathname.replace(/[^/]*\/?$/, "");
+    if (!parent) parent = "/";               // a file right under a share root
+    window.MYFTP.navigate(parent + location.search, { push: true });
+  }
+
   function onNavButton(target) {
     return target && target.closest
       && target.closest(".img-nav") !== null;
@@ -479,6 +515,11 @@
     if (slideshow && e.key === "Escape") {
       e.preventDefault();
       endSlideshow();
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      openParentFolder();
       return;
     }
     if (e.key === "ArrowLeft") {

@@ -121,6 +121,12 @@ function playerPage(opts) {
     },
     cancelAnimationFrame: id => { frameQueue.delete(id); },
   });
+  /* the listing a playlist was opened from, search and all - on the one
+     location object the module reads through, so a test can move it */
+  stub.location.pathname = "/music/";
+  stub.location.search = opts.search || "";
+  stub.location.href = "http://127.0.0.1:8999/music/"
+      + stub.location.search;
   stub.runFrame = function () {
     const queued = [...frameQueue.entries()];
     frameQueue.clear();
@@ -207,7 +213,8 @@ function playerPage(opts) {
   now.appendChild(info);
   pop.appendChild(now);
 
-  pop.appendChild(node(doc, "ol", "music-queue", "music-queue"));
+  const queue = node(doc, "ol", "music-queue", "music-queue");
+  pop.appendChild(queue);
   doc.appendChild(pop);
 
   const track = {name: "01 one.mp3", rel: "music/01 one.mp3",

@@ -88,7 +88,9 @@ the right, a compact sort control, the folder download and the dialog buttons:
 | Button | What it does |
 | --- | --- |
 | Breadcrumbs | `Home / Photos / 2026 / IMG_1234.ARW` - click any part to jump there |
+| **←** | back to the folder this page came from, with its sort and its search |
 | Sort | `Name / Size / Date` picker plus an arrow to reverse the order |
+| Search | filters the listing as you type; it lives in the URL, so every way out of a folder - the **←** button, `Esc` from the image viewer, `Backspace` anywhere, the browser's own Back - lands back on the listing still filtered |
 | **Play Slideshow** | image folders only: plays every image in the folder as a slideshow (see below) |
 | Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder) |
 | About | opens a popup with version, served folder, address, Python and licence |
@@ -109,8 +111,8 @@ used so the iOS toolbar cannot change the layout height.
 ### Listing
 
 Files are grouped by modification date - **Today**, **Yesterday**, **Last 7
-Days**, **Last 30 Days**, **Last 90 Days**, **Last 365 Days**, **Last 730
-Days**, **Older** - newest group first, each
+Days**, **Last 1 Month**, **Last 3 Months**, **Last 1 Year**, **Last 2 Years**,
+**Last 5 Years**, **Older** - newest group first, each
 one collapsible (click the header; the state is not remembered between visits).
 Inside a group folders are listed first, then files, ordered by the sort control
 in the header (the choice is remembered in `assets\view-config.json`).
@@ -146,8 +148,9 @@ file as it grows, and offers Raw and Download views.
 ### Listing
 
 - Files are grouped by modification date (Today / Yesterday / Last 7 Days /
-  Last 30 Days / Last 90 Days / Last 365 Days / Last 730 Days / Older), each
-  group collapsible, with folders listed above files inside a group.
+  Last 1 Month / Last 3 Months / Last 1 Year / Last 2 Years / Last 5 Years /
+  Older), each group collapsible, with folders listed above files inside a
+  group.
 - The header's sort control picks Name, Size or Date and reverses the order; the
   choice is kept in the browser's `localStorage` (per device, per browser) and
   re-applied on the next visit, with the server-side `assets\view-config.json`
@@ -216,12 +219,27 @@ drops it along with the listing.
 
 ### Images
 
-Images open in a full-bleed viewer that steps through **every image in the
-folder**: the arrows on the sides, the `Left`/`Right` keys (desktop) and a
-horizontal swipe (touch) all move to the next or previous image without
-reloading the page, with a `3 / 57` counter in the corner. The order matches
-the listing's sort (Name, Size or Date), folders are never mixed in, and the
-address bar and page title follow the image you are on.
+Images open in a full-bleed viewer that steps through the folder's images: the
+arrows on the sides, the `Left`/`Right` keys (desktop) and a horizontal swipe
+(touch) all move to the next or previous image without reloading the page, with
+a `3 / 57` counter in the corner. The order matches the listing's sort (Name,
+Size or Date), folders are never mixed in, and the address bar and page title
+follow the image you are on.
+
+**A search stays in force.** Every walker through a folder follows what the
+listing showed, not whatever is in it: the image viewer's arrows, the video
+player's arrows, a slideshow and the music queue's previous/next all step
+through the matches alone, and their counters count the matches.
+
+**A search stays where it belongs.** Open a *file* out of a filtered listing
+and the filter travels with it, however you got there - a click, the details
+pane's Open, a Ctrl-click into a new tab, or the slideshow button - so the
+viewer knows which files the listing was showing. Open a *folder* and the
+search does not follow: the new folder opens as a fresh listing, because the
+parent matched on names its files do not carry and would only show you an empty
+folder. The `←` in the header, Escape and the browser's Back all land you back
+on the listing you filtered, still filtered - and a playlist that is already
+playing keeps playing, unfiltered, until you open a new one.
 
 What the viewer can show:
 
@@ -348,10 +366,13 @@ height**, centred, with the controls underneath, so it never gets cut off.
 
 - Play/pause on the big button, the control bar button or by tapping the video;
   a play/pause icon flashes in the middle as feedback.
-- **Next / previous video**: the ⏮️ and ⏭️ buttons in the control bar (or the
-  `p` and `n` keys) step through every other video in the same folder in name
-  order, wrapping around at the ends. With only one video in the folder the
-  buttons stay hidden.
+- **Next / previous video**: big arrows on either side of the picture, like the
+  image viewer's, plus the ⏮️ and ⏭️ buttons in the control bar (or the `p` and
+  `n` keys) - both step through every other video in the same folder in name
+  order, wrapping around at the ends, and both step through what a search left
+  behind when the folder was filtered. With only one video in the folder the
+  buttons stay hidden; in fullscreen the arrows stand aside, since the video
+  already owns the screen.
 - A **double tap** (or click) on the left or right third of the video seeks
   **10 seconds** back or forward, with a `« 10s` / `10s »` ripple; a double tap
   in the middle toggles fullscreen.

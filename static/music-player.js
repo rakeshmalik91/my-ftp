@@ -26,6 +26,22 @@
   var hint = document.getElementById("music-hint");
   var closeBtn = document.getElementById("music-close");
   var pop = document.getElementById("music-pop");
+  /* The search a listing was filtered with, read back the way the viewers read
+     it: a case-folded substring match on the name, which is the listing's own
+     rule. A queue whose matches have all gone is left whole rather than empty. */
+  function searchFiltered(list) {
+    var term = "";
+    try {
+      term = (new URLSearchParams(location.search).get("q") || "").trim();
+    } catch (err) { return list; }
+    if (!term) return list;
+    term = term.toLowerCase();
+    var kept = list.filter(function (t) {
+      return (t.name || "").toLowerCase().indexOf(term) !== -1;
+    });
+    return kept.length ? kept : list;
+  }
+
   var overlay = document.getElementById("mp-overlay");
   var art = document.getElementById("mp-art");
   var artIcon = document.getElementById("mp-articon");
@@ -116,7 +132,14 @@
   }
   if (!audio) return;
 
-  var tracks = (nav && nav.tracks) ? nav.tracks.slice() : [];
+  /* A queue opened for this page walks the files the listing showed: a search
+     in force keeps only its matches, exactly as the image and video viewers'
+     arrows do. A saved queue that rode along on a page rendered without a
+     player is left as it is - it is not this folder's playlist. */
+  var fresh = !(bootState && bootState.tracks && bootState.tracks.length);
+  var tracks = (nav && nav.tracks)
+    ? (fresh ? searchFiltered(nav.tracks.slice()) : nav.tracks.slice())
+    : [];
   var folderArt = (nav && nav.folderArt) || null;
   var order = tracks.map(function (_t, i) { return i; });  // play order
   var at = 0;                                             // position in order
@@ -1088,7 +1111,7 @@
     closeBtn = document.getElementById("music-close");
     minBtn = document.getElementById("music-min");
     nav = window.MUSIC_NAV;
-    tracks = (nav && nav.tracks) ? nav.tracks.slice() : [];
+    tracks = (nav && nav.tracks) ? searchFiltered(nav.tracks.slice()) : [];
     folderArt = (nav && nav.folderArt) || null;
     durationsUrl = (nav && nav.durations) || null;
     solo = !!(nav && nav.solo);

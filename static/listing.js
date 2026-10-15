@@ -14,6 +14,7 @@
   var GK = "myftp.groups";
   var mounted = false;
   var box = null;
+  var hrefTimer = 0;
 
   function params() { return new URLSearchParams(location.search); }
 
@@ -32,6 +33,42 @@
 
   /* ---- search -------------------------------------------------------- */
 
+  /* A file tile's own address mirrors what the listing is showing, so a file
+     opened out of it - by click, by the details pane, or in a new tab with
+     Ctrl-click, where the router is never involved - carries the sort and the
+     search in force. The image and video viewers read that back to know which
+     files the search left behind, which is what their arrows walk. A folder
+     tile never does: walking into one opens a fresh listing, and a search
+     inherited from here would only hide everything in it. */
+  function syncTileHrefs() {
+    hrefTimer = 0;
+    var search = location.search;
+    var tiles = document.querySelectorAll(".tile");
+    for (var i = 0; i < tiles.length; i++) {
+      var base = (tiles[i].dataset.href || "").split("?")[0];
+      if (!base) continue;
+      var qs = search;
+      if (tiles[i].dataset.dir === "1") {
+        // a folder keeps only the sort, never the search that filtered this
+        // listing (the parent matched on names the child's files do not carry)
+        var keep = new URLSearchParams(search);
+        keep.delete("q");
+        qs = keep.toString() ? "?" + keep.toString() : "";
+      }
+      var next = base + qs;
+      tiles[i].dataset.href = next;
+      tiles[i].setAttribute("href", next);
+    }
+  }
+
+  /* Debounced: rewriting a folder's worth of addresses on every keystroke
+     would be wasteful, and a click that arrives in between is covered by the
+     router's own carrying of the term. */
+  function syncTileHrefsSoon() {
+    if (hrefTimer) clearTimeout(hrefTimer);
+    hrefTimer = setTimeout(syncTileHrefs, 150);
+  }
+
   function eachGroup(fn) {
     Array.prototype.forEach.call(
       document.querySelectorAll("details.group"), function (d) {
@@ -45,6 +82,7 @@
 
   function filter() {
     if (!box) return;
+    syncTileHrefsSoon();
     var term = box.value.trim().toLowerCase();
     var shown = 0;
     var tiles = document.querySelectorAll(".tile");

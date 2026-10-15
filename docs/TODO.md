@@ -25,12 +25,19 @@ single page architecture
   - [x] limit 1000 songs in a playlist, starting shuffle play from root folder takes forever (MUSIC_TRACK_LIMIT=1000; durations probed off-page via ?durations=1 so opening stays instant)
 
 - folder view & common
+  - [ ] touch device: after select mode starts on tap hold, drag to select multiple at once 
   - [x] add a group last 365 days (DATE_GROUPS gains "Last 365 Days" between "Last 90 Days" and "Older")
   - [x] add a group last 730 days (DATE_GROUPS gains "Last 730 Days" between "Last 365 Days" and "Older")
   - [x] BUG: for folder, download button in details panel was downloading an html (a folder has no raw route: the pane asks for ?zip=1 now, the same archive the header button and the selection bar build)
   - [x] load downscaled images for thumbnails and details panel preview
   - [x] reorder hamburger dropdown: Order by, Download, Upload, Share, Details (Rename to "Show/Hide Details Panel"), Logs, About
   - [x] select multiple items with Ctrl or Shift. allow download only selected files
+  - [x] Esc in image viewer goes back to the parent folder (with its sort and search, which the viewer now keeps in the address bar as it walks)
+  - [x] the header's back button and every crumb retain the search of the previous folder (a listing's query rides along: the tiles, the crumbs and the viewer's URLs all carry it, so every way out of a folder lands on it still filtered)
+  - [x] mapped Backspace to the back button (browsers dropped it; it stays out of the way while you type, and never moves past the first page of the session)
+  - [x] video viewer gets left/right arrows like the image viewer (hidden in fullscreen, and hidden when the folder holds just one video)
+  - [x] when a folder is filtered by search, left/right arrow still goes through items that are filtered out (fixed for all four walkers: the image viewer's arrows, the video player's arrows, the slideshow and the music queue's previous/next. A file opened out of a filtered listing carries that filter, and the viewer reads it back; a folder hop starts fresh. BUG fixed four times on the way: the viewer's raw URL gained a second ? and broke images; the first version only worked when the folder URL already had ?q= rather than when the search was typed after the page loaded; the audio queue was never filtered at all; and the real one the user hit - the search followed them into the folder they opened, matching none of its files and leaving the listing empty, because the folder tiles carried it too)
+  - [x] renamed the date-group labels to spans of time - Last 1 Month / Last 3 Months / Last 1 Year / Last 2 Years - and added Last 5 Years
   - [x] BUG: navigation freezes during any processing such as video conversion, ARW folder thumbnail fetching (fixed: the browser's per-host connection cap meant the outgoing page's thumbnails held every connection while it converted, so the navigation fetch queued behind them - a hop now kills the pending thumbnails and folder walk before its own fetch goes out, thumbnails load 8 at a time, and the video player stops polling a conversion the moment you navigate away)
   - [x] for touch devices, implement multiple item selection by tap and hold (a press held past 400ms starts it, a plain tap then selects another item, and a Done button (plus blank space / Esc) leaves it again - the tap is answered from touchend, since a tile tap's preventDefault keeps some phones from ever synthesizing the click; a sliding finger scrolls instead of selecting; the browser's long-press menu stands down; and BUG fixed: the held first item stayed selected only until the finger lifted, because a phone takes the gesture over mid-press and the cancelled pointer was being read as "that was only a tap" - the hold now outlives its pointer)
   - [x] on Image folders show a Play Slideshow button in header, on left side of search input.

@@ -130,6 +130,82 @@ class ListingTests(HttpCase):
             self.assertEqual(status, 200, url)
             self.assertTrue(body)
 
+    def test_back_button_and_crumbs_keep_the_search(self):
+        # the search lives in the URL, so the header's back arrow and every
+        # crumb carry it: leaving a file lands on the listing as you left it
+        status, _, body = self.get(
+            "/Downloads/music/01%20one.mp3?sort=name&order=asc&q=one")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn('id="back-btn" href="/Downloads/music/?sort=name'
+                      '&order=asc&q=one"', html)
+        self.assertIn('href="/Downloads/music/?sort=name&order=asc&q=one"',
+                      html)
+        # a page without a search carries none
+        status, _, body = self.get(
+            "/Downloads/music/01%20one.mp3?sort=name&order=asc")
+        html = body.decode("utf-8")
+        self.assertIn('id="back-btn" href="/Downloads/music/?sort=name'
+                      '&order=asc"', html)
+        self.assertNotIn("q=", html.split("back-btn")[1].split(">")[0])
+
+    def test_folders_keep_the_search_too(self):
+        # a subfolder reached from a filtered listing hands the same listing
+        # back, the way the browser's Back button does
+        status, _, body = self.get(
+            "/Downloads/music/sub/?sort=name&order=asc&q=three")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn('id="back-btn" href="/Downloads/music/?sort=name'
+                      '&order=asc&q=three"', html)
+
+    def test_back_button_is_absent_on_the_home_page(self):
+        status, _, body = self.get("/")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertNotIn('id="back-btn"', html)
+
+    def test_search_rides_on_files_but_not_folders(self):
+        # a file opened out of a filtered listing carries that filter - the
+        # viewer reads it back to walk only the matches. A folder never does:
+        # walking into one opens a fresh listing, and a search inherited from
+        # the parent would only hide everything in it
+        status, _, body = self.get("/Downloads/photos/"
+                                   "?sort=name&order=asc&q=img_0002")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        # a file tile: the filter rides along
+        self.assertIn('href="/Downloads/photos/IMG_0002.JPG?sort=name'
+                      '&order=asc&q=img_0002"', html)
+        # a folder tile: only the sort, never the term
+        self.assertIn('href="/Downloads/photos/trip/?sort=name&order=asc"',
+                      html)
+        folder_links = re.findall(r'href="(/Downloads/photos/trip/[^"]*)"',
+                                  html)
+        for href in folder_links:
+            self.assertNotIn("q=", href,
+                             "a folder tile carries no search: " + href)
+
+    def test_image_viewer_carries_the_search_in_its_urls(self):
+        # the viewer writes these into the address bar as the arrows walk, so
+        # the way back to a filtered listing survives the walk
+        status, _, body = self.get(
+            "/Downloads/photos/IMG_0002.JPG?sort=name&order=asc&q=img_0002")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn('IMG_0002.JPG?sort=name&order=asc&q=img_0002', html)
+
+    def test_slideshow_carries_the_listings_search(self):
+        # a slideshow started from a filtered listing opens on the first
+        # image with that search still in force, which is what the viewer's
+        # arrows walk
+        status, where = self.redirect(
+            "/Downloads/photos/?slideshow=1&q=img_0002")
+        self.assertEqual(status, 302)
+        self.assertIn("slideshow=1", where or "")
+        self.assertIn("q=img_0002", where or "")
+        self.assertIn("IMG_000", where or "")
+
     def test_image_folder_offers_a_slideshow(self):
         status, _, body = self.get("/Downloads/photos/?sort=name&order=asc")
         html = body.decode("utf-8")
@@ -201,20 +277,21 @@ class DateGroupPageTests(unittest.TestCase):
     def test_older_than_a_quarter_gets_its_own_group(self):
         self.age("recent.bin", 300)
         self.age("mid.bin", 500)
-        self.age("ancient.bin", 900)
+        self.age("old.bin", 1000)
+        self.age("ancient.bin", 4000)
         labels = self.group_labels()
-        self.assertEqual(labels, ["Last 365 Days", "Last 730 Days", "Older"])
+        self.assertEqual(labels, ["Last 1 Year", "Last 2 Years", "Last 5 Years",
+                                 "Older"])
         # the tile of each file sits inside its own group's grid
         _, body = self.get("/Stuff/")
         html = body.decode("utf-8")
-        self.assertIn("recent.bin", html)
-        self.assertIn("mid.bin", html)
-        self.assertIn("ancient.bin", html)
+        for name in ("recent.bin", "mid.bin", "old.bin", "ancient.bin"):
+            self.assertIn(name, html)
 
     def test_younger_files_keep_the_older_buckets(self):
         self.age("fresh.bin", 3)
         self.age("stale.bin", 120)
-        self.assertEqual(self.group_labels(), ["Last 7 Days", "Last 365 Days"])
+        self.assertEqual(self.group_labels(), ["Last 7 Days", "Last 1 Year"])
         self.assertNotIn("Older", self.group_labels())
 
 

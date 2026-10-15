@@ -359,10 +359,11 @@ DATE_GROUPS = (
     ("today", "Today"),
     ("yesterday", "Yesterday"),
     ("week", "Last 7 Days"),
-    ("month", "Last 30 Days"),
-    ("quarter", "Last 90 Days"),
-    ("days365", "Last 365 Days"),
-    ("days730", "Last 730 Days"),
+    ("month", "Last 1 Month"),
+    ("quarter", "Last 3 Months"),
+    ("days365", "Last 1 Year"),
+    ("days730", "Last 2 Years"),
+    ("years5", "Last 5 Years"),
     ("older", "Older"),
 )
 
@@ -387,6 +388,8 @@ def date_group(mtime):
         return "days365"
     if age <= 730:
         return "days730"
+    if age <= 1825:                      # five years of days, as above
+        return "years5"
     return "older"
 
 
@@ -558,15 +561,40 @@ def folder_is_image(path):
                         (IMAGE_SIZE_RATIO, IMAGE_COUNT_RATIO), IMAGE_CACHE)
 
 
-def breadcrumbs(rel):
-    """Back button + Home / folder / folder path buttons for the header."""
+def crumb_query(path):
+    """The part of a page's query its breadcrumbs carry on.
+
+    The back button and the crumb links all lead back into a listing, and a
+    listing remembers how you left it: the sort, its order and the live search.
+    Carrying them means the back button lands you where you were, filtered the
+    same way, instead of on the folder with the search thrown away. Anything
+    else in the URL (a slideshow, a zip, a viewer flag) belongs to the page you
+    are leaving, not to the one you are going back to.
+    """
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query,
+                                  keep_blank_values=True)
+    keep = {}
+    for key in ("sort", "order", "q"):
+        value = (query.get(key) or [""])[0]
+        if value:
+            keep[key] = value
+    return urllib.parse.urlencode(keep)
+
+
+def breadcrumbs(rel, qs=""):
+    """Back button + Home / folder / folder path buttons for the header.
+
+    qs is what crumb_query() kept of the page's own query: it rides along on
+    every crumb, so each of them opens that listing as you left it.
+    """
     parts = []
+    suffix = ("?" + qs) if qs else ""
     # virtual paths always use "/" and folders may have been built with os.sep
     pieces = [p for p in rel.replace(os.sep, "/").split("/") if p] \
         if rel not in (".", "") else []
     if pieces:
         parent = "/".join(pieces[:-1]) if len(pieces) > 1 else "."
-        back_href = link_for(parent, trailing_slash=True)
+        back_href = link_for(parent, trailing_slash=True) + suffix
         parts.append(
             '<a class="crumb back" id="back-btn" href="%s" title="Back">'
             '<span class="bicon">&#8592;</span></a>' % back_href)
@@ -576,7 +604,8 @@ def breadcrumbs(rel):
     if pieces:
         sep = '<span class="csep">/</span>'
         for i, piece in enumerate(pieces):
-            href = link_for("/".join(pieces[:i + 1]), trailing_slash=True)
+            href = (link_for("/".join(pieces[:i + 1]), trailing_slash=True)
+                    + suffix)
             # the hidden uploads folder reads as "Uploads", not its route name
             shown = UPLOADS_LABEL if piece == UPLOAD_SHARE_NAME else piece
             # the first level is a served folder, not an ordinary subfolder
@@ -2067,8 +2096,13 @@ def start_conversion(src, target, ffmpeg):
     return True
 
 
-def sibling_videos(full_path, rel_path):
-    """Every video next to this one, in name order, for the player arrows."""
+def sibling_videos(full_path, rel_path, qs=""):
+    """Every video next to this one, in name order, for the player arrows.
+
+    qs carries the listing the file was opened from (sort, order, search) the
+    way the image arrows' URLs do, so stepping to another video keeps the way
+    back to that listing - filtered as you left it - intact.
+    """
     dir_path = os.path.dirname(full_path)
     folder = ("%s/" % os.path.dirname(rel_path)).replace("\\", "/")
     name = os.path.basename(full_path)
@@ -2082,8 +2116,9 @@ def sibling_videos(full_path, rel_path):
     videos = [n for n in names if file_kind(n) == "video"]
     if name not in videos:
         videos.insert(0, name)       # keep the playing file reachable
+    suffix = ("?" + qs) if qs else ""
     return {"index": videos.index(name),
-            "videos": [{"name": n, "href": link_for(folder + n)}
+            "videos": [{"name": n, "href": link_for(folder + n) + suffix}
                        for n in videos]}
 
 
@@ -2288,6 +2323,16 @@ class Handler(BaseHTTPRequestHandler):
         files.sort(key=sort_key_fn, reverse=(order == "desc"))
         ordered = dirs + files
         qs = "?sort=%s&order=%s" % (sort_key, order)
+        # A file opened out of a filtered listing carries that filter in its own
+        # URL: the viewer reads it back to know which files the listing showed,
+        # which is what its arrows walk, and every way back to the listing lands
+        # on it still filtered. A folder does not - walking into one opens a
+        # fresh listing, and a search inherited from the parent would only hide
+        # everything in it (the parent matched on folder names the child's files
+        # do not carry).
+        qs_file = qs
+        if query:
+            qs_file += "&q=" + urllib.parse.quote(query, safe="")
 
         if home:
             # the root page groups its two kinds of card: the served folders,
@@ -2339,7 +2384,8 @@ class Handler(BaseHTTPRequestHandler):
                 except (OverflowError, OSError, ValueError):
                     when = "?"
                 tiles.append(self._tile(
-                    name=name, href=f"{q}{qs}", icon=icon, size=size, when=when,
+                    name=name, href=f"{q}{qs_file if not is_dir else qs}",
+                    icon=icon, size=size, when=when,
                     kind="folder" if is_dir else file_kind(name, full),
                     full=full, is_dir=is_dir, stats=stats[name],
                     unavailable=(home and not os.path.isdir(SHARES[name]))))
@@ -2380,7 +2426,7 @@ class Handler(BaseHTTPRequestHandler):
          the image folder's slideshow button.
         """
         display = "/" if not rel else "/" + rel
-        crumbs = breadcrumbs(rel)
+        crumbs = breadcrumbs(rel, crumb_query(self.path))
         zip_btn = ("" if plain else
                    '<a class="btn" href="?zip=1" data-mp-dl data-mp-name="%s" '
                    'title="Download this whole folder as a zip archive">'
@@ -2789,7 +2835,8 @@ class Handler(BaseHTTPRequestHandler):
             media = media.replace("%%CONVERTED%%",
                                   "true" if convert else "false")
             media = media.replace("%%NAV%%", json.dumps(
-                sibling_videos(full, rel_path)).replace("<", "\\u003c"))
+                sibling_videos(full, rel_path,
+                               crumb_query(self.path))).replace("<", "\\u003c"))
         elif kind == "audio":
             # one song plays in the same popup player as a whole folder
             media = ""
@@ -2821,7 +2868,7 @@ class Handler(BaseHTTPRequestHandler):
                    f'<span class="btn-text">Save as JPG</span></a>'
                    if kind == "image" and ext not in NATIVE_IMAGE_EXTS else "")
         # same breadcrumbs as the folder view: Home / ... / this file
-        crumbs = breadcrumbs(rel_path)
+        crumbs = breadcrumbs(rel_path, crumb_query(self.path))
         icon = {"image": "\U0001F5BC", "video": "\U0001F3AC",
                 "audio": "\U0001F3B5", "pdf": "\U0001F4D8", "text": "\U0001F4C4",
                 "file": "\U0001F4C4", "download": "\U0001F4E6"}[kind]
@@ -2973,12 +3020,21 @@ class Handler(BaseHTTPRequestHandler):
             images.insert(0, name)       # keep the current file reachable
         at = images.index(name)
         nav = []
+        # the listing this file was opened from rides along: the viewer writes
+        # these URLs into the address bar as you walk the images, and the back
+        # button, Escape and Backspace all land back on that listing - with its
+        # sort and its search - rather than on the folder stripped of them
+        qs = crumb_query(self.path)
+        suffix = ("?" + qs) if qs else ""
+        # the viewer URL joins with & once the entry carries the listing query,
+        # or the second ? would swallow the scale into one meaningless value
+        raw_q = ("&" if suffix else "?") + f"raw=1&scale={IMAGE_SCALE_VIEW}"
         for f in images:
-            href = link_for(rel_dir + f)
+            href = link_for(rel_dir + f) + suffix
             nav.append({
                 "name": f,
                 "href": href,
-                "src": f"{href}?raw=1&scale={IMAGE_SCALE_VIEW}",
+                "src": f"{href}{raw_q}",
             })
         return {"images": nav, "index": at}
 
@@ -3342,10 +3398,14 @@ class Handler(BaseHTTPRequestHandler):
                               and os.path.isfile(os.path.join(full, f))),
                              None)
                 if first:
+                    # the slideshow starts on the first image, carrying the
+                    # listing it was started from: a search in force then stays
+                    # in force for the arrows, which walk what it left behind
+                    qs = crumb_query(self.path)
                     self.send_response(302)
                     self.send_header(
                         "Location", link_for(self.rel_of(first))
-                        + "?slideshow=1")
+                        + "?slideshow=1" + (("&" + qs) if qs else ""))
                     self.end_headers()
                     return
             return self.send_listing(full, rel, query=search)

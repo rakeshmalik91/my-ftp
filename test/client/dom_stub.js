@@ -2,6 +2,10 @@
    selectors, classList, dataset, localStorage, location and fetch. */
 "use strict";
 
+/* what a rendered node's offsetParent stands in for: the scripts only ever
+   test it against null */
+const OFFSET_PARENT = {stub: true};
+
 class ClassList {
   constructor(node) { this._node = node; this._set = new Set(); }
   add(...names) { names.forEach(n => this._set.add(n)); this._sync(); }
@@ -103,6 +107,17 @@ class Node {
                                     top: 0, left: 0, bottom: 0, right: 0}; }
   get firstChild() { return this.childNodes[0] || null; }
   get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
+  /* as in a browser: a node the page does not render - it is hidden, or one of
+     its ancestors is - has no offset parent, which is what "is this shown?"
+     means to the app's scripts */
+  get offsetParent() {
+    let node = this;
+    while (node) {
+      if (node.hidden || node.hasAttribute("hidden")) return null;
+      node = node.parentNode;
+    }
+    return OFFSET_PARENT;
+  }
   /* element children only, as .children is in a real DOM */
   get children() {
     return this.childNodes.filter(n => n.tagName !== "#text");
@@ -224,6 +239,8 @@ function install(globals) {
     // the browser exposes history as a global of its own, not only on window
     history: window.history,
     localStorage: new Storage(),
+    // preloading: an <img> that never loads anything in the stub
+    Image: function () { this.src = ""; },
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},
     CustomEvent: class CustomEvent {

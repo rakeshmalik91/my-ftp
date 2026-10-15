@@ -531,19 +531,24 @@ class DateGroupTests(unittest.TestCase):
         self.check(365, "days365")
         self.check(366, "days730")
         self.check(730, "days730")
-        self.check(731, "older")
+        self.check(731, "years5")
+        self.check(1825, "years5")
+        self.check(1826, "older")
         self.check(4000, "older")
 
     def test_groups_are_newest_first(self):
         keys = [key for key, _ in serve.DATE_GROUPS]
         self.assertEqual(keys, ["today", "yesterday", "week", "month",
-                                "quarter", "days365", "days730", "older"])
+                                "quarter", "days365", "days730", "years5",
+                                "older"])
 
-    def test_labels_carry_the_day_window(self):
+    def test_labels_read_as_spans_of_time(self):
         labels = dict(serve.DATE_GROUPS)
-        self.assertEqual(labels["days365"], "Last 365 Days")
-        self.assertEqual(labels["days730"], "Last 730 Days")
-        self.assertEqual(labels["quarter"], "Last 90 Days")
+        self.assertEqual(labels["days365"], "Last 1 Year")
+        self.assertEqual(labels["days730"], "Last 2 Years")
+        self.assertEqual(labels["years5"], "Last 5 Years")
+        self.assertEqual(labels["quarter"], "Last 3 Months")
+        self.assertEqual(labels["month"], "Last 1 Month")
         self.assertEqual(labels["older"], "Older")
 
 

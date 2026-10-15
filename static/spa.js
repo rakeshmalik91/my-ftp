@@ -257,6 +257,20 @@
     opts = opts || {};
     var url = new URL(rawUrl, location.href);
     if (!interceptable(url)) { window.location.assign(url.href); return; }
+    /* A file opened out of a filtered listing carries that listing's search
+       into its own URL, and so does anything that plays that same listing - a
+       slideshow is the folder's own URL with a flag on the end. It is the only
+       way the viewer can know what the listing showed: a search typed after
+       the page loaded never reached the tiles' addresses, so the file page
+       would arrive with nothing in its query and the arrows would walk the
+       whole folder again, filtered-out items and all. Walking into another
+       folder is a fresh start, and a file that already carries a term keeps its
+       own. */
+    if (url.pathname.slice(-1) !== "/"
+        || url.pathname === location.pathname) {
+      var term = new URLSearchParams(location.search).get("q");
+      if (term && !url.searchParams.get("q")) url.searchParams.set("q", term);
+    }
     var token = ++navToken;
     /* Whatever the page on its way out still has running is killed first, so
        nothing of it can hold the connections this fetch needs. */
@@ -380,8 +394,24 @@ if (view.querySelector(".tile") && !view.querySelector(".homegrid")) mountServic
     go(location.href, { push: false, replace: false });
   }
 
+  /* Backspace is the back button, the way it used to be everywhere: browsers
+     stopped honouring it, and this app's own back button is the one in the
+     header. It does nothing while you type (the search box, the share dialog,
+     a rename) and never moves past the first page of the session. */
+  function onBackspace(e) {
+    if (e.key !== "Backspace") return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA"
+              || t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    if (window.history.length > 1) window.history.back();
+  }
+
   document.addEventListener("click", onClick);
   window.addEventListener("popstate", onPop);
+  document.addEventListener("keydown", onBackspace);
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", shell);
