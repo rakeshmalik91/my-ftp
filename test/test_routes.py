@@ -131,6 +131,32 @@ class IconTests(ServerCase):
         status, _ = self.get("/favicon.ico?x=1")
         self.assertEqual(status, 200)
 
+    def test_the_apple_touch_icon(self):
+        status, body = self.get("/apple-touch-icon.png")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"), body[:8])
+
+    def test_the_apple_touch_icon_from_any_folder_path(self):
+        for path in ("/photos/apple-touch-icon.png",
+                     "/photos/apple-touch-icon-180x180.png",
+                     "/photos/apple-touch-icon-precomposed.png"):
+            status, body = self.get(path)
+            self.assertEqual(status, 200, path)
+            self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"), body[:8])
+
+    def test_the_png_icon(self):
+        status, body = self.get("/icon.png")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"), body[:8])
+
+    def test_the_manifest(self):
+        status, body = self.get("/manifest.json")
+        self.assertEqual(status, 200)
+        manifest = json.loads(body.decode("utf-8"))
+        self.assertEqual(manifest.get("short_name"), "myFTP")
+        self.assertTrue(any("apple-touch-icon" in icon["src"]
+                            for icon in manifest.get("icons", [])))
+
     def test_an_asset_this_machine_has_not_got(self):
         status, _ = self.get("/__static__/nonsense.css")
         self.assertEqual(status, 404)

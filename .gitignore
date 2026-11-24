@@ -5,7 +5,9 @@ __pycache__/
 assets/tray-config.json
 assets/view-config.json
 !assets/icon.png
+!assets/apple-touch-icon.png
 !assets/my-ftp.ico
+!assets/manifest.json
 
 *.log
 logs/

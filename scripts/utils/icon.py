@@ -14,11 +14,14 @@ BLUE_DARK = (30, 64, 175)
 WHITE = (255, 255, 255)
 GRAY = (203, 213, 225)
 LED = (74, 222, 128)
+# Background in (b, g, r) for #171a21 (r=23, g=26, b=33)
+CARD_BG = (33, 26, 23)
 
 
-def draw(size):
+def draw(size, bg=None):
     """Return a size x size grid of (b, g, r, a) tuples, top-down."""
-    px = [[(0, 0, 0, 0)] * size for _ in range(size)]
+    bg_pixel = (bg[0], bg[1], bg[2], 255) if bg else (0, 0, 0, 0)
+    px = [[bg_pixel] * size for _ in range(size)]
     last = size - 1
 
     def box(x0, y0, x1, y1, color):
@@ -87,9 +90,9 @@ def write_ico(path, sizes=(16, 32, 48)):
     return path
 
 
-def write_png(path, size=256):
-    """Write a size x size RGBA .png file (for docs/README use)."""
-    pixels = draw(size)
+def write_png(path, size=256, bg=None):
+    """Write a size x size RGBA .png file."""
+    pixels = draw(size, bg=bg)
     raw = bytearray()
     for row in pixels:
         raw.append(0)  # no per-scanline filter
@@ -111,7 +114,10 @@ def write_png(path, size=256):
 
 if __name__ == "__main__":
     here = os.path.dirname(os.path.abspath(__file__))
-    assets = os.path.join(os.path.dirname(here), "assets")
+    # <root>/assets
+    root = os.path.dirname(os.path.dirname(here))
+    assets = os.path.join(root, "assets")
     os.makedirs(assets, exist_ok=True)
     print("wrote", write_ico(os.path.join(assets, "my-ftp.ico")))
     print("wrote", write_png(os.path.join(assets, "icon.png"), 256))
+    print("wrote", write_png(os.path.join(assets, "apple-touch-icon.png"), 256, bg=CARD_BG))

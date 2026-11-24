@@ -29,7 +29,8 @@ from myftp.media import media_meta
 from myftp.net import lan_addresses
 from myftp.pages import crumb_query, link_for
 from myftp import state
-from myftp.state import (APP_ICON, LOG, STATIC_DIR, STATIC_URL,
+from myftp.state import (APP_ICON, APP_ICON_PNG, APP_TOUCH_ICON,
+                         LOG, MANIFEST_FILE, STATIC_DIR, STATIC_URL,
                          _stat_key)
 from myftp.transcode import (CONVERT_JOBS, CONVERT_LOCK, conversion_progress,
                              conversion_ready, conversion_target,
@@ -717,14 +718,29 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                 download=bool((flags.get("download") or [""])[0]),
                 files=bool((flags.get("files") or [""])[0]))
 
-        # Browsers ask for a favicon, and every page uses it as its logo; it
-        # is an app asset, so it is served before any folder lookup. Only the
-        # path of the URL matters: anything the account had in it is a browser
-        # asking for the same icon a second time ("?v=2"), not a folder name.
-        if os.path.basename(url_path).lower() in ("favicon.ico",
-                                                  "my-ftp.ico"):
+        # Browsers ask for a favicon or app icons, and every page uses them
+        # as its logo; they are app assets, so they are served before any
+        # folder lookup. Only the path of the URL matters: anything the query
+        # had in it is a browser asking for the same icon a second time ("?v=2"),
+        # not a folder name.
+        icon_name = os.path.basename(url_path).lower()
+        if icon_name in ("favicon.ico", "my-ftp.ico"):
             if os.path.isfile(APP_ICON):
                 return self.send_file(APP_ICON)
+            return self.send_error(404, "Not found")
+        if icon_name in ("apple-touch-icon.png", "apple-touch-icon-precomposed.png") or (
+                icon_name.startswith("apple-touch-icon") and icon_name.endswith(".png")):
+            touch_icon = APP_TOUCH_ICON if os.path.isfile(APP_TOUCH_ICON) else APP_ICON_PNG
+            if os.path.isfile(touch_icon):
+                return self.send_file(touch_icon)
+            return self.send_error(404, "Not found")
+        if icon_name == "icon.png":
+            if os.path.isfile(APP_ICON_PNG):
+                return self.send_file(APP_ICON_PNG)
+            return self.send_error(404, "Not found")
+        if icon_name in ("manifest.json", "site.webmanifest"):
+            if os.path.isfile(MANIFEST_FILE):
+                return self.send_file(MANIFEST_FILE, inline=True)
             return self.send_error(404, "Not found")
 
         rel, full = self.split_url(self.path)
