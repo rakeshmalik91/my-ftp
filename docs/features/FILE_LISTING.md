@@ -59,6 +59,8 @@ them asks.
 ## Search
 
 - Live filters as you type
+- **Recursive in folders**: searching inside a folder matches files and subdirectories across all subdirectories below it
+- **Grouped by path on search results**: search results group matching items by directory path (with the searched folder first, followed by subdirectories in alphabetical order), rather than by date
 - **Lives in URL** (`?q=query`) - survives navigation
 - Every way out of folder lands back on filtered listing:
   - Back button (←)

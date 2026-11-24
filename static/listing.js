@@ -15,6 +15,10 @@
   var mounted = false;
   var box = null;
   var hrefTimer = 0;
+  var fetchTimer = 0;
+  var searchSeq = 0;
+  var initialGroups = null;
+  var initialPath = null;
 
   function params() { return new URLSearchParams(location.search); }
 
@@ -80,7 +84,7 @@
       });
   }
 
-  function filter() {
+  function applyLocalFilter() {
     if (!box) return;
     syncTileHrefsSoon();
     var term = box.value.trim().toLowerCase();
@@ -89,7 +93,10 @@
     for (var i = 0; i < tiles.length; i++) {
       var name = tiles[i].querySelector(".tname");
       var text = (name ? name.textContent : "").toLowerCase();
-      tiles[i].hidden = !!term && text.indexOf(term) === -1;
+      var tilePath = (tiles[i].dataset.path || "").toLowerCase();
+      var dataName = (tiles[i].dataset.name || "").toLowerCase();
+      var match = !term || text.indexOf(term) !== -1 || dataName.indexOf(term) !== -1 || tilePath.indexOf(term) !== -1;
+      tiles[i].hidden = !match;
       if (!tiles[i].hidden) shown++;
     }
     eachGroup(function (d, badge) {
@@ -110,11 +117,93 @@
     document.dispatchEvent(new CustomEvent("folder-filter"));
   }
 
+  function bindGroups(root) {
+    var hidden = [];
+    try { hidden = JSON.parse(read(GK) || "[]"); } catch (e) {}
+    Array.prototype.forEach.call(
+      (root || document).querySelectorAll("details.group"), function (d) {
+        var gname = d.querySelector(".gname");
+        if (!gname) return;
+        var label = gname.textContent;
+        d.open = hidden.indexOf(label) === -1;
+        d.addEventListener("toggle", function () {
+          var now = Array.prototype.filter.call(
+            document.querySelectorAll("details.group"), function (x) {
+              return !x.open;
+            }).map(function (x) {
+              var n = x.querySelector(".gname");
+              return n ? n.textContent : "";
+            });
+          write(GK, JSON.stringify(now));
+        });
+      });
+  }
+
+  function runServerSearch(term) {
+    if (!mounted || !box || typeof fetch !== "function" || typeof DOMParser !== "function") return;
+    var seq = ++searchSeq;
+    var next = new URLSearchParams(location.search);
+    if (term) next.set("q", term); else next.delete("q");
+    var url = location.pathname + (next.toString() ? "?" + next.toString() : "");
+    fetch(url, { headers: { "X-Requested-With": "spa" }, cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("http " + res.status);
+        return res.text();
+      })
+      .then(function (html) {
+        if (seq !== searchSeq || !mounted || !box) return;
+        if (box.value.trim().toLowerCase() !== term) return;
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var newGroups = doc.querySelector(".groups");
+        var curGroups = document.querySelector(".groups");
+        if (curGroups && newGroups) {
+          curGroups.innerHTML = newGroups.innerHTML;
+          if (!term && !initialGroups) {
+            initialGroups = curGroups.innerHTML;
+          }
+          bindGroups(curGroups);
+          applyLocalFilter();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function filter() {
+    if (!box) return;
+    applyLocalFilter();
+    var term = box.value.trim().toLowerCase();
+    if (fetchTimer) { clearTimeout(fetchTimer); fetchTimer = 0; }
+    if (!term) {
+      if (initialGroups && location.pathname === initialPath) {
+        var cur = document.querySelector(".groups");
+        if (cur && cur.innerHTML !== initialGroups) {
+          cur.innerHTML = initialGroups;
+          bindGroups(cur);
+          applyLocalFilter();
+        }
+      } else {
+        runServerSearch("");
+      }
+    } else {
+      fetchTimer = setTimeout(function () {
+        fetchTimer = 0;
+        runServerSearch(term);
+      }, 250);
+    }
+  }
+
   /* ---- mount --------------------------------------------------------- */
 
   function mount() {
     mounted = true;
+    initialPath = location.pathname;
     var p = params();
+    var curGroups = document.querySelector(".groups");
+    if (!p.get("q") && curGroups) {
+      initialGroups = curGroups.innerHTML;
+    } else {
+      initialGroups = null;
+    }
     var current = (p.get("sort") || "name") + ":" + (p.get("order") || "asc");
     var stored = read(KEY);
 
@@ -147,30 +236,21 @@
         { push: true });
     });
 
-    // remember which date groups are collapsed
-    var hidden = [];
-    try { hidden = JSON.parse(read(GK) || "[]"); } catch (e) {}
-    Array.prototype.forEach.call(
-      document.querySelectorAll("details.group"), function (d) {
-        var label = d.querySelector(".gname").textContent;
-        d.open = hidden.indexOf(label) === -1;
-        d.addEventListener("toggle", function () {
-          var now = Array.prototype.filter.call(
-            document.querySelectorAll("details.group"), function (x) {
-              return !x.open;
-            }).map(function (x) {
-              return x.querySelector(".gname").textContent;
-            });
-          write(GK, JSON.stringify(now));
-        });
-      });
+    bindGroups();
 
     if (box) {
       box.value = p.get("q") || "";
       if (box.value) filter();
       box.addEventListener("input", filter);
       box.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { box.value = ""; filter(); }
+        if (e.key === "Escape") {
+          box.value = "";
+          filter();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          if (fetchTimer) { clearTimeout(fetchTimer); fetchTimer = 0; }
+          runServerSearch(box.value.trim().toLowerCase());
+        }
         e.stopPropagation();               // the player's keys keep working
       });
     }
@@ -179,6 +259,10 @@
   function unmount() {
     mounted = false;
     box = null;
+    initialGroups = null;
+    initialPath = null;
+    if (hrefTimer) { clearTimeout(hrefTimer); hrefTimer = 0; }
+    if (fetchTimer) { clearTimeout(fetchTimer); fetchTimer = 0; }
   }
 
   /* ---- global listeners, registered once ----------------------------- */

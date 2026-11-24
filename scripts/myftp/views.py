@@ -95,6 +95,41 @@ class ListingMixin:
         dirs = [i for i in dirs if not is_hidden_name(i)]
         files = [i for i in files if not is_hidden_name(i)]
 
+        # When searching in a folder, search recursively through subdirectories
+        if not home and query and query.strip():
+            term = query.strip().lower()
+            has_slash = ("/" in term) or ("\\" in term)
+            max_results = 2000
+            found_dirs = set(dirs)
+            found_files = set(files)
+            try:
+                for root, dirnames, filenames in os.walk(dir_path):
+                    dirnames[:] = sorted(d for d in dirnames if not is_hidden_name(d))
+                    if root == dir_path:
+                        continue
+                    for d in dirnames:
+                        full_d = os.path.join(root, d)
+                        rel_d = os.path.relpath(full_d, dir_path).replace(os.sep, "/")
+                        target = rel_d.lower() if has_slash else d.lower()
+                        if (term in target or term in rel_d.lower()) and rel_d not in found_dirs:
+                            dirs.append(rel_d)
+                            found_dirs.add(rel_d)
+                    for f in filenames:
+                        if is_hidden_name(f):
+                            continue
+                        full_f = os.path.join(root, f)
+                        rel_f = os.path.relpath(full_f, dir_path).replace(os.sep, "/")
+                        target = rel_f.lower() if has_slash else f.lower()
+                        if (term in target or term in rel_f.lower()) and rel_f not in found_files:
+                            files.append(rel_f)
+                            found_files.add(rel_f)
+                            if len(files) >= max_results:
+                                break
+                    if len(files) >= max_results:
+                        break
+            except OSError:
+                pass
+
         sort_key, order = self.sort_state()
         stats = {}
         for name in dirs + files:
@@ -105,8 +140,9 @@ class ListingMixin:
                     stats[name] = (0, 0)
                 continue
             try:
-                stats[name] = (os.path.getsize(os.path.join(dir_path, name)),
-                               os.path.getmtime(os.path.join(dir_path, name)))
+                target_path = os.path.join(dir_path, os.path.normpath(name))
+                stats[name] = (os.path.getsize(target_path),
+                               os.path.getmtime(target_path))
             except OSError:
                 stats[name] = (0, 0)
 
@@ -120,7 +156,8 @@ class ListingMixin:
         dates = {}
         if not home:
             for name in files:
-                taken = image_taken(os.path.join(dir_path, name))
+                target_path = os.path.join(dir_path, os.path.normpath(name))
+                taken = image_taken(target_path)
                 dates[name] = taken if taken is not None else stats[name][1]
 
         def sort_key_fn(name):
@@ -163,24 +200,43 @@ class ListingMixin:
             return self._send_folder_page(rel, sort_key, order, groups_html,
                                           plain=True)
 
-        # group by date taken for images, by modification date otherwise,
-        # newest group first
+        # On search results, group items by directory path;
+        # otherwise group by date taken for images, by modification date otherwise
+        is_search = bool(query and query.strip())
+        display = "/" if not rel else "/" + rel
         groups = {}
-        for name in ordered:
-            try:
-                key = date_group(dates.get(name, stats[name][1]))
-            except (OverflowError, OSError, ValueError):
-                key = "older"
-            groups.setdefault(key, []).append(name)
+        if is_search:
+            for name in ordered:
+                norm_name = os.path.normpath(name).replace("\\", "/")
+                parent = os.path.dirname(norm_name)
+                if parent:
+                    path_key = f"{display.rstrip('/')}/{parent}"
+                else:
+                    path_key = display
+                groups.setdefault(path_key, []).append(name)
+            # The current folder comes first, followed by subdirectories in alphabetical order
+            group_keys = sorted(groups.keys(),
+                                key=lambda p: (0 if p == display else 1, p.lower()))
+            group_labels = {k: k for k in group_keys}
+        else:
+            for name in ordered:
+                try:
+                    key = date_group(dates.get(name, stats[name][1]))
+                except (OverflowError, OSError, ValueError):
+                    key = "older"
+                groups.setdefault(key, []).append(name)
+            group_keys = [k for k, _ in DATE_GROUPS if k in groups]
+            group_labels = dict(DATE_GROUPS)
 
         blocks = []
-        for key, label in DATE_GROUPS:
+        for key in group_keys:
             names = groups.get(key)
             if not names:
                 continue
+            label = group_labels[key]
             tiles = []
             for name in names:
-                full = os.path.join(dir_path, name) if not home else None
+                full = os.path.join(dir_path, os.path.normpath(name)) if not home else None
                 is_dir = True if home else os.path.isdir(full)
                 q = link_for("%s/%s" % (rel, name) if rel else name,
                              trailing_slash=is_dir)
@@ -196,16 +252,19 @@ class ListingMixin:
                         "%Y-%m-%d %H:%M")
                 except (OverflowError, OSError, ValueError):
                     when = "?"
+                display_name = os.path.basename(os.path.normpath(name)) if is_search else name
                 tiles.append(self._tile(
                     name=name, href=f"{q}{qs_file if not is_dir else qs}",
                     icon=icon, size=size, when=when,
                     kind="folder" if is_dir else file_kind(name, full),
                     full=full, is_dir=is_dir, stats=stats[name],
-                    unavailable=(home and not os.path.isdir(state.SHARES[name]))))
+                    unavailable=(home and not os.path.isdir(state.SHARES[name])),
+                    display_name=display_name,
+                    path=key if is_search else ""))
             blocks.append(
                 '<details class="group" open>\n'
                 f' <summary><span class="chev"></span>'
-                f'<span class="gname">{label}</span>'
+                f'<span class="gname">{html.escape(label)}</span>'
                 f'<span class="gcount">{len(names)}</span></summary>\n'
                 ' <div class="grid">\n' + "\n".join(tiles) + '\n </div>\n'
                 '</details>')
@@ -349,9 +408,11 @@ class ListingMixin:
 
     @staticmethod
     def _tile(name, href, icon, size, when, kind, full, is_dir, stats,
-              unavailable=False):
+              unavailable=False, display_name=None, path=None):
         """One entry in the grouped icon grid, carrying its details as data-*."""
         size_bytes, mtime = stats
+        if display_name is None:
+            display_name = name
         try:
             created = datetime.fromtimestamp(os.path.getctime(full)).strftime(
                 "%Y-%m-%d %H:%M") if full else "?"
@@ -370,16 +431,19 @@ class ListingMixin:
             ctype = "unknown"
         cls = "tile unavailable" if unavailable else "tile"
         note = " - not available" if unavailable else ""
-        attrs = " ".join([
-            f'class="{cls}" href="{href}" data-name="{html.escape(name)}"',
+        attrs = [
+            f'class="{cls}" href="{href}" data-name="{html.escape(display_name)}"',
             f'data-kind="{kind}" data-type="{html.escape(ctype)}"',
             f'data-size="{size_bytes}" data-created="{created}"',
             f'data-modified="{modified}" data-dir="{1 if is_dir else 0}"',
-            f'data-href="{href}"'])
-        return (f'<a {attrs} title="{html.escape(name)}{note} - {size} - '
+            f'data-href="{href}"']
+        if path:
+            attrs.append(f'data-path="{html.escape(path)}"')
+        attr_str = " ".join(attrs)
+        return (f'<a {attr_str} title="{html.escape(name)}{note} - {size} - '
                 f'{modified}">'
                 f'<span class="ticon">{icon}</span>'
-                f'<span class="tname">{html.escape(name)}{note}</span>'
+                f'<span class="tname">{html.escape(display_name)}{note}</span>'
                 f'<span class="tsize">{size}</span></a>')
 
     # ---- image viewer navigation ----------------------------------------

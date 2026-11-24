@@ -85,7 +85,8 @@
     document.body.setAttribute("data-music", music ? "1" : "0");
     document.body.setAttribute("data-image", data && data.image ? "1" : "0");
     if (data && data.image) makeThumbs();
-    if (music) groupMusic();
+    var hasQuery = !!(new URLSearchParams(location.search).get("q") || "").trim();
+    if (music && !hasQuery) groupMusic();
     if (!music || document.getElementById("play-all-btn")) return;
     var all = document.createElement("a");
     all.className = "btn";

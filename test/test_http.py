@@ -249,6 +249,37 @@ class ListingTests(HttpCase):
             self.assertNotIn("q=", href,
                              "a folder tile carries no search: " + href)
 
+    def test_recursive_search_in_subfolders(self):
+        # search in a folder finds files inside subdirectories grouped by path
+        status, _, body = self.get("/Downloads/photos/?q=0003")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("/Downloads/photos/trip/IMG_0003.ARW", html)
+        self.assertIn('<span class="gname">/Downloads/photos/trip</span>', html)
+        self.assertIn('<span class="tname">IMG_0003.ARW</span>', html)
+
+        # search in music finds tracks inside subdirectories grouped by path
+        status, _, body = self.get("/Downloads/music/?q=three")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("/Downloads/music/sub/03%20three.mp3", html)
+        self.assertIn('<span class="gname">/Downloads/music/sub</span>', html)
+        self.assertIn('<span class="tname">03 three.mp3</span>', html)
+
+        # search matching files across multiple paths groups each path
+        status, _, body = self.get("/Downloads/photos/?q=IMG")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn('<span class="gname">/Downloads/photos</span>', html)
+        self.assertIn('<span class="gname">/Downloads/photos/trip</span>', html)
+
+        # search without query does not include files from subdirectories and uses date groups
+        status, _, body = self.get("/Downloads/photos/")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertNotIn("/Downloads/photos/trip/IMG_0003.ARW", html)
+        self.assertNotIn('<span class="gname">/Downloads/photos/trip</span>', html)
+
     def test_image_viewer_carries_the_search_in_its_urls(self):
         # the viewer writes these into the address bar as the arrows walk, so
         # the way back to a filtered listing survives the walk
