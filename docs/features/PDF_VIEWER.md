@@ -21,6 +21,7 @@ PDFs render using a bundled [PDF.js](https://mozilla.github.io/pdf.js/) (`static
 
 | Button | Action |
 |--------|--------|
+| ⏮️ / ⏭️ | Previous / Next PDF in the folder |
 | ◀ / ▶ | Previous / Next page |
 | Page box | Type page number, Enter to jump |
 | Page count | Shows total pages |
@@ -28,6 +29,8 @@ PDFs render using a bundled [PDF.js](https://mozilla.github.io/pdf.js/) (`static
 | **Fit Width** | Zoom to container width |
 | **Native** | Open in browser's native PDF viewer |
 | **Download** | Download original PDF |
+
+The prev/next PDF buttons only appear when the folder contains more than one PDF file. They navigate via SPA, preserving the listing's sort and search context.
 
 ## Keyboard Shortcuts
 

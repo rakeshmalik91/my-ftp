@@ -1465,6 +1465,8 @@ class DispositionTests(unittest.TestCase):
             f.write(fixtures.exif_jpeg())
         with open(os.path.join(cls.clip, "paper.pdf"), "wb") as f:
             f.write(fixtures.pdf())
+        with open(os.path.join(cls.clip, "report.pdf"), "wb") as f:
+            f.write(fixtures.pdf(pages=3))
         cls.base, cls.stop = start_server({"Clip": cls.clip})
 
     @classmethod
@@ -1523,6 +1525,24 @@ class DispositionTests(unittest.TestCase):
         for path in ("/Clip/track.mp3", "/Clip/note.txt", "/Clip/blob.bin"):
             status, _, _ = self.get(path + "?jpg=1")
             self.assertEqual(status, 400, path)
+
+    def test_pdf_viewer_carries_sibling_pdf_navigation(self):
+        # the PDF viewer page includes prev/next PDF navigation data
+        status, _, body = self.get("/Clip/paper.pdf")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("PDF_NAV", html)
+        self.assertIn("paper.pdf", html)
+        self.assertIn("report.pdf", html)
+        self.assertIn("pdf-file-prev", html)
+        self.assertIn("pdf-file-next", html)
+
+        # paper.pdf is first alphabetically - no prev, has next
+        status, _, body = self.get("/Clip/report.pdf")
+        html = body.decode("utf-8")
+        self.assertIn("PDF_NAV", html)
+        self.assertIn("paper.pdf", html)
+        self.assertIn("report.pdf", html)
 
 
 class StaticAndTraversalTests(HttpCase):

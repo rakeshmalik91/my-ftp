@@ -175,6 +175,30 @@
     applyScale();
   }
 
+  /* ---- prev/next PDF file navigation --------------------------------- */
+
+  function setupFileNav() {
+    var nav = window.PDF_NAV;
+    if (!nav || !nav.pdfs || nav.pdfs.length <= 1) return;
+    var idx = nav.index || 0;
+    var prevBtn = document.getElementById("pdf-file-prev");
+    var nextBtn = document.getElementById("pdf-file-next");
+    if (idx > 0 && prevBtn) {
+      prevBtn.hidden = false;
+      prevBtn.title = "Previous PDF: " + nav.pdfs[idx - 1].name;
+      prevBtn.addEventListener("click", function () {
+        window.MYFTP.navigate(nav.pdfs[idx - 1].href, { push: true });
+      });
+    }
+    if (idx < nav.pdfs.length - 1 && nextBtn) {
+      nextBtn.hidden = false;
+      nextBtn.title = "Next PDF: " + nav.pdfs[idx + 1].name;
+      nextBtn.addEventListener("click", function () {
+        window.MYFTP.navigate(nav.pdfs[idx + 1].href, { push: true });
+      });
+    }
+  }
+
   function controls() {
     on("pdf-prev", function () { gotoPage(state.page - 1); });
     on("pdf-next", function () { gotoPage(state.page + 1); });
@@ -195,6 +219,7 @@
       });
     }
 
+    setupFileNav();
     stage.addEventListener("scroll", refresh, { passive: true });
   }
 

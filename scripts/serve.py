@@ -107,7 +107,8 @@ from myftp.pages import (ABOUT_TEMPLATE, IMAGE_TEMPLATE, LOGS_TEMPLATE,
                          TAG_PATTERN, TEMPLATES_DIR, TEXT_TEMPLATE,
                          VIDEO_TEMPLATE, VIEWER_TEMPLATE, _read_template,
                          breadcrumbs, crumb_query, link_for, load_template,
-                         render_template, section_buttons, sibling_videos)
+                         render_template, section_buttons, sibling_pdfs,
+                         sibling_videos)
 
 # the HTTP handler: routing, byte ranges, uploads, zip
 from myftp.handler import (Handler, ZIP_JOBS, ZIP_TOKEN_MAX, _ZipJob,

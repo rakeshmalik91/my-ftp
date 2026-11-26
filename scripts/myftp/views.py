@@ -28,7 +28,7 @@ from myftp.pages import (ABOUT_TEMPLATE, IMAGE_TEMPLATE, LOGS_TEMPLATE,
                          MUSIC_TEMPLATE, PAGE_TEMPLATE, PDF_TEMPLATE,
                          TEXT_TEMPLATE, VIDEO_TEMPLATE, VIEWER_TEMPLATE,
                          breadcrumbs, crumb_query, link_for, render_template,
-                         section_buttons, sibling_videos)
+                         section_buttons, sibling_pdfs, sibling_videos)
 from myftp.state import (APP_VERSION, LOG_DIR, SERVED_LABEL, SORT_COLUMNS,
                          SORT_ORDERS, UPLOAD_SHARE_NAME, UPLOADS_LABEL,
                          UPLOAD_ICON, SHARE_ICON, _stat_key, load_view_config,
@@ -569,7 +569,12 @@ class FileViewMixin:
             # Rendered in-page with PDF.js (static/pdf-viewer.js). Phones and
             # tablets only paint page 1 of an <iframe>, and the native viewer
             # has no controls we can style, so we draw it ourselves.
-            media = render_template(PDF_TEMPLATE, PDFURL=json.dumps(f"{q}?raw=1"))
+            nav = sibling_pdfs(full, rel_path, crumb_query(self.path))
+            media = render_template(
+                PDF_TEMPLATE,
+                PDFURL=json.dumps(f"{q}?raw=1"),
+                NAV=json.dumps(nav).replace("<", "\\u003c"),
+            )
         elif kind == "text":
             media = render_template(
                 TEXT_TEMPLATE,

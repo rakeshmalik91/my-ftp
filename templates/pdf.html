@@ -1,10 +1,12 @@
 
 <div class="pdf-toolbar" id="pdf-toolbar">
- <button class="tbtn" id="pdf-prev" title="Previous page (Left arrow)">🔼</button>
+ <button class="tbtn pdf-file-nav" id="pdf-file-prev" title="Previous PDF in this folder" hidden>⏮️</button>
+ <button class="tbtn" id="pdf-prev" title="Previous page (Left arrow)">◀️</button>
  <input class="tpage" id="pdf-page" type="text" value="1" inputmode="numeric"
         title="Page number - press Enter">
  <span class="tsep">/</span><span id="pdf-total" title="Total pages">-</span>
  <button class="tbtn" id="pdf-next" title="Next page (Right arrow)">▶️</button>
+ <button class="tbtn pdf-file-nav" id="pdf-file-next" title="Next PDF in this folder" hidden>⏭️</button>
  <span class="tgap"></span>
  <button class="tbtn" id="pdf-zoom-out" title="Zoom out (-)">➖</button>
  <span class="tsep" id="pdf-zoom-label">100%</span>
@@ -21,5 +23,8 @@
  <p>The built-in PDF viewer could not be loaded.</p>
  <a class="biglink" href="%%PDFURL%%" target="_blank" rel="noopener">Open PDF</a>
 </div>
- <script>window.PDF_URL = %%PDFURL%%;</script>
+ <script>
+  window.PDF_URL = %%PDFURL%%;
+  window.PDF_NAV = %%NAV%%;
+ </script>
 

@@ -207,3 +207,28 @@ def sibling_videos(full_path, rel_path, qs=""):
     return {"index": videos.index(name),
             "videos": [{"name": n, "href": link_for(folder + n) + suffix}
                        for n in videos]}
+
+
+def sibling_pdfs(full_path, rel_path, qs=""):
+    """Every PDF next to this one, in name order, for the prev/next buttons.
+
+    The same listing-query plumbing as sibling_videos: stepping to another
+    PDF carries the sort and search so the way back stays intact.
+    """
+    dir_path = os.path.dirname(full_path)
+    folder = ("%s/" % os.path.dirname(rel_path)).replace("\\", "/")
+    name = os.path.basename(full_path)
+    try:
+        names = sorted((f for f in os.listdir(dir_path)
+                        if not is_hidden_name(f)
+                        and os.path.isfile(os.path.join(dir_path, f))),
+                       key=lambda n: n.lower())
+    except OSError:
+        names = [name]
+    pdfs = [n for n in names if file_kind(n) == "pdf"]
+    if name not in pdfs:
+        pdfs.insert(0, name)
+    suffix = ("?" + qs) if qs else ""
+    return {"index": pdfs.index(name),
+            "pdfs": [{"name": n, "href": link_for(folder + n) + suffix}
+                     for n in pdfs]}
