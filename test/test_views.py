@@ -172,6 +172,11 @@ class HomeGroupTests(ServeStateCase):
         block = self.listing()._uploads_block("")
         self.assertIn(state.UPLOADS_LABEL, block)
 
+    def test_disabled_uploads_omits_block_and_upload_button(self):
+        state.UPLOAD_ROOT = None
+        self.assertEqual(self.listing()._uploads_block(""), "")
+        self.assertNotIn("upload-btn", views.section_buttons())
+
 
 class TileTests(ServeStateCase):
     def test_a_folders_tile(self):

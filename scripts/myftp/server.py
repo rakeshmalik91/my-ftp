@@ -77,6 +77,8 @@ def main():
     parser.add_argument("--upload", metavar="PATH", default=None,
                         help="Folder uploads land in (default: the first "
                              "served folder/" + state.SHARE_DIR_NAME + ")")
+    parser.add_argument("--no-upload", action="store_true",
+                        help="Disable file uploads")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8999, help="Port (default: 8999)")
@@ -126,24 +128,27 @@ def main():
     # defaulting to <first served folder>/UPLOADS. It is served silently under
     # a hidden name so it can be browsed (/__uploads__/) without showing up as
     # a mounted folder anywhere.
-    if args.upload:
-        upload_root = os.path.abspath(os.path.expanduser(args.upload))
-    else:
-        first = next(iter(state.SHARES.values()), None)
-        upload_root = (os.path.join(first, state.SHARE_DIR_NAME) if first
-                       else os.path.join(os.getcwd(), state.SHARE_DIR_NAME))
-    state.UPLOAD_ROOT = upload_root
     if args.max_upload is not None:
         state.MAX_UPLOAD_SIZE = args.max_upload
-    state.SHARES[state.UPLOAD_SHARE_NAME] = upload_root
-    state.SHARE_LOOKUP[state.UPLOAD_SHARE_NAME.lower()] = \
-        state.UPLOAD_SHARE_NAME
-    state.HIDDEN_SHARES.add(state.UPLOAD_SHARE_NAME)
-    try:
-        os.makedirs(upload_root, exist_ok=True)
-    except OSError as exc:
-        print("warning: could not create the uploads folder %s: %s"
-              % (upload_root, exc))
+    if args.no_upload:
+        state.UPLOAD_ROOT = None
+    else:
+        if args.upload:
+            upload_root = os.path.abspath(os.path.expanduser(args.upload))
+        else:
+            first = next(iter(state.SHARES.values()), None)
+            upload_root = (os.path.join(first, state.SHARE_DIR_NAME) if first
+                           else os.path.join(os.getcwd(), state.SHARE_DIR_NAME))
+        state.UPLOAD_ROOT = upload_root
+        state.SHARES[state.UPLOAD_SHARE_NAME] = upload_root
+        state.SHARE_LOOKUP[state.UPLOAD_SHARE_NAME.lower()] = \
+            state.UPLOAD_SHARE_NAME
+        state.HIDDEN_SHARES.add(state.UPLOAD_SHARE_NAME)
+        try:
+            os.makedirs(upload_root, exist_ok=True)
+        except OSError as exc:
+            print("warning: could not create the uploads folder %s: %s"
+                  % (upload_root, exc))
 
     # A folder that is not there right now (an unplugged drive) still gets
     # served: it shows on the home page marked "not available" and opens as

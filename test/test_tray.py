@@ -523,23 +523,26 @@ class StartupShortcutTests(unittest.TestCase):
 class PreferencesValuesTests(unittest.TestCase):
     """The dialog's values(), read back without building any widget."""
 
-    def dialog(self, rows, port=8999, upload="", autostart=False):
+    def dialog(self, rows, port=8999, upload="", autostart=False,
+               upload_enabled=True):
         instance = tray.PreferencesDialog.__new__(tray.PreferencesDialog)
         instance.rows = rows
         instance.port_spin = FakeSpin(port)
         instance.upload_edit = FakeEdit(upload)
+        instance.upload_enabled_box = FakeCheck(upload_enabled)
         instance.autostart_box = FakeCheck(autostart)
         return instance
 
-    def row(self, name, path):
-        # (layout, name edit, path edit, state label), as _share_row stores them
-        return (None, FakeEdit(name), FakeEdit(path), None)
+    def row(self, name, path, enabled=True):
+        # (layout, name edit, path edit, state label, enabled checkbox)
+        return (None, FakeEdit(name), FakeEdit(path), None, FakeCheck(enabled))
 
     def test_a_row_needs_both_a_name_and_a_path(self):
         dialog = self.dialog([self.row("Games", "D:\\G")])
         self.assertEqual(dialog.values(),
                          {"shares": [{"name": "Games", "path": "D:\\G"}],
                           "port": 8999, "upload_folder": "",
+                          "upload_enabled": True,
                           "autostart": False})
 
     def test_an_incomplete_row_is_left_out(self):
@@ -559,11 +562,23 @@ class PreferencesValuesTests(unittest.TestCase):
 
     def test_the_rest_of_the_form(self):
         dialog = self.dialog([self.row("G", "D:\\G")], port=7000,
-                             upload="D:\\Up", autostart=True)
+                             upload="D:\\Up", autostart=True,
+                             upload_enabled=False)
         self.assertEqual(dialog.values(),
                          {"shares": [{"name": "G", "path": "D:\\G"}],
                           "port": 7000, "upload_folder": "D:\\Up",
+                          "upload_enabled": False,
                           "autostart": True})
+
+    def test_disabled_folder_keeps_its_flag(self):
+        dialog = self.dialog([
+            self.row("G", "D:\\G", enabled=True),
+            self.row("H", "D:\\H", enabled=False),
+        ])
+        self.assertEqual(dialog.values()["shares"], [
+            {"name": "G", "path": "D:\\G"},
+            {"name": "H", "path": "D:\\H", "enabled": False},
+        ])
 
 
 class FolderNameTests(unittest.TestCase):
@@ -990,6 +1005,45 @@ class TunnelTests(unittest.TestCase):
         instance.start_tunnel = lambda provider=None: started.append(provider)
         instance.show_tunnel()
         self.assertEqual(started, [])
+
+    def test_disabled_shares_and_uploads_in_start_server(self):
+        instance = app({
+            "shares": [
+                {"name": "A", "path": "D:\\A", "enabled": True},
+                {"name": "B", "path": "D:\\B", "enabled": False},
+            ],
+            "upload_enabled": False,
+            "port": 8999,
+            "host": "0.0.0.0",
+        })
+        instance.port_busy = lambda: False
+        instance.setToolTip = lambda _: None
+        instance.setIcon = lambda _: None
+        started = {}
+        saved = tray.subprocess.Popen
+
+        def popen(cmd, **kwargs):
+            started["cmd"] = cmd
+            return FakeProc()
+
+        tray.subprocess.Popen = popen
+        try:
+            self.assertTrue(instance.start_server(announce=False))
+        finally:
+            tray.subprocess.Popen = saved
+        self.assertIn("A=D:\\A", started["cmd"])
+        self.assertNotIn("B=D:\\B", started["cmd"])
+        self.assertIn("--no-upload", started["cmd"])
+        self.assertNotIn("--upload", started["cmd"])
+        self.assertIsNone(tray.upload_folder(instance.config))
+
+    def test_all_shares_disabled_refuses_to_start(self):
+        instance = app({
+            "shares": [{"name": "A", "path": "D:\\A", "enabled": False}],
+        })
+        self.assertFalse(instance.start_server())
+        self.assertEqual(len(instance.notified), 1)
+        self.assertTrue(instance.notified[0][1])
 
 
 if __name__ == "__main__":

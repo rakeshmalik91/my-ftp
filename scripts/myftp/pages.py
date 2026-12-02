@@ -10,6 +10,7 @@ import os
 import re
 import urllib.parse
 
+from myftp import state
 from myftp.kinds import file_kind, is_hidden_name
 from myftp.state import (ROOT_DIR, SHARES, SHARE_ICON, UPLOADS_LABEL,
                          UPLOAD_ICON, UPLOAD_SHARE_NAME)
@@ -163,10 +164,11 @@ def section_buttons(active="", lan_base=""):
     Details, Logs, About.
     """
     parts = []
-    parts.append('<button class="btn" id="upload-btn" type="button" '
-                 'title="Upload files or a folder into the SHARED '
-                 'directory"><span class="mi">\U0001F4E4</span>'
-                 '<span class="btn-text">Upload</span></button>')
+    if state.UPLOAD_ROOT:
+        parts.append('<button class="btn" id="upload-btn" type="button" '
+                     'title="Upload files or a folder into the SHARED '
+                     'directory"><span class="mi">\U0001F4E4</span>'
+                     '<span class="btn-text">Upload</span></button>')
     parts.append(f'<button class="btn" id="share-url-btn" type="button" '
                  f'title="Copy a link other devices can open" '
                  f'data-base="{html.escape(lan_base)}">'

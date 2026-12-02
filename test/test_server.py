@@ -246,6 +246,14 @@ class UploadFolderTests(MainCase):
         self.assertEqual(state.UPLOAD_ROOT,
                          os.path.join(os.path.abspath("."), "UPLOADS"))
 
+    def test_no_upload_disables_uploads_folder(self):
+        self.run_main(["--share", "Photos=%s" % self.root, "--log", "none",
+                       "--no-upload"])
+        self.assertIsNone(state.UPLOAD_ROOT)
+        self.assertNotIn(state.UPLOAD_SHARE_NAME, state.SHARES)
+        self.assertFalse(os.path.exists(
+            os.path.join(os.path.abspath(self.root), "UPLOADS")))
+
 
 class BindTests(MainCase):
     def test_the_host_and_port_it_binds(self):

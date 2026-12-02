@@ -67,9 +67,10 @@ TUNNEL_PROVIDERS = (
 DEFAULT_FOLDER = "D:\\Downloads"
 
 DEFAULT_CONFIG = {
-    "shares": [],             # [{"name": ..., "path": ...}, ...]
+    "shares": [],             # [{"name": ..., "path": ..., "enabled": True}, ...]
     "folder": None,           # older single-folder config, merged into shares
     "upload_folder": None,    # uploads land here (default: first share/UPLOADS)
+    "upload_enabled": True,
     "host": "0.0.0.0",
     "port": 8999,
     "autostart": False,
@@ -137,9 +138,10 @@ Qt = QtCore.Qt
 # --------------------------------------------------------------------------
 
 def normalize_shares(shares, fallback_path=None):
-    """Clean a [{name, path}] list: names unique, paths never empty."""
+    """Clean a [{name, path, enabled}] list: names unique, paths never empty."""
     out, seen = [], set()
     for item in (shares or []):
+        enabled = True
         if isinstance(item, str):
             name, sep, path = item.partition("=")
             if not sep:
@@ -147,6 +149,8 @@ def normalize_shares(shares, fallback_path=None):
         else:
             name = str((item or {}).get("name") or "")
             path = str((item or {}).get("path") or "")
+            if item is not None and "enabled" in item:
+                enabled = bool(item.get("enabled"))
         name, path = name.strip(), path.strip().strip('"')
         if not path:
             continue
@@ -158,11 +162,19 @@ def normalize_shares(shares, fallback_path=None):
             name = "%s%d" % (base, count)
             count += 1
         seen.add(name.lower())
-        out.append({"name": name, "path": path})
+        entry = {"name": name, "path": path}
+        if not enabled:
+            entry["enabled"] = False
+        out.append(entry)
     if not out and fallback_path:
         name = os.path.basename(fallback_path.rstrip("\\/")) or "folder"
         out.append({"name": name, "path": fallback_path})
     return out
+
+
+def enabled_shares(cfg):
+    """Return only shares that are enabled."""
+    return [s for s in (cfg.get("shares") or []) if s.get("enabled", True)]
 
 
 def load_config():
@@ -198,8 +210,8 @@ def save_config(cfg):
 
 
 def default_upload_folder(cfg):
-    """Uploads default to the first served folder's UPLOADS subfolder."""
-    for share in (cfg.get("shares") or []):
+    """Uploads default to the first enabled served folder's UPLOADS subfolder."""
+    for share in (enabled_shares(cfg) or cfg.get("shares") or []):
         path = (share.get("path") or "").strip().strip('"')
         if path:
             return os.path.join(path.rstrip("\\/"), "UPLOADS")
@@ -207,7 +219,9 @@ def default_upload_folder(cfg):
 
 
 def upload_folder(cfg):
-    """The folder uploads land in: the preference, or its default."""
+    """The folder uploads land in: the preference, or its default (None if disabled)."""
+    if not cfg.get("upload_enabled", True):
+        return None
     chosen = (cfg.get("upload_folder") or "").strip().strip('"')
     return chosen or default_upload_folder(cfg)
 
@@ -346,7 +360,7 @@ def set_autostart(enabled, config, parent=None):
     if not os.path.isfile(pythonw):
         pythonw = sys.executable
     args = ' '.join('--share "%s=%s"' % (share["name"], share["path"])
-                    for share in config.get("shares") or [])
+                    for share in enabled_shares(config))
     args += ' --host %s --port %s' % (config["host"], config["port"])
     script = (
         "$ErrorActionPreference = 'Stop'; "
@@ -412,7 +426,8 @@ class PreferencesDialog(QDialog):
         picker.setContentsMargins(0, 0, 0, 0)
         self.picker = picker
         for share in config["shares"]:
-            picker.addLayout(self._share_row(share["name"], share["path"]))
+            picker.addLayout(self._share_row(
+                share["name"], share["path"], share.get("enabled", True)))
         picker.addStretch(1)
 
         add_row = QPushButton("Add folder")
@@ -439,6 +454,11 @@ class PreferencesDialog(QDialog):
 
         # one uploads folder for the whole app; the browser shows it as an
         # "Uploads" tile on the home page, never as a served folder
+        upload_on = bool(config.get("upload_enabled", True))
+        self.upload_enabled_box = QCheckBox("Enable uploads")
+        self.upload_enabled_box.setChecked(upload_on)
+        form.addRow("", self.upload_enabled_box)
+
         self.upload_edit = QLineEdit(
             config.get("upload_folder") or default_upload_folder(config) or "")
         self.upload_edit.setPlaceholderText(
@@ -447,6 +467,11 @@ class PreferencesDialog(QDialog):
         upload_browse = QPushButton("Browse...")
         upload_browse.setFixedHeight(self.ROW_HEIGHT)
         upload_browse.clicked.connect(lambda: self.browse(self.upload_edit))
+        self.upload_edit.setEnabled(upload_on)
+        upload_browse.setEnabled(upload_on)
+        self.upload_enabled_box.toggled.connect(
+            lambda on: (self.upload_edit.setEnabled(on),
+                        upload_browse.setEnabled(on)))
         upload_row = QHBoxLayout()
         upload_row.setSpacing(6)
         upload_row.setContentsMargins(0, 0, 0, 0)
@@ -473,10 +498,13 @@ class PreferencesDialog(QDialog):
         path = path.strip().strip('"').rstrip("\\/")
         return os.path.basename(path) or path
 
-    def _share_row(self, name="", path=""):
+    def _share_row(self, name="", path="", enabled=True):
         row = QHBoxLayout()
         row.setSpacing(6)
         row.setContentsMargins(0, 0, 0, 0)
+        enabled_box = QCheckBox()
+        enabled_box.setChecked(bool(enabled))
+        enabled_box.setToolTip("Enable or disable serving this folder")
         name_edit = QLineEdit(name)
         name_edit.setPlaceholderText("Name (shown in the breadcrumb)")
         name_edit.setMaximumWidth(180)
@@ -494,12 +522,13 @@ class PreferencesDialog(QDialog):
         remove = QPushButton("Remove")
         remove.setFixedHeight(self.ROW_HEIGHT)
         remove.clicked.connect(lambda: self.remove_row(row, name_edit, path_edit))
+        row.addWidget(enabled_box)
         row.addWidget(name_edit)
         row.addWidget(path_edit, 1)
         row.addWidget(state)
         row.addWidget(browse)
         row.addWidget(remove)
-        self.rows.append((row, name_edit, path_edit, state))
+        self.rows.append((row, name_edit, path_edit, state, enabled_box))
         # a drive that is not connected is kept, only flagged
         path_edit.textChanged.connect(
             lambda: self._row_state(path_edit, state, name_edit))
@@ -551,15 +580,24 @@ class PreferencesDialog(QDialog):
             name_edit.setText(self.folder_name(folder))
 
     def values(self):
+        shares = []
+        for item in self.rows:
+            name_edit, path_edit = item[1], item[2]
+            enabled_box = item[4] if len(item) > 4 else None
+            name = name_edit.text().strip()
+            path = path_edit.text().strip()
+            if name and path:
+                entry = {"name": name, "path": path}
+                if enabled_box is not None and not enabled_box.isChecked():
+                    entry["enabled"] = False
+                shares.append(entry)
+        upload_box = getattr(self, "upload_enabled_box", None)
         return {
-            "shares": [
-                {"name": name_edit.text().strip(),
-                 "path": path_edit.text().strip()}
-                for _, name_edit, path_edit, _state in self.rows
-                if name_edit.text().strip() and path_edit.text().strip()
-            ],
+            "shares": shares,
             "port": int(self.port_spin.value()),
             "upload_folder": self.upload_edit.text().strip(),
+            "upload_enabled": (upload_box.isChecked()
+                               if upload_box is not None else True),
             "autostart": self.autostart_box.isChecked(),
         }
 
@@ -819,7 +857,7 @@ class TrayApp(QSystemTrayIcon):
         state = "running" if self.running else "stopped"
         if self.tunnel_running:
             state += ", PUBLIC"
-        names = ", ".join(share["name"] for share in self.config["shares"]) \
+        names = ", ".join(share["name"] for share in enabled_shares(self.config)) \
             or "(no folders)"
         return "my-ftp %s - %s (port %s)" % (state, names, self.config["port"])
 
@@ -878,8 +916,9 @@ class TrayApp(QSystemTrayIcon):
         if not os.path.isfile(SERVE_PY):
             self.notify("serve.py was not found next to tray.pyw", True)
             return False
-        if not self.config["shares"]:
-            self.notify("Add a folder in Preferences first", True)
+        active_shares = enabled_shares(self.config)
+        if not active_shares:
+            self.notify("Enable at least one folder in Preferences first", True)
             return False
         if self.port_busy():
             # Give a recently stopped server a moment to release the port
@@ -894,11 +933,14 @@ class TrayApp(QSystemTrayIcon):
                             % self.config["port"], True)
                 return False
         cmd = [sys.executable, SERVE_PY]
-        for share in self.config["shares"]:
+        for share in active_shares:
             cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
-        upload = upload_folder(self.config)
-        if upload:
-            cmd += ["--upload", upload]
+        if not self.config.get("upload_enabled", True):
+            cmd += ["--no-upload"]
+        else:
+            upload = upload_folder(self.config)
+            if upload:
+                cmd += ["--upload", upload]
         cmd += ["--host", self.config["host"],
                 "--port", str(self.config["port"])]
         try:
@@ -911,8 +953,7 @@ class TrayApp(QSystemTrayIcon):
             self.proc = None
             return False
         if announce:
-            names = ", ".join("/" + share["name"]
-                              for share in self.config["shares"])
+            names = ", ".join("/" + share["name"] for share in active_shares)
             self.notify("Serving %s on port %d"
                         % (names, self.config["port"]))
         if self.config.get("openOnStart"):
@@ -1140,10 +1181,8 @@ class TrayApp(QSystemTrayIcon):
                 break
             time.sleep(0.05)
         cmd = [sys.executable, os.path.abspath(__file__)]
-        for share in self.config["shares"]:
-            cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
-        # the relaunched tray reloads upload_folder from tray-config.json, so
-        # no --upload here; only start_server talks to serve.py directly
+        # the relaunched tray reloads shares (including disabled ones) and
+        # upload_enabled from tray-config.json; only host/port ride along
         cmd += ["--host", self.config["host"], "--port", str(self.config["port"])]
         try:
             subprocess.Popen(cmd, cwd=SCRIPT_DIR,
@@ -1173,6 +1212,9 @@ class TrayApp(QSystemTrayIcon):
         if not shares:
             warn(None, "Add at least one folder to serve.")
             return
+        if not enabled_shares({"shares": shares}):
+            warn(None, "Enable at least one folder to serve.")
+            return
         names = [s["name"].lower() for s in shares]
         if len(set(names)) != len(names):
             warn(None, "Each served folder needs a unique name.")
@@ -1185,14 +1227,19 @@ class TrayApp(QSystemTrayIcon):
             return
         # A folder that is not there right now (an unplugged drive) is kept
         # and shown as unavailable; it starts working when the drive is back.
-        missing = [s["path"] for s in shares if not os.path.isdir(s["path"])]
-        old = {s["name"] + "=" + s["path"] for s in self.config["shares"]}
-        new_keys = {s["name"] + "=" + s["path"] for s in shares}
+        missing = [s["path"] for s in enabled_shares({"shares": shares})
+                   if not os.path.isdir(s["path"])]
+        old = {(s["name"], s["path"], s.get("enabled", True))
+               for s in self.config["shares"]}
+        new_keys = {(s["name"], s["path"], s.get("enabled", True))
+                    for s in shares}
         changed = old != new_keys or any(
-            new[k] != self.config.get(k) for k in ("port", "upload_folder"))
+            new[k] != self.config.get(k)
+            for k in ("port", "upload_folder", "upload_enabled"))
         self.config["shares"] = shares
         self.config.update({k: new[k] for k in ("port", "autostart",
-                                                "upload_folder")})
+                                                "upload_folder",
+                                                "upload_enabled")})
         if not save_config(self.config):
             self.notify("Could not save tray-config.json", True)
         if new["autostart"] != os.path.exists(startup_lnk()):

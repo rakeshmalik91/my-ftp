@@ -337,7 +337,7 @@ class ListingMixin:
             SORTBOX=sort_box,
             SEARCH=search_box,
             SLIDESHOW=slideshow,
-            UPLOAD="/" + UPLOAD_SHARE_NAME,
+            UPLOAD=("/" + UPLOAD_SHARE_NAME) if state.UPLOAD_ROOT else "",
         )
         page = page.replace("<body>",
                             '<body data-infer-version="%d">' % INFER_VERSION)
@@ -392,6 +392,8 @@ class ListingMixin:
         upload folder. Uploads land here (see _do_post), so it is a destination
         rather than a mounted folder - hence its own group and a send icon
         instead of the drive mark."""
+        if state.UPLOAD_ROOT is None:
+            return ""
         name = UPLOADS_LABEL
         href = "/" + UPLOAD_SHARE_NAME + "/" + qs
         available = state.UPLOAD_ROOT is not None and os.path.isdir(state.UPLOAD_ROOT)
@@ -615,7 +617,7 @@ class FileViewMixin:
             OPEN=open_btn + jpg_btn,
             CRUMBS=crumbs,
             ACTIONS=section_buttons(lan_base=self.lan_base()),
-            UPLOAD="/" + UPLOAD_SHARE_NAME,
+            UPLOAD=("/" + UPLOAD_SHARE_NAME) if state.UPLOAD_ROOT else "",
             MUSICPOP=popup,
             VCLASS=(" pdfview" if kind == "pdf"
                     else (" videoview" if kind == "video"
