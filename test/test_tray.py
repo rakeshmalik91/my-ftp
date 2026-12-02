@@ -34,6 +34,7 @@ class _AnyMeta(type):
 def _any(name):
     """A stand-in widget class: instantiable, every method a no-op."""
     return _AnyMeta(name, (), {
+        "__init__": lambda self, *args, **kwargs: None,
         "__getattr__": lambda self, attr: _ANY_METHOD,
     })
 
@@ -42,6 +43,8 @@ def _ANY(*args, **kwargs):
     return None
 
 
+_ANY.connect = _ANY
+_ANY.timeout = _ANY
 _ANY_METHOD = _ANY
 
 
@@ -93,10 +96,10 @@ def install_fake_qt():
     qt_widgets.QSystemTrayIcon = QSystemTrayIcon
     qt_widgets.QDialog = QDialog
     qt_widgets.QDialogButtonBox = QDialogButtonBox
-    for name in ("QApplication", "QCheckBox", "QFileDialog", "QFormLayout",
-                 "QHBoxLayout", "QLabel", "QLineEdit", "QMenu", "QMessageBox",
-                 "QPushButton", "QScrollArea", "QSpinBox", "QVBoxLayout",
-                 "QWidget", "QFrame"):
+    for name in ("QApplication", "QCheckBox", "QComboBox", "QFileDialog",
+                 "QFormLayout", "QHBoxLayout", "QLabel", "QLineEdit", "QMenu",
+                 "QMessageBox", "QProgressBar", "QPushButton", "QScrollArea",
+                 "QSpinBox", "QVBoxLayout", "QWidget", "QFrame"):
         setattr(qt_widgets, name, _any(name))
 
     binding = types.ModuleType(FAKE_BINDING)
@@ -202,9 +205,22 @@ def app(config=None):
         defaults.update(config)
     instance.config = defaults
     instance.proc = None
+    instance.tunnel_proc = None
+    instance.tunnel_dialog = None
+    instance._tunnel_lock = tray.threading.Lock()
+    instance._tunnel_gen = 0
+    instance._tunnel_thread = None
+    instance.tunnel_provider = "cloudflare"
+    instance.tunnel_state = "idle"
+    instance.tunnel_progress = 0
+    instance.tunnel_url = ""
+    instance.tunnel_error = ""
     instance._last_running = False
+    instance._last_tunnel_running = False
     instance.act_stop = types.SimpleNamespace(
         setEnabled=lambda value: None)
+    instance.act_tunnel = types.SimpleNamespace(
+        setText=lambda value: None)
     instance.notified = []
     instance.notify = lambda text, warning=False: instance.notified.append(
         (text, warning))
@@ -785,6 +801,195 @@ class RunHiddenTests(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             tray.run_hidden([sys.executable, "-c",
                              "import time; time.sleep(5)"], timeout=1)
+
+
+class TunnelTests(unittest.TestCase):
+    def test_extract_tunnel_url_finds_trycloudflare_url(self):
+        line = "2026-12-02T12:00:00Z INF |  https://hello-world-123.trycloudflare.com  |"
+        self.assertEqual(
+            tray.extract_tunnel_url(line),
+            "https://hello-world-123.trycloudflare.com")
+        self.assertIsNone(tray.extract_tunnel_url("INF Starting tunnel"))
+        self.assertIsNone(tray.extract_tunnel_url(""))
+
+    def test_extract_tunnel_url_finds_serveo_url(self):
+        line = "Forwarding HTTP traffic from https://1e83ac8adeb44108-49-37-47-96.serveousercontent.com"
+        self.assertEqual(
+            tray.extract_tunnel_url(line, provider="serveo"),
+            "https://1e83ac8adeb44108-49-37-47-96.serveousercontent.com")
+        self.assertEqual(
+            tray.extract_tunnel_url("Forwarding from https://abc.serveo.net", provider="serveo"),
+            "https://abc.serveo.net")
+        self.assertIsNone(tray.extract_tunnel_url("connecting...", provider="serveo"))
+
+    def test_switch_tunnel_provider_stops_old_and_starts_new(self):
+        instance = app()
+        instance.setToolTip = lambda _: None
+        fake = FakeProc(running=True)
+        instance.tunnel_proc = fake
+        started = []
+        instance.start_tunnel = lambda provider=None: started.append(provider) or True
+        instance.switch_tunnel_provider("serveo")
+        self.assertTrue(fake.terminated)
+        self.assertEqual(instance.tunnel_provider, "serveo")
+        self.assertEqual(started, ["serveo"])
+
+    def test_tray_icon_updates_with_public_badge_when_tunnel_active(self):
+        instance = app()
+        icons = []
+        saved_icon_fn = tray.tray_icon
+        tray.tray_icon = lambda public=False: icons.append(public) or "icon"
+        instance.setIcon = lambda icon: None
+        instance.setToolTip = lambda tip: None
+        try:
+            instance._after_state_change()
+            instance.tunnel_proc = FakeProc(running=True)
+            instance._after_state_change()
+            self.assertIn("PUBLIC", instance._tip())
+        finally:
+            tray.tray_icon = saved_icon_fn
+        self.assertEqual(icons, [False, True])
+
+    def test_download_url_matches_platform(self):
+        url = tray.cloudflared_download_url()
+        self.assertTrue(url.startswith("https://github.com/cloudflare/cloudflared/"))
+        self.assertIn("cloudflared-", url)
+
+    def test_find_cloudflared_checks_bin_dir(self):
+        tmp = tempfile.mkdtemp(prefix="myftp-cf-")
+        saved_which = tray.shutil.which
+        saved_dir = tray.TUNNEL_BIN_DIR
+        try:
+            tray.shutil.which = lambda _: None
+            tray.TUNNEL_BIN_DIR = tmp
+            self.assertIsNone(tray.find_cloudflared())
+            exe = os.path.join(tmp, tray.cloudflared_exe_name())
+            with open(exe, "wb") as f:
+                f.write(b"fake")
+            self.assertEqual(tray.find_cloudflared(), exe)
+        finally:
+            tray.shutil.which = saved_which
+            tray.TUNNEL_BIN_DIR = saved_dir
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_stop_tunnel_terminates_proc_and_resets_state(self):
+        instance = app()
+        instance.setToolTip = lambda _: None
+        fake = FakeProc(running=True)
+        instance.tunnel_proc = fake
+        instance._set_tunnel_state(
+            state="active", progress=100,
+            url="https://abc-xyz.trycloudflare.com")
+        instance.stop_tunnel(announce=True)
+        self.assertTrue(fake.terminated)
+        self.assertIsNone(instance.tunnel_proc)
+        snap = instance.tunnel_snapshot()
+        self.assertEqual(snap["state"], "stopped")
+        self.assertEqual(snap["url"], "")
+        self.assertEqual(snap["progress"], 0)
+        self.assertEqual(instance.notified, [("Public tunnel stopped", False)])
+
+    def test_stop_server_also_stops_running_tunnel(self):
+        instance = app()
+        instance.setToolTip = lambda _: None
+        fake_srv = FakeProc(running=True)
+        fake_tun = FakeProc(running=True)
+        instance.proc = fake_srv
+        instance.tunnel_proc = fake_tun
+        instance.stop_server(announce=False)
+        self.assertTrue(fake_srv.terminated)
+        self.assertTrue(fake_tun.terminated)
+        self.assertIsNone(instance.tunnel_proc)
+
+    def test_tunnel_dialog_sync_ui_and_copy(self):
+        instance = app()
+        dlg = tray.TunnelDialog(instance)
+        # Replace fake widgets with stateful stubs for verification
+        status_text = []
+        prog_state = {}
+        copied_texts = []
+        dlg.status_label = types.SimpleNamespace(
+            setText=lambda t: status_text.append(t))
+        dlg.progress = types.SimpleNamespace(
+            setRange=lambda a, b: prog_state.update({"range": (a, b)}),
+            setValue=lambda v: prog_state.update({"value": v}))
+        dlg.url_edit = FakeEdit("")
+        copy_state = {"enabled": False, "text": "Copy"}
+        dlg.copy_btn = types.SimpleNamespace(
+            setEnabled=lambda v: copy_state.update({"enabled": v}),
+            setText=lambda t: copy_state.update({"text": t}))
+        stop_state = {"enabled": False}
+        dlg.stop_btn = types.SimpleNamespace(
+            setEnabled=lambda v: stop_state.update({"enabled": v}))
+
+        instance._set_tunnel_state(
+            state="active", progress=100,
+            url="https://demo-site.trycloudflare.com")
+        dlg.sync_ui()
+        self.assertEqual(prog_state, {"range": (0, 100), "value": 100})
+        self.assertEqual(dlg.url_edit.text(), "https://demo-site.trycloudflare.com")
+        self.assertTrue(copy_state["enabled"])
+        self.assertTrue(stop_state["enabled"])
+
+        saved_app = tray.QApplication
+        tray.QApplication = _any("QApplication")
+        tray.QApplication.clipboard = staticmethod(
+            lambda: types.SimpleNamespace(setText=lambda t: copied_texts.append(t)))
+        try:
+            dlg._copy_url()
+        finally:
+            tray.QApplication = saved_app
+        self.assertEqual(copied_texts, ["https://demo-site.trycloudflare.com"])
+        self.assertEqual(copy_state["text"], "Copied!")
+
+    def test_tunnel_dialog_sync_ui_all_states(self):
+        instance = app()
+        dlg = tray.TunnelDialog(instance)
+        status_text = []
+        prog_state = {}
+        dlg.status_label = types.SimpleNamespace(
+            setText=lambda t: status_text.append(t))
+        dlg.progress = types.SimpleNamespace(
+            setRange=lambda a, b: prog_state.update({"range": (a, b)}),
+            setValue=lambda v: prog_state.update({"value": v}))
+        dlg.url_edit = FakeEdit("")
+        copy_state = {"enabled": False}
+        dlg.copy_btn = types.SimpleNamespace(
+            setEnabled=lambda v: copy_state.update({"enabled": v}),
+            setText=lambda t: None)
+        stop_state = {"enabled": False}
+        dlg.stop_btn = types.SimpleNamespace(
+            setEnabled=lambda v: stop_state.update({"enabled": v}))
+
+        instance._set_tunnel_state(state="downloading", progress=45, url="", error="")
+        dlg.sync_ui()
+        self.assertIn("45%", status_text[-1])
+        self.assertEqual(prog_state, {"range": (0, 100), "value": 45})
+        self.assertFalse(copy_state["enabled"])
+        self.assertTrue(stop_state["enabled"])
+
+        instance._set_tunnel_state(state="connecting", progress=-1, url="", error="")
+        dlg.sync_ui()
+        self.assertEqual(prog_state["range"], (0, 0))
+        self.assertTrue(stop_state["enabled"])
+
+        instance._set_tunnel_state(state="error", progress=0, url="", error="boom")
+        dlg.sync_ui()
+        self.assertIn("boom", status_text[-1])
+        self.assertFalse(stop_state["enabled"])
+
+        instance._set_tunnel_state(state="stopped", progress=0, url="", error="")
+        dlg.sync_ui()
+        self.assertEqual(status_text[-1], "Tunnel stopped.")
+        self.assertFalse(stop_state["enabled"])
+
+    def test_show_tunnel_requires_running_server(self):
+        instance = app()
+        instance.start_server = lambda announce=True: False
+        started = []
+        instance.start_tunnel = lambda provider=None: started.append(provider)
+        instance.show_tunnel()
+        self.assertEqual(started, [])
 
 
 if __name__ == "__main__":
