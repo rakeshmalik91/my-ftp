@@ -18,6 +18,8 @@
   var leftHint = null, rightHint = null;
   var tapTimer = null, tapRatio = -1, tapAt = 0;
   var unlock = null;
+  var hadMetadata = false, lastSeekAt = 0, seekRetries = 0, pendingResume = null;
+  var seeking = false, retryTimer = 0, stallTimer = 0, converting = false;
 
   /* The player is a fixed 80% of the *visible* screen. On a phone that area
      shrinks as toolbars appear, and dvh units do not track it live, so the box
@@ -85,17 +87,35 @@
   }
 
   function toggle() {
-    if (video.paused) { var p = video.play(); if (p && p.catch) p.catch(function () {}); }
-    else video.pause();
+    if (video.paused) {
+      var p = video.play();
+      if (p && p.catch) p.catch(function () {});
+      flashPlayHint(true);
+    } else {
+      video.pause();
+      flashPlayHint(false);
+    }
   }
 
-  function seekFromEvent(e) {
+  function seekPctFromEvent(e) {
     var rect = ui.seek.getBoundingClientRect();
-    var pct = (e.clientX - rect.left) / rect.width;
-    seekTo(pct * duration());
+    return Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+  }
+  function previewSeek(e) {
+    var pct = seekPctFromEvent(e);
+    var d = duration();
+    if (ui.played) ui.played.style.width = (pct * 100) + "%";
+    if (ui.handle) ui.handle.style.left = (pct * 100) + "%";
+    if (ui.cur && d > 0) ui.cur.textContent = fmt(pct * d);
+  }
+  function seekFromEvent(e) {
+    seekTo(seekPctFromEvent(e) * duration());
   }
   function seekTo(t) {
     t = Math.max(0, Math.min(duration() - 0.25, t));
+    lastSeekAt = t;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+    if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
     if (transcoding) {
       // the transcode stream cannot be seeked in place: restart from the point
       offset = t;
@@ -172,6 +192,7 @@
   /* ---- transcode fallback ------------------------------------------- */
 
   function loadSource(url, isTranscode) {
+    src = url;
     transcoding = !!isTranscode;
     wrap.classList.toggle("transcoding", transcoding);
     video.src = url;
@@ -209,22 +230,27 @@
       var pct = info && typeof info.progress === "number"
         ? Math.round(info.progress * 100) : 0;
       show("Preparing a playable copy, " + pct + "%");
-      await new Promise(function (r) { setTimeout(r, 2000); });
+      await new Promise(function (r) { setTimeout(r, 500); });
     }
     show("Timed out while preparing the video.");
     return null;
   }
 
-  async function startConvertedPlayback() {
+  async function startConvertedPlayback(resumeAt) {
+    if (converting) return;
+    converting = true;
+    if (typeof resumeAt === "number") pendingResume = resumeAt;
     var ok = await prepareConverted();
+    converting = false;
     if (closed) return;                     // the page is gone by now
     if (ok) {
       transcoding = false;                 // a normal, seekable file now
-      wrap.classList.remove("transcoding");
+      wrap.classList.remove("transcoding", "error");
       loadSource(ok, false);
       show("Playing (converted copy)");
       return;
     }
+    pendingResume = null;
     // fall back to the original so devices that can play it still do
     loadSource(nativeSrc || src, false);
   }
@@ -305,6 +331,10 @@
     startConverted = !!window.VP_CONVERTED;
     cues = []; subsOn = false; offset = 0;
     tapTimer = null; tapRatio = -1; tapAt = 0;
+    hadMetadata = false; lastSeekAt = 0; seekRetries = 0; pendingResume = null;
+    seeking = false; converting = false;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+    if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
 
     ui = {
       play: document.getElementById("vp-play"),
@@ -344,19 +374,34 @@
     ui.bigplay && (ui.bigplay.onclick = toggle);
 
     video.onplay = function () {
-      setPlaying(true); flashPlayHint(true);
+      setPlaying(true);
       if (ui.bigplay) ui.bigplay.hidden = true;
       disarmAutoplay();
     };
-    video.onpause = function () { setPlaying(false); flashPlayHint(false); };
+    video.onpause = function () {
+      setPlaying(false);
+    };
     video.onended = function () { setPlaying(false); reveal(); };
     video.onwaiting = function () { wrap.classList.add("waiting"); };
     video.onplaying = function () {
+      seekRetries = 0;
+      if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
       wrap.classList.remove("waiting", "error");
       show(transcoding ? "Playing (converted with ffmpeg)" : "");
     };
-    video.oncanplay = function () { wrap.classList.remove("waiting"); };
+    video.oncanplay = function () {
+      seekRetries = 0;
+      if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
+      wrap.classList.remove("waiting");
+      if (ui.status && ui.status.textContent === "Buffering...") show("");
+    };
+    video.onseeked = function () {
+      if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
+      wrap.classList.remove("waiting");
+      if (ui.status && ui.status.textContent === "Buffering...") show("");
+    };
     video.ontimeupdate = function () {
+      if (seeking || pendingResume !== null) return;
       var d = duration(), pos = position();
       if (ui.cur) ui.cur.textContent = fmt(pos);
       if (ui.dur && d && isFinite(d)) ui.dur.textContent = fmt(d);
@@ -378,34 +423,97 @@
       } catch (e) { /* ignore */ }
     };
     video.onloadedmetadata = function () {
+      hadMetadata = true;
       var d = duration();
       if (ui.dur) ui.dur.textContent = (d && isFinite(d)) ? fmt(d) : "live";
       if (ui.volume) ui.volume.value = String(video.muted ? 0 : video.volume);
       updateMute();
+      if (pendingResume !== null) {
+        var resumeAt = pendingResume;
+        pendingResume = null;
+        video.currentTime = Math.max(0, resumeAt - offset);
+        var attempt = video.play();
+        if (attempt && attempt.catch) attempt.catch(function () {});
+      }
     };
     video.onerror = function () {
       wrap.classList.remove("waiting");
-      wrap.classList.add("error");
       if (ui.bigplay) ui.bigplay.hidden = true;
       // A converted stream can still fail (ffmpeg missing, exotic input):
       // fall back to the original file so a device that can play it does.
       if (transcoding && nativeSrc && nativeSrc !== src) {
+        wrap.classList.add("error");
         loadSource(nativeSrc, false);
         show("Converted playback failed, trying the original file...");
         return;
       }
-      show("This browser cannot play the file.");
+      var code = video.error ? video.error.code : 0;
+      var detail = video.error && video.error.message ? video.error.message : "";
+      if (hadMetadata && seekRetries < 1 && (code === 2 || code === 3)) {
+        seekRetries += 1;
+        var baseAt = lastSeekAt || position();
+        // On a decode error at an unbuffered seek point (e.g. misaligned audio
+        // packet), nudge forward past the bad frame so the next keyframe decodes.
+        var targetAt = code === 3
+          ? Math.min(Math.max(0, duration() - 0.5), baseAt + 5)
+          : baseAt;
+        lastSeekAt = targetAt;
+        pendingResume = targetAt;
+        wrap.classList.remove("error");
+        wrap.classList.add("waiting");
+        show("Buffering...");
+        if (retryTimer) clearTimeout(retryTimer);
+        if (stallTimer) clearTimeout(stallTimer);
+        retryTimer = setTimeout(function () {
+          retryTimer = 0;
+          if (!mounted || closed || !video) return;
+          video.src = src;
+          video.load();
+          stallTimer = setTimeout(function () {
+            stallTimer = 0;
+            if (!mounted || closed || !video) return;
+            if (code === 3 && transcodeUrl && !transcoding) {
+              startConvertedPlayback(baseAt);
+            } else {
+              wrap.classList.remove("waiting");
+              wrap.classList.add("error");
+              show("Buffering timed out while seeking.");
+            }
+          }, 2000);
+        }, 400);
+        return;
+      }
+      if (hadMetadata && code === 3 && transcodeUrl && !transcoding) {
+        wrap.classList.remove("error");
+        wrap.classList.add("waiting");
+        startConvertedPlayback(lastSeekAt || position());
+        return;
+      }
+      wrap.classList.add("error");
+      if (code === 2) {
+        show("Network error while loading video.");
+      } else if (code === 3) {
+        show("Decode error" + (detail ? ": " + detail : " while playing video."));
+      } else {
+        show("This browser cannot play the file.");
+      }
     };
     video.onloadstart = function () { wrap.classList.add("waiting"); };
     video.onclick = onVideoClick;
 
     if (ui.seek) {
-      var dragging = false;
       ui.seek.onpointerdown = function (e) {
-        dragging = true; ui.seek.setPointerCapture(e.pointerId); seekFromEvent(e);
+        seeking = true;
+        if (ui.seek.setPointerCapture) ui.seek.setPointerCapture(e.pointerId);
+        previewSeek(e);
       };
-      ui.seek.onpointermove = function (e) { if (dragging) seekFromEvent(e); };
-      ui.seek.onpointerup = function () { dragging = false; };
+      ui.seek.onpointermove = function (e) { if (seeking) previewSeek(e); };
+      ui.seek.onpointerup = function (e) {
+        if (!seeking) return;
+        seeking = false;
+        seekFromEvent(e);
+      };
+      ui.seek.onpointercancel = function () { seeking = false; };
     }
     if (ui.volume) ui.volume.oninput = function () {
       video.volume = parseFloat(ui.volume.value);
@@ -513,12 +621,17 @@
     mounted = false;
     disarmAutoplay();
     clearTimeout(hideTimer);
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+    if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
+    pendingResume = null;
+    seeking = false;
+    converting = false;
     if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
     if (leftHint && leftHint.parentNode) leftHint.parentNode.removeChild(leftHint);
     if (rightHint && rightHint.parentNode) rightHint.parentNode.removeChild(rightHint);
     if (video) {
       video.onplay = video.onpause = video.onended = video.onwaiting = null;
-      video.onplaying = video.oncanplay = video.ontimeupdate = null;
+      video.onplaying = video.oncanplay = video.onseeked = video.ontimeupdate = null;
       video.onprogress = video.onloadedmetadata = video.onerror = null;
       video.onloadstart = video.onclick = null;
       try { video.pause(); } catch (e) {}

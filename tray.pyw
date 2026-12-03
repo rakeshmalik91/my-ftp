@@ -654,7 +654,7 @@ class TunnelDialog(QDialog):
     def __init__(self, tray_app, parent=None):
         super().__init__(parent)
         self.tray = tray_app
-        self.setWindowTitle("myFTP - Public Tunnel")
+        self.setWindowTitle("Public Tunnel")
         self.setWindowIcon(tray_icon())
         self.setMinimumWidth(480)
 
@@ -676,6 +676,7 @@ class TunnelDialog(QDialog):
 
         self.status_label = QLabel("Starting tunnel...")
         self.status_label.setWordWrap(True)
+        self._last_status = ""
         layout.addWidget(self.status_label)
 
         self.progress = QProgressBar()
@@ -749,22 +750,26 @@ class TunnelDialog(QDialog):
 
         if st == "downloading":
             if prog >= 0:
-                self.status_label.setText(
-                    "Downloading %s (%d%%)..." % (bin_name, prog))
+                status_text = "Downloading %s (%d%%)..." % (bin_name, prog)
             else:
-                self.status_label.setText("Downloading %s..." % bin_name)
+                status_text = "Downloading %s..." % bin_name
         elif st == "connecting":
-            self.status_label.setText("Starting %s tunnel..." % prov_name)
+            status_text = "Starting %s tunnel..." % prov_name
         elif st == "active":
-            self.status_label.setText(
+            status_text = (
                 "%s tunnel is active. Anyone with this temporary URL can "
                 "access your shared folders:" % prov_name)
         elif st == "error":
-            self.status_label.setText("Tunnel failed: %s" % (err or "unknown error"))
+            status_text = "Tunnel failed: %s" % (err or "unknown error")
         elif st == "stopped":
-            self.status_label.setText("Tunnel stopped.")
+            status_text = "Tunnel stopped."
         else:
-            self.status_label.setText("Ready.")
+            status_text = "Ready."
+
+        if status_text != getattr(self, "_last_status", None):
+            self._last_status = status_text
+            self.status_label.setText(status_text)
+            self.adjustSize()
 
         if prog < 0:
             self.progress.setRange(0, 0)

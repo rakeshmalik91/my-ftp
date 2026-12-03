@@ -33,7 +33,7 @@ function playerPage() {
   video.canPlayType = function () { return ""; };
   wrap.appendChild(video);
   ["vp-prev", "vp-next", "vp-arrow-prev", "vp-arrow-next",
-   "vp-play", "vp-bigplay"].forEach(function (id) {
+   "vp-play", "vp-bigplay", "vp-status"].forEach(function (id) {
     wrap.appendChild(doc.createElement("button")).id = id;
   });
   doc.appendChild(wrap);
@@ -112,4 +112,40 @@ assert.equal(alone.doc.getElementById("vp-arrow-next").hidden, true,
              "a single video has nowhere to go");
 console.log("ok 3  a lone video shows no arrows");
 
-console.log("\nclient: video player arrows - all assertions passed");
+/* transient network error after metadata retries at seeked position */
+async function testSeekRetry() {
+  const retry = boot("?" + SORTED, {index: 0, videos: [{name: "solo.mp4", href: "/Videos/solo.mp4"}]});
+  retry.view.mount();
+  const rv = retry.doc.getElementById("vp-video");
+  let loads = 0;
+  rv.load = function () { loads += 1; };
+  rv.duration = 6000;
+  rv.onloadedmetadata();
+  rv.currentTime = 3216;
+  rv.error = {code: 2};
+  rv.onerror();
+  assert.equal(retry.doc.getElementById("vp-status").textContent, "Buffering...");
+  await new Promise((r) => setTimeout(r, 450));
+  assert.equal(loads, 1, "network error after metadata reloads the stream");
+  rv.onloadedmetadata();
+  assert.equal(rv.currentTime, 3216, "retry seeks back to the target timestamp");
+  console.log("ok 4  transient seek error retries at the target timestamp");
+
+  /* decode error after metadata nudges forward and retries; exhausted retries show decode message */
+  rv.onplaying();
+  rv.currentTime = 3216;
+  rv.error = {code: 3, message: "CHUNK_DEMUXER_ERROR"};
+  rv.onerror();
+  assert.equal(retry.doc.getElementById("vp-status").textContent, "Buffering...");
+  await new Promise((r) => setTimeout(r, 450));
+  rv.onloadedmetadata();
+  assert.equal(rv.currentTime, 3221, "decode error nudges forward past the bad packet");
+  rv.error = {code: 3, message: "CHUNK_DEMUXER_ERROR"};
+  rv.onerror();
+  assert.ok(retry.doc.getElementById("vp-status").textContent.includes("Decode error"));
+  retry.view.unmount();
+  console.log("ok 5  decode error nudges forward and surfaces message if retries exhaust");
+
+  console.log("\nclient: video player arrows - all assertions passed");
+}
+testSeekRetry();
