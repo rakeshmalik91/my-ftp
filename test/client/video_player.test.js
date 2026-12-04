@@ -33,7 +33,7 @@ function playerPage() {
   video.canPlayType = function () { return ""; };
   wrap.appendChild(video);
   ["vp-prev", "vp-next", "vp-arrow-prev", "vp-arrow-next",
-   "vp-play", "vp-bigplay", "vp-status"].forEach(function (id) {
+   "vp-play", "vp-back10", "vp-fwd10", "vp-bigplay", "vp-status"].forEach(function (id) {
     wrap.appendChild(doc.createElement("button")).id = id;
   });
   doc.appendChild(wrap);
@@ -145,6 +145,24 @@ async function testSeekRetry() {
   assert.ok(retry.doc.getElementById("vp-status").textContent.includes("Decode error"));
   retry.view.unmount();
   console.log("ok 5  decode error nudges forward and surfaces message if retries exhaust");
+
+  /* fullscreen keeps 100% size and supports -10s/+10s buttons */
+  const fs = boot("?" + SORTED, {index: 0, videos: [{name: "solo.mp4", href: "/Videos/solo.mp4"}]});
+  fs.view.mount();
+  const fv = fs.doc.getElementById("vp-video");
+  const fw = fs.doc.getElementById("vplayer");
+  fv.duration = 200;
+  fv.currentTime = 50;
+  fs.doc.fullscreenElement = fw;
+  fs.doc.dispatchEvent({type: "fullscreenchange"});
+  assert.equal(fw.style.width, "", "fullscreen clears inline 80% width");
+  fs.doc.getElementById("vp-fwd10").onclick();
+  assert.equal(fv.currentTime, 60, "+10s button seeks forward 10s in fullscreen");
+  fs.doc.getElementById("vp-back10").onclick();
+  assert.equal(fv.currentTime, 50, "-10s button seeks back 10s in fullscreen");
+  fs.doc.fullscreenElement = null;
+  fs.view.unmount();
+  console.log("ok 6  fullscreen sizing and +/-10s controls work");
 
   console.log("\nclient: video player arrows - all assertions passed");
 }

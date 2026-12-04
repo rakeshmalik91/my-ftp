@@ -28,6 +28,11 @@
      browser chrome. */
   function fitVideo() {
     if (!mounted || !wrap) return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      wrap.style.width = "";
+      wrap.style.height = "";
+      return;
+    }
     var vv = window.visualViewport;
     var vw = vv ? vv.width : window.innerWidth;
     var vh = vv ? (vv.height + (vv.offsetTop || 0)) : window.innerHeight;
@@ -338,6 +343,8 @@
 
     ui = {
       play: document.getElementById("vp-play"),
+      back10: document.getElementById("vp-back10"),
+      fwd10: document.getElementById("vp-fwd10"),
       prev: document.getElementById("vp-prev"),
       next: document.getElementById("vp-next"),
       arrowPrev: document.getElementById("vp-arrow-prev"),
@@ -372,6 +379,8 @@
 
     ui.play && (ui.play.onclick = toggle);
     ui.bigplay && (ui.bigplay.onclick = toggle);
+    ui.back10 && (ui.back10.onclick = function () { seekBy(-10); });
+    ui.fwd10 && (ui.fwd10.onclick = function () { seekBy(10); });
 
     video.onplay = function () {
       setPlaying(true);
@@ -525,6 +534,7 @@
     });
     if (ui.speed) ui.speed.onchange = function () {
       video.playbackRate = parseFloat(ui.speed.value);
+      if (ui.speed.blur) ui.speed.blur();
     };
     ui.cc && (ui.cc.onclick = function () {
       if (!cues.length) return;
@@ -655,8 +665,8 @@
       case " ": case "k": e.preventDefault(); toggle(); break;
       case "p": e.preventDefault(); stepVideo(-1); break;
       case "n": e.preventDefault(); stepVideo(1); break;
-      case "ArrowLeft": e.preventDefault(); seekTo(position() - 10); break;
-      case "ArrowRight": e.preventDefault(); seekTo(position() + 10); break;
+      case "ArrowLeft": e.preventDefault(); seekBy(-10); break;
+      case "ArrowRight": e.preventDefault(); seekBy(10); break;
       case "j": seekTo(position() - 30); break;
       case "l": seekTo(position() + 30); break;
       case "ArrowUp": e.preventDefault(); video.volume = Math.min(1, video.volume + 0.05); break;
@@ -674,6 +684,8 @@
   /* the player's box is a fixed 80% of the screen; re-measure it when the
      visible area changes - window resize and a phone's dynamic toolbars */
   window.addEventListener("resize", function () { if (mounted) fitVideo(); });
+  document.addEventListener("fullscreenchange", function () { if (mounted) fitVideo(); });
+  document.addEventListener("webkitfullscreenchange", function () { if (mounted) fitVideo(); });
   if (window.visualViewport && window.visualViewport.addEventListener) {
     window.visualViewport.addEventListener("resize", function () {
       if (mounted) fitVideo();
