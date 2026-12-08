@@ -260,6 +260,51 @@ function boot(base, location) {
     console.log("ok 11  without a clipboard API the fallback still copies");
   }
 
+  /* refresh button navigates via MYFTP.navigate or falls back to reload */
+  {
+    const doc = page();
+    const rbtn = doc.createElement("button");
+    rbtn.id = "refresh-btn";
+    doc.appendChild(rbtn);
+    const navs = [];
+    const env = dom.install({
+      document: doc,
+      location: {pathname: "/Pics/", search: "?q=cat", hash: "#top",
+                 href: "http://127.0.0.1:8999/Pics/?q=cat#top", hostname: "127.0.0.1"},
+      navigator: {userAgent: "Mozilla/5.0 (Windows NT 10.0)"},
+    });
+    env.window.MYFTP = {
+      navigate: function (url, opts) { navs.push({url: url, opts: opts}); }
+    };
+    Object.defineProperty(globalThis, "document", {value: doc, configurable: true});
+    new Function(SOURCE)();
+    assert.equal(doc.documentElement.classList.contains("is-ios"), false,
+                 "non-iOS does not get is-ios class");
+    doc.dispatchEvent({type: "click", target: rbtn});
+    assert.deepEqual(navs, [{url: "/Pics/?q=cat#top",
+                             opts: {push: false, replace: true}}]);
+    console.log("ok 12  refresh button reloads current view via SPA router");
+  }
+
+  /* iPadOS / iOS adds is-ios class on html for the top header extension */
+  {
+    const doc = page();
+    const env = dom.install({
+      document: doc,
+      location: {pathname: "/", search: "", hash: "", hostname: "127.0.0.1"},
+      navigator: {
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        platform: "MacIntel",
+        maxTouchPoints: 5,
+      },
+    });
+    Object.defineProperty(globalThis, "document", {value: doc, configurable: true});
+    new Function(SOURCE)();
+    assert.equal(doc.documentElement.classList.contains("is-ios"), true,
+                 "iPadOS gets is-ios class for top header extension");
+    console.log("ok 13  iOS/iPadOS adds is-ios class on documentElement");
+  }
+
   console.log("\nclient: header menu and share - all assertions passed");
 })().catch(error => {
   console.error(error);

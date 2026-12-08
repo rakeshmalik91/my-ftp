@@ -9,6 +9,9 @@
 
    /* the header stays put while the page scrolls */
    .topbar{position:sticky;top:0;z-index:20}
+   /* iOS / iPadOS adds a top blur/status region; extend the header above its
+      content so controls stay clear of it on iOS devices only */
+   html.is-ios .topbar{padding-top:calc(8px + max(44px, env(safe-area-inset-top, 0px)))}
    .btn-text{display:none}
  .spacer{flex:1 1 auto}
  /* "URL copied" toast (touch devices cannot see title tooltips); the
@@ -80,9 +83,9 @@
        and the auto margin right-aligns that row */
     .spacer{flex:1 1 100%}
     .header-quick{margin-left:auto}
-    /* a page without the search box right-aligns its menu button alone, so it
-       sits above its dropdown instead of on the far left */
-    .topbar.filepage .hamburger{margin-left:auto}
+    /* a page without the search box right-aligns its refresh + menu buttons */
+    .topbar.filepage .refresh-btn{margin-left:auto}
+    .topbar.filepage .hamburger{margin-left:0}
    }
  /* breadcrumbs (folder and file pages) */
  .crumb{color:var(--link);text-decoration:none;border:1px solid #2b3240;

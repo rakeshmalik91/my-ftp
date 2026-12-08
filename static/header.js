@@ -10,6 +10,15 @@
 
   function byId(id) { return document.getElementById(id); }
 
+  var ua = (navigator && navigator.userAgent) || "";
+  var plat = (navigator && navigator.platform) || "";
+  var isIOS = /iPad|iPhone|iPod/.test(ua)
+    || ((plat === "MacIntel" || /Macintosh/.test(ua))
+        && (navigator.maxTouchPoints || 0) > 1);
+  if (isIOS && document.documentElement && document.documentElement.classList) {
+    document.documentElement.classList.add("is-ios");
+  }
+
   function closeMenu() {
     var actions = byId("header-actions");
     if (actions) actions.classList.remove("open");
@@ -44,6 +53,19 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closeMenu();
+  });
+
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    var refreshBtn = t && t.closest ? t.closest("#refresh-btn") : null;
+    if (!refreshBtn) return;
+    if (window.MYFTP && typeof window.MYFTP.navigate === "function") {
+      window.MYFTP.navigate(
+        location.pathname + location.search + location.hash,
+        { push: false, replace: true });
+    } else if (location && typeof location.reload === "function") {
+      location.reload();
+    }
   });
 
   /* Share copies the current URL, rewrapped to the LAN address so it opens on
