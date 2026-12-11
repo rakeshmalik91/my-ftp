@@ -47,9 +47,9 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
 
 ## Screenshots
 
-| ss1                                                | ss2                                                | ss3                                                | ss4                                                | ss5                                                |
-| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------|
-| <img src="assets/screenshots/ss1.jpg" width="220"> | <img src="assets/screenshots/ss2.jpg" width="220"> | <img src="assets/screenshots/ss3.jpg" width="220"> | <img src="assets/screenshots/ss4.jpg" width="220"> | <img src="assets/screenshots/ss5.jpg" width="220"> |
+| Home                                               | Image folder viewer                                | Music folder viewer                                | Video player                                       | Server settings                                                                                           |
+| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------| ----------------------------------------------------| -----------------------------------------------------------------------------------------------------------|
+| <img src="assets/screenshots/ss1.jpg" width="220"> | <img src="assets/screenshots/ss2.jpg" width="220"> | <img src="assets/screenshots/ss3.jpg" width="220"> | <img src="assets/screenshots/ss4.jpg" width="220"> | <img src="assets/screenshots/ss5.jpg" width="220"></br><img src="assets/screenshots/ss6.jpg" width="220"> |
 
 ## Layout
 

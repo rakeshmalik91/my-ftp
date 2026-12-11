@@ -9,6 +9,21 @@
 
 ---
 
+
+### 2026-12-11
+
+- [ ] when public tunnel is on, share url buttons should copy with public url
+- [ ] create release with zip and msi. name release myftp-YYYY.MM.DD & tag YYYY.MM.DD. create a single batch script to compile, build, create release, tag and upload
+- [ ] make default height of settings window longer. on setting window resize spacing between components just are changing equally, should be handled correctly. should persist setting window size, position etc.
+- [ ] hide server logs on public url (make it configurable)
+- [ ] to check why public url stopped working after i added a new folder in setting. is it by design or bug? then we should at least restart the server & give a heads up as url would change
+- [ ] why does serveo public url mention "no download"? it allows download or not?
+- [ ] to check why app crashed once while creating cloudflare tunnel
+- [ ] add "open in browser" button in public tunnel modal
+
+
+### Older 
+
 single page architecture
   - [x] convert the whole webapp to a single page so the audio player features work correctly: navigation fetches the next page and swaps only the changing region (#spa-view), while the player and the modals live in a persistent layer (#spa-persist), so the very same <audio> element keeps playing across folders/files, the address bar stays truthful on every state (folder, sort, order, q, play/shuffle/seed/i, file, viewer hash) via pushState/replaceState, and Back/Forward re-mount the right view. serve.py still renders complete pages, so cold load, refresh and shared links work; each view/list/dialog became a mount/unmount component (static/spa.js router + listing/image/video/pdf/text/music modules + delegated header/share/dialog/Details helpers).
 
