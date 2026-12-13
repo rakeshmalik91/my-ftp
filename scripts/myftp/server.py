@@ -94,7 +94,19 @@ def main():
     parser.add_argument("--log", metavar="FILE", default=state.DEFAULT_LOG,
                         help="Debug log file (default: logs/serve-debug.log "
                              "next to serve.py, or 'none' to disable)")
+    parser.add_argument("--public-base", metavar="URL", default="",
+                        help="Base URL the Share buttons copy (default: the "
+                             "active public tunnel URL, else the LAN address)")
+    parser.add_argument("--hide-logs-on-public", dest="hide_logs_on_public",
+                        action="store_true", default=True,
+                        help="Hide the server logs when a page is opened "
+                             "through the public tunnel URL (default)")
+    parser.add_argument("--show-logs-on-public", dest="hide_logs_on_public",
+                        action="store_false",
+                        help="Show the server logs even on the public URL")
     args = parser.parse_args()
+    state.PUBLIC_BASE = args.public_base
+    state.HIDE_LOGS_ON_PUBLIC = args.hide_logs_on_public
 
     shares = {}
     if args.shares:

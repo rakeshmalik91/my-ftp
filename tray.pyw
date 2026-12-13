@@ -61,8 +61,16 @@ TUNNEL_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 SERVEO_URL_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.(?:serveo\.net|serveousercontent\.com)")
 TUNNEL_PROVIDERS = (
     ("cloudflare", "Cloudflare Quick Tunnel (HTTPS, 100 MB upload limit)"),
-    ("serveo", "Serveo via SSH (HTTPS, no download, no 100 MB limit)"),
+    # Serveo's own pitch is "no downloads" = no client software to install,
+    # not blocked file downloads: files download through it like any tunnel
+    # (browsing, streaming and downloads all work). What the free/anonymous
+    # tunnel does limit is session length (10 minutes anonymous) and
+    # bandwidth, and it shows a one-time browser warning page.
+    ("serveo", "Serveo via SSH (HTTPS, downloads allowed, no 100 MB limit)"),
 )
+# serve.py reads this to copy the public URL into Share buttons while a
+# tunnel is active; the tray rewrites it on every tunnel state change.
+TUNNEL_STATE_FILE = os.path.join(USER_CONFIG_DIR, "tunnel-url.json")
 
 DEFAULT_FOLDER = "D:\\Downloads"
 
@@ -75,6 +83,10 @@ DEFAULT_CONFIG = {
     "port": 8999,
     "autostart": False,
     "openOnStart": False,   # the browser is only opened on demand
+    "tunnel_provider": "cloudflare",
+    "tunnel_enabled": False,        # restore the public tunnel on (re)start
+    "hide_logs_on_public": True,    # no server logs via the public URL
+    "preferences_geometry": None,   # {"x","y","width","height"} once resized
 }
 
 # pythonw has no console, so failures are recorded here instead of vanishing.
@@ -137,6 +149,85 @@ Qt = QtCore.Qt
 # configuration and logging
 # --------------------------------------------------------------------------
 
+def valid_tunnel_provider(value):
+    """The named tunnel provider if it is one we offer, else Cloudflare."""
+    return value if value in dict(TUNNEL_PROVIDERS) else "cloudflare"
+
+
+def normalize_window_geometry(geo):
+    """A Preferences-window geometry dict clamped to sane bounds, or None.
+
+    Anything unusable (missing keys, text, an absurd size) reads as "no
+    saved geometry", so a hand-edited or stale config can never wedge the
+    window somewhere it cannot be recovered from.
+    """
+    if not isinstance(geo, dict):
+        return None
+    try:
+        values = {key: int(geo[key]) for key in ("x", "y", "width", "height")}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if any(isinstance(geo[key], bool) for key in values):
+        return None
+    if not (80 <= values["width"] <= 10000
+            and 80 <= values["height"] <= 10000):
+        return None
+    values["width"] = min(max(values["width"], 620), 3840)
+    values["height"] = min(max(values["height"], 440), 2160)
+    values["x"] = min(max(values["x"], -10000), 10000)
+    values["y"] = min(max(values["y"], -10000), 10000)
+    return values
+
+
+def clamp_geometry_to_screen(geo, screen):
+    """Pull a saved geometry back onto `screen` (x, y, width, height).
+
+    A window saved on a monitor that has since been unplugged would
+    otherwise reopen off-screen; keep its size where it fits and move it
+    inside the screen it belongs to (or the first screen there is).
+    """
+    geo = normalize_window_geometry(geo)
+    if geo is None or not screen:
+        return geo
+    try:
+        sx, sy, sw, sh = (int(v) for v in screen)
+    except (TypeError, ValueError):
+        return geo
+    if sw <= 0 or sh <= 0:
+        return geo
+    geo["width"] = min(geo["width"], sw)
+    geo["height"] = min(geo["height"], sh)
+    geo["x"] = min(max(geo["x"], sx), sx + sw - 100)
+    geo["y"] = min(max(geo["y"], sy), sy + sh - 100)
+    return geo
+
+
+def write_tunnel_state_file(url="", provider=None, active=False):
+    """Publish the live tunnel state for serve.py (see TUNNEL_STATE_FILE).
+
+    Written atomically (a temp file replaced into place) so the server never
+    reads a half-written file. Failures are logged and swallowed: a tunnel
+    that works but cannot publish its URL must not take the tray down.
+    """
+    payload = {"url": url or "", "provider": provider or "",
+               "active": bool(active and url), "pid": os.getpid()}
+    tmp = TUNNEL_STATE_FILE + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(TUNNEL_STATE_FILE)),
+                    exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.replace(tmp, TUNNEL_STATE_FILE)
+        return True
+    except OSError as exc:
+        log_error("could not write tunnel state file: %s", exc)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
 def normalize_shares(shares, fallback_path=None):
     """Clean a [{name, path, enabled}] list: names unique, paths never empty."""
     out, seen = [], set()
@@ -196,6 +287,11 @@ def load_config():
         cfg["port"] = int(cfg["port"])
     except (TypeError, ValueError):
         cfg["port"] = DEFAULT_CONFIG["port"]
+    cfg["tunnel_provider"] = valid_tunnel_provider(cfg.get("tunnel_provider"))
+    cfg["tunnel_enabled"] = bool(cfg.get("tunnel_enabled"))
+    cfg["hide_logs_on_public"] = bool(cfg.get("hide_logs_on_public", True))
+    cfg["preferences_geometry"] = normalize_window_geometry(
+        cfg.get("preferences_geometry"))
     return cfg
 
 
@@ -409,11 +505,30 @@ class PreferencesDialog(QDialog):
     UI, so every row needs both a name and a folder.
     """
 
+    # first-open size, and the floor a shrunk window may not cross; every
+    # component except the folder list keeps this height at any window size
+    DEFAULT_WIDTH = 680
+    DEFAULT_HEIGHT = 580
+    MINIMUM_WIDTH = 620
+    MINIMUM_HEIGHT = 480
+
     def __init__(self, config, autostart_on, parent=None):
         super().__init__(parent)
         self.setWindowTitle("myFTP preferences")
         self.setWindowIcon(tray_icon())
-        self.setMinimumWidth(620)
+        self.setMinimumWidth(self.MINIMUM_WIDTH)
+        self.setMinimumHeight(self.MINIMUM_HEIGHT)
+        # reopen where the window was last closed, when that place is still
+        # usable; the geometry is written back by done()/closeEvent below
+        self.window_geometry = clamp_geometry_to_screen(
+            normalize_window_geometry(config.get("preferences_geometry")),
+            self._screen_rect())
+        if self.window_geometry:
+            self.resize(self.window_geometry["width"],
+                        self.window_geometry["height"])
+            self.move(self.window_geometry["x"], self.window_geometry["y"])
+        else:
+            self.resize(self.DEFAULT_WIDTH, self.DEFAULT_HEIGHT)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(8)
@@ -430,34 +545,60 @@ class PreferencesDialog(QDialog):
                 share["name"], share["path"], share.get("enabled", True)))
         picker.addStretch(1)
 
-        add_row = QPushButton("Add folder")
+        add_row = self._fixed_height(QPushButton("Add folder"))
         add_row.clicked.connect(self.add_share)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        scroll.setMinimumHeight(120)
-        scroll.setMaximumHeight(220)
+        scroll.setMinimumHeight(160)
+        # the folder list is the ONE part of this window that grows and
+        # shrinks with it: every other row is a fixed height at a fixed
+        # spacing, so resizing never spreads the components apart
+        scroll.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                             QtWidgets.QSizePolicy.Expanding)
+        self.scroll = scroll
         holder = QWidget()
         holder.setLayout(picker)
         scroll.setWidget(holder)
 
-        form = QFormLayout()
-        form.setVerticalSpacing(8)
+        # plain label + field rows at a fixed spacing (a QFormLayout hands
+        # spare height to its fields, which is what used to stretch the gaps
+        # between components whenever the window was resized)
+        form = QVBoxLayout()
+        form.setSpacing(8)
         form.setContentsMargins(0, 0, 0, 0)
-        form.addRow("Served folders:", scroll)
-        form.addRow("", add_row)
 
-        self.port_spin = QSpinBox()
+        def add_field_row(label_text, field, top_aligned=False):
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            row.setContentsMargins(0, 0, 0, 0)
+            label = QLabel(label_text)
+            label.setFixedWidth(140)
+            if top_aligned:
+                label.setAlignment(getattr(Qt, "AlignTop", Qt.AlignCenter))
+            row.addWidget(label)
+            if isinstance(field, QHBoxLayout):
+                row.addLayout(field, 1)
+            else:
+                row.addWidget(field, 1)
+            form.addLayout(row)
+            return row
+
+        add_field_row("Served folders:", scroll, top_aligned=True)
+        add_field_row("", add_row)
+
+        self.port_spin = self._fixed_height(QSpinBox())
         self.port_spin.setRange(1, 65535)
         self.port_spin.setValue(int(config["port"]))
-        form.addRow("Port:", self.port_spin)
+        add_field_row("Port:", self.port_spin)
 
         # one uploads folder for the whole app; the browser shows it as an
         # "Uploads" tile on the home page, never as a served folder
         upload_on = bool(config.get("upload_enabled", True))
-        self.upload_enabled_box = QCheckBox("Enable uploads")
+        self.upload_enabled_box = self._fixed_height(
+            QCheckBox("Enable uploads"))
         self.upload_enabled_box.setChecked(upload_on)
-        form.addRow("", self.upload_enabled_box)
+        add_field_row("", self.upload_enabled_box)
 
         self.upload_edit = QLineEdit(
             config.get("upload_folder") or default_upload_folder(config) or "")
@@ -477,18 +618,68 @@ class PreferencesDialog(QDialog):
         upload_row.setContentsMargins(0, 0, 0, 0)
         upload_row.addWidget(self.upload_edit, 1)
         upload_row.addWidget(upload_browse)
-        form.addRow("Uploads folder:", upload_row)
+        add_field_row("Uploads folder:", upload_row)
 
-        self.autostart_box = QCheckBox("Start my-ftp with Windows")
+        self.autostart_box = self._fixed_height(
+            QCheckBox("Start my-ftp with Windows"))
         self.autostart_box.setChecked(bool(autostart_on))
-        form.addRow("", self.autostart_box)
+        add_field_row("", self.autostart_box)
 
-        layout.addLayout(form)
+        # the logs name local paths and every request; keep them off the
+        # public tunnel URL unless this is unchecked (serve.py enforces it)
+        self.hide_logs_box = self._fixed_height(QCheckBox(
+            "Hide server logs on the public tunnel URL"))
+        self.hide_logs_box.setChecked(
+            bool(config.get("hide_logs_on_public", True)))
+        add_field_row("", self.hide_logs_box)
+
+        layout.addLayout(form, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _fixed_height(self, widget):
+        """One even row height, and a vertical size policy that refuses to
+        grow when the window does."""
+        widget.setFixedHeight(self.ROW_HEIGHT)
+        widget.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                             QtWidgets.QSizePolicy.Fixed)
+        return widget
+
+    @staticmethod
+    def _screen_rect():
+        """(x, y, width, height) of the primary screen, or None."""
+        try:
+            screen = QApplication.primaryScreen()
+            rect = screen.availableGeometry() if screen is not None else None
+            if rect is None:
+                return None
+            values = (rect.x(), rect.y(), rect.width(), rect.height())
+        except Exception:
+            return None
+        if all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+            return values
+        return None
+
+    def _remember_geometry(self):
+        try:
+            geo = {"x": self.x(), "y": self.y(),
+                   "width": self.width(), "height": self.height()}
+        except Exception:
+            return
+        normalized = normalize_window_geometry(geo)
+        if normalized:
+            self.window_geometry = normalized
+
+    def done(self, result):
+        self._remember_geometry()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._remember_geometry()
+        super().closeEvent(event)
 
     ROW_HEIGHT = 26                 # one even height for every row
 
@@ -592,6 +783,7 @@ class PreferencesDialog(QDialog):
                     entry["enabled"] = False
                 shares.append(entry)
         upload_box = getattr(self, "upload_enabled_box", None)
+        hide_box = getattr(self, "hide_logs_box", None)
         return {
             "shares": shares,
             "port": int(self.port_spin.value()),
@@ -599,6 +791,8 @@ class PreferencesDialog(QDialog):
             "upload_enabled": (upload_box.isChecked()
                                if upload_box is not None else True),
             "autostart": self.autostart_box.isChecked(),
+            "hide_logs_on_public": (hide_box.isChecked()
+                                    if hide_box is not None else True),
         }
 
 
@@ -692,8 +886,12 @@ class TunnelDialog(QDialog):
         self.copy_btn = QPushButton("Copy")
         self.copy_btn.setEnabled(False)
         self.copy_btn.clicked.connect(self._copy_url)
+        self.open_btn = QPushButton("Open in browser")
+        self.open_btn.setEnabled(False)
+        self.open_btn.clicked.connect(self._open_in_browser)
         url_row.addWidget(self.url_edit, 1)
         url_row.addWidget(self.copy_btn)
+        url_row.addWidget(self.open_btn)
         layout.addLayout(url_row)
 
         btn_row = QHBoxLayout()
@@ -730,8 +928,15 @@ class TunnelDialog(QDialog):
         self.copy_btn.setText("Copied!")
         self._copied_timer.start(2000)
 
+    def _open_in_browser(self):
+        url = self.url_edit.text().strip()
+        if url:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
+
     def _stop_tunnel(self):
-        self.tray.stop_tunnel(announce=True)
+        # the Stop button is the user switching the tunnel off, so it is
+        # forgotten: a later restart must not bring it back on its own
+        self.tray.stop_tunnel(announce=True, forget=True)
         self.hide()
 
     def closeEvent(self, event):
@@ -780,6 +985,7 @@ class TunnelDialog(QDialog):
         if self.url_edit.text() != url:
             self.url_edit.setText(url)
         self.copy_btn.setEnabled(bool(url))
+        self.open_btn.setEnabled(bool(url))
         self.stop_btn.setEnabled(st in ("downloading", "connecting", "active"))
 
 
@@ -797,7 +1003,8 @@ class TrayApp(QSystemTrayIcon):
         self._tunnel_lock = threading.Lock()
         self._tunnel_gen = 0
         self._tunnel_thread = None
-        self.tunnel_provider = "cloudflare"
+        self.tunnel_provider = valid_tunnel_provider(
+            config.get("tunnel_provider"))
         self.tunnel_state = "idle"
         self.tunnel_progress = 0
         self.tunnel_url = ""
@@ -856,6 +1063,10 @@ class TrayApp(QSystemTrayIcon):
         self.timer.start()
         self._last_running = self.running
         self._last_tunnel_running = self.tunnel_running
+        self._last_tunnel_state = self.tunnel_state
+        # no tunnel is live in this fresh instance yet: clear any stale URL
+        # a previous instance published, so Share never copies a dead link
+        write_tunnel_state_file("", self.tunnel_provider, False)
 
     # ---- helpers -------------------------------------------------------
     def _tip(self):
@@ -876,6 +1087,13 @@ class TrayApp(QSystemTrayIcon):
 
     def _refresh_state(self):
         """Catch a server or tunnel that exited on its own and refresh the tray."""
+        snap = self.tunnel_snapshot()
+        if (snap["state"] == "active" and snap["url"]
+                and getattr(self, "_last_tunnel_state", None) != "active"):
+            # the moment a (possibly restarted) tunnel goes live, say so with
+            # its new URL - after a restart the URL is never the old one
+            self.notify("Public tunnel active: %s" % snap["url"])
+        self._last_tunnel_state = snap["state"]
         if (self.running != self._last_running
                 or self.tunnel_running != self._last_tunnel_running):
             self._after_state_change()
@@ -946,6 +1164,10 @@ class TrayApp(QSystemTrayIcon):
             upload = upload_folder(self.config)
             if upload:
                 cmd += ["--upload", upload]
+        # hiding the logs on the public URL is the server default; only the
+        # opt-out needs to ride along
+        if not self.config.get("hide_logs_on_public", True):
+            cmd += ["--show-logs-on-public"]
         cmd += ["--host", self.config["host"],
                 "--port", str(self.config["port"])]
         try:
@@ -964,6 +1186,11 @@ class TrayApp(QSystemTrayIcon):
         if self.config.get("openOnStart"):
             self.open_browser()
         self._after_state_change()
+        # a tunnel the user left on comes back with the server (after a tray
+        # restart it gets a NEW URL, which _refresh_state announces); an
+        # explicit Stop in the tunnel dialog clears this flag instead
+        if self.config.get("tunnel_enabled") and not self.tunnel_running:
+            self.start_tunnel()
         return True
 
     def stop_server(self, announce=True):
@@ -1008,7 +1235,13 @@ class TrayApp(QSystemTrayIcon):
                 self.tunnel_url = url
             if error is not None:
                 self.tunnel_error = error
-            return True
+            live_url = self.tunnel_url if self.tunnel_state == "active" else ""
+            provider = self.tunnel_provider
+        # publish only on a state/URL change, not on every progress tick of a
+        # cloudflared download; serve.py reads this file for its Share bases
+        if state is not None or url is not None:
+            write_tunnel_state_file(live_url, provider, bool(live_url))
+        return True
 
     def show_tunnel(self):
         if not self.running and not self.start_server():
@@ -1030,9 +1263,16 @@ class TrayApp(QSystemTrayIcon):
 
     def start_tunnel(self, provider=None):
         if provider:
-            self.tunnel_provider = provider
+            self.tunnel_provider = valid_tunnel_provider(provider)
         if self.tunnel_running:
             return True
+        # remember the tunnel is wanted, so a tray restart (Preferences
+        # save, Restart myFTP) brings it back instead of dropping the
+        # public URL silently; only the dialog's Stop button forgets it
+        self.config["tunnel_enabled"] = True
+        self.config["tunnel_provider"] = self.tunnel_provider
+        save_config(self.config)
+        write_tunnel_state_file("", self.tunnel_provider, False)
         with self._tunnel_lock:
             self._tunnel_gen += 1
             gen = self._tunnel_gen
@@ -1152,7 +1392,14 @@ class TrayApp(QSystemTrayIcon):
                 self._set_tunnel_state(state="error", progress=0,
                                        error=str(exc), gen=gen)
 
-    def stop_tunnel(self, announce=True):
+    def stop_tunnel(self, announce=True, forget=False):
+        # forget=True is only the tunnel dialog's Stop button ("off, and
+        # stay off"); internal stops (server stop, provider switch, tray
+        # restart) keep the wanted state so the tunnel can come back
+        if forget:
+            self.config["tunnel_enabled"] = False
+            self.config["tunnel_provider"] = self.tunnel_provider
+            save_config(self.config)
         with self._tunnel_lock:
             self._tunnel_gen += 1
         proc = self.tunnel_proc
@@ -1174,10 +1421,31 @@ class TrayApp(QSystemTrayIcon):
         self._after_state_change()
         return True
 
+    def _tunnel_wanted(self):
+        """True when a tunnel is live or on its way up right now."""
+        return (self.tunnel_running
+                or self.tunnel_snapshot()["state"]
+                in ("downloading", "connecting", "active"))
+
     def restart_app(self):
-        """Restart the whole tray app: stop this instance, launch a fresh one."""
+        """Restart the whole tray app: stop this instance, launch a fresh one.
+
+        A wanted tunnel is carried over in the saved config, so the fresh
+        instance starts it again - with a new URL, which is announced when
+        it goes live. (This used to drop the tunnel entirely: saving
+        Preferences while the public URL was up looked like the URL had
+        simply broken.)
+        """
+        want_tunnel = self._tunnel_wanted()
+        if want_tunnel:
+            self.config["tunnel_enabled"] = True
+            self.config["tunnel_provider"] = self.tunnel_provider
         save_config(self.config)
-        self.notify("Restarting my-ftp...")
+        if want_tunnel:
+            self.notify("Restarting my-ftp - the public tunnel will "
+                        "restart with a new URL")
+        else:
+            self.notify("Restarting my-ftp...")
         if self.running:
             self.stop_server(announce=False)
         # Give the operating system a moment to release the listening socket
@@ -1201,16 +1469,33 @@ class TrayApp(QSystemTrayIcon):
     def _after_state_change(self):
         self._last_running = self.running
         self._last_tunnel_running = self.tunnel_running
+        self._last_tunnel_state = self.tunnel_snapshot()["state"]
         self.setIcon(tray_icon(public=self.tunnel_running))
         self.setToolTip(self._tip())
         self._refresh_actions()
 
     # ---- preferences ---------------------------------------------------
+    def _confirm_tunnel_restart(self):
+        """Heads-up before a save that restarts a live tunnel (new URL)."""
+        answer = QMessageBox.question(
+            None, "myFTP",
+            "Saving these preferences restarts the server and the public "
+            "tunnel.\n\nThe public URL will change, so anyone using the "
+            "current link will need the new one.\n\nRestart now with the "
+            "new settings?")
+        return answer == QMessageBox.Yes
+
     def show_preferences(self):
         dialog = PreferencesDialog(self.config,
                                    os.path.exists(startup_lnk()),
                                    parent=None)
-        if dialog.exec() != QDialog.Accepted:
+        result = dialog.exec()
+        # the window's size/position are remembered even on Cancel
+        geometry = getattr(dialog, "window_geometry", None)
+        if geometry:
+            self.config["preferences_geometry"] = geometry
+            save_config(self.config)
+        if result != QDialog.Accepted:
             return
         new = dialog.values()
         shares = normalize_shares(new["shares"])
@@ -1240,11 +1525,19 @@ class TrayApp(QSystemTrayIcon):
                     for s in shares}
         changed = old != new_keys or any(
             new[k] != self.config.get(k)
-            for k in ("port", "upload_folder", "upload_enabled"))
+            for k in ("port", "upload_folder", "upload_enabled",
+                      "hide_logs_on_public"))
+        # a save that restarts the server also restarts a live tunnel, and
+        # the tunnel comes back on a NEW public URL: warn first, and let
+        # the user back out without anything being saved
+        if changed and self.running and self._tunnel_wanted():
+            if not self._confirm_tunnel_restart():
+                return
         self.config["shares"] = shares
         self.config.update({k: new[k] for k in ("port", "autostart",
                                                 "upload_folder",
-                                                "upload_enabled")})
+                                                "upload_enabled",
+                                                "hide_logs_on_public")})
         if not save_config(self.config):
             self.notify("Could not save tray-config.json", True)
         if new["autostart"] != os.path.exists(startup_lnk()):

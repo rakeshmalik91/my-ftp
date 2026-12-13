@@ -36,6 +36,15 @@ from myftp.state import (APP_VERSION, LOG_DIR, SERVED_LABEL, SORT_COLUMNS,
 from myftp.subtitles import find_subtitle
 
 
+def _actions_for(handler, active=""):
+    """The header buttons for one request: Share copies the public tunnel
+    URL while a tunnel is on, and Logs is left out on a public-URL request
+    when log-hiding is on (the handler refuses ?logs there as well)."""
+    base, is_public = handler.share_base()
+    return section_buttons(active, lan_base=base, public_base=is_public,
+                           show_logs=handler.logs_visible())
+
+
 class ListingMixin:
     """The folder listing and the home page."""
 
@@ -331,7 +340,7 @@ class ListingMixin:
             CRUMBS=crumbs,
             GROUPS=groups_html,
             TITLE="myFTP - " + html.escape(display),
-            ACTIONS=section_buttons(lan_base=self.lan_base()),
+            ACTIONS=_actions_for(self),
             FOLDERDL=zip_btn,
             MUSICPOP=music_popup,
             SORTBOX=sort_box,
@@ -616,7 +625,7 @@ class FileViewMixin:
             HREF=q,
             OPEN=open_btn + jpg_btn,
             CRUMBS=crumbs,
-            ACTIONS=section_buttons(lan_base=self.lan_base()),
+            ACTIONS=_actions_for(self),
             UPLOAD=("/" + UPLOAD_SHARE_NAME) if state.UPLOAD_ROOT else "",
             MUSICPOP=popup,
             VCLASS=(" pdfview" if kind == "pdf"
@@ -767,7 +776,7 @@ class InfoMixin:
         page = render_template(
             ABOUT_TEMPLATE,
             BODY=items,
-            ACTIONS=section_buttons("about", lan_base=self.lan_base()),
+            ACTIONS=_actions_for(self, "about"),
             UPLOAD="",
             MUSICPOP="",
             NAME="About",
@@ -809,7 +818,7 @@ class InfoMixin:
             FILES="\n".join(links),
             NAME=html.escape(urllib.parse.quote(selected)),
             SELECTED=html.escape(selected or "no log file"),
-            ACTIONS=section_buttons("logs", lan_base=self.lan_base()),
+            ACTIONS=_actions_for(self, "logs"),
             MUSICPOP="",
             UPLOAD="",
         )

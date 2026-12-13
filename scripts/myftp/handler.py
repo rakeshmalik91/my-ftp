@@ -684,10 +684,53 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         return self.server.server_address[1]
 
     def lan_base(self):
-        """Base URL other devices on the network can reach, e.g. with a LAN IP."""
+        """Base URL a Share button copies: the public tunnel URL when a
+        tunnel is on, else the LAN address other devices can reach."""
+        return self.share_base()[0]
+
+    def share_base(self):
+        """(base URL, is_public) for the Share buttons on this request.
+
+        The order matters. An active public tunnel (the tray's tunnel file,
+        or an explicit --public-base) always wins, so a link copied on the
+        owner's machine works anywhere, not just on the LAN. A request that
+        arrived through a public-tunnel host keeps that host. Only then does
+        the LAN address apply.
+        """
+        public = state.public_tunnel_base()
+        if public:
+            return public, True
+        host = self.request_host()
+        if state.is_public_tunnel_host(host):
+            proto = (self.headers.get("X-Forwarded-Proto") or "https") \
+                .split(",")[0].strip().lower()
+            if proto not in ("http", "https"):
+                proto = "https"
+            return "%s://%s/" % (proto, host), True
         port = self.server_port()
-        host = (lan_addresses(port) or ["127.0.0.1"])[0]
-        return "http://%s:%d/" % (host, port)
+        lan = (lan_addresses(port) or ["127.0.0.1"])[0]
+        return "http://%s:%d/" % (lan, port), False
+
+    def request_is_public(self):
+        """True when this request arrived through the public tunnel (or an
+        explicit public base), as opposed to loopback / the LAN."""
+        hosts = [self.request_host()]
+        forwarded = self.headers.get("X-Forwarded-Host") or ""
+        if forwarded:
+            hosts.append(forwarded.split(",")[0].strip())
+        if any(state.is_public_tunnel_host(h) for h in hosts):
+            return True
+        public = state.public_tunnel_base()
+        if not public:
+            return False
+        public_host = urllib.parse.urlsplit(public).hostname or ""
+        return any(h.split(":")[0].strip("[]").lower() == public_host
+                   for h in hosts if h)
+
+    def logs_visible(self):
+        """Whether the Logs button/route may show for this request: logs are
+        hidden on the public URL unless that hiding was turned off."""
+        return not (state.HIDE_LOGS_ON_PUBLIC and self.request_is_public())
 
     def send_html(self, page, title):
         body = page.encode("utf-8")
@@ -712,6 +755,14 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             return self.send_about(
                 as_json=bool((flags.get("json") or [""])[0]))
         if "logs" in flags:
+            if not self.logs_visible():
+                # the logs name local paths and every request anyone made;
+                # on the public URL they stay off (and '?logs' is refused,
+                # not just unlinked) unless hiding was turned off
+                if (flags.get("files") or [""])[0]:
+                    return self.send_json(403, {
+                        "error": "Logs are hidden on the public URL"})
+                return self.send_error(403, "Logs are hidden on the public URL")
             return self.send_logs(
                 (flags.get("logs") or [""])[0],
                 raw=bool((flags.get("raw") or [""])[0]),

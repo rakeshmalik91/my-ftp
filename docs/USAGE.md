@@ -17,6 +17,8 @@ python scripts\serve.py [FOLDER] [--host 0.0.0.0] [--port 8999]
 | `--port` | port (default `8999`) |
 | `--force` | start even if the port is already in use |
 | `--log` | log file (default `scripts/logs/serve-debug.log`), or `none` |
+| `--public-base URL` | base URL the **Share** buttons copy (default: the active public tunnel URL, else the LAN address) |
+| `--show-logs-on-public` | show the server logs even when a page is opened through the public tunnel URL (logs are hidden there by default) |
 
 Windows shortcuts:
 
@@ -96,7 +98,7 @@ the right, a compact sort control, the folder download and the dialog buttons:
 | Download | downloads the whole folder as a `.zip` (not on the Home page, which is not a folder). A card in the corner counts the files as the server adds them - see below |
 | About | opens a popup with version, served folder, address, Python and licence |
 | Logs | opens a popup with the rolling log files (see below) |
-| Share | opens a dialog to upload files or a folder to the Uploads folder |
+| Share | copies a link other devices can open: the LAN address normally, or the public tunnel URL while a tunnel is on (the tray publishes the live tunnel URL in `<user-home>\.my-ftp\tunnel-url.json`, or pass `--public-base`) |
 
 File pages use the same breadcrumbs, with the file itself as the last crumb
 (prefixed by its type icon), plus Open (PDFs) and Download at the right. A
@@ -460,7 +462,11 @@ absolute paths, no drive letters), so nothing can escape the Uploads folder.
 
 - **Logs** lists every file under `scripts\logs\` with size and modification date,
   shows the selected one with a five-second auto-refresh that follows the
-  bottom of the file, and offers a raw view and a download.
+  bottom of the file, and offers a raw view and a download. On the public
+  tunnel URL the Logs button is not shown and `?logs` is refused (403): the
+  logs name local paths and every request. Turn that off in the tray's
+  Preferences (**Hide server logs on the public tunnel URL**) or with
+  `--show-logs-on-public`.
 - **About** shows the version, the served folder, the address, the Python
   version and the licence.
 
@@ -485,8 +491,9 @@ Both are created on first use and git-ignored.
 
 | File | Used by | Contents |
 | --- | --- | --- |
-| `<user-home>\.my-ftp\tray-config.json` | `tray.pyw` | served folders (`shares`: name + path pairs), host, port, autostart, open-on-start |
+| `<user-home>\.my-ftp\tray-config.json` | `tray.pyw` | served folders (`shares`: name + path pairs), host, port, autostart, open-on-start, public tunnel provider/on-off, hide-logs-on-public, the Preferences window's remembered size and position |
 | `<user-home>\.my-ftp\view-config.json` | `serve.py` | remembered listing sort |
+| `<user-home>\.my-ftp\tunnel-url.json` | `tray.pyw` writes, `serve.py` reads | the live public tunnel URL (or inactive), so Share copies it; rewritten on every tunnel change and cleared when the tunnel stops |
 
 `serve.py` can be started twice - a second instance refuses to start when the
 port is busy instead of silently stealing it (`--force` to override).

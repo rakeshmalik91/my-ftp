@@ -73,7 +73,15 @@ class ServeStateCase(unittest.TestCase):
             prefix="myftp-views-"))
         self.saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP),
                       set(state.HIDDEN_SHARES), state.UPLOAD_ROOT,
-                      state.LOG_DIR, views.LOG_DIR, state.VIEW_CONFIG)
+                      state.LOG_DIR, views.LOG_DIR, state.VIEW_CONFIG,
+                      state.PUBLIC_BASE, state.HIDE_LOGS_ON_PUBLIC,
+                      state.TUNNEL_STATE_FILE)
+        # no tunnel is on for these tests, and the logs are governed by the
+        # default hiding rule - each test moves them deliberately
+        state.PUBLIC_BASE = ""
+        state.HIDE_LOGS_ON_PUBLIC = True
+        state.TUNNEL_STATE_FILE = os.path.join(self.root, "tunnel-url.json")
+        state._TUNNEL_FILE_CACHE.update({"key": None, "url": ""})
         state.SHARES.clear()
         state.SHARE_LOOKUP.clear()
         state.HIDDEN_SHARES.clear()
@@ -102,6 +110,9 @@ class ServeStateCase(unittest.TestCase):
         state.UPLOAD_ROOT = self.saved[3]
         (state.LOG_DIR, views.LOG_DIR) = self.saved[4], self.saved[5]
         state.VIEW_CONFIG = self.saved[6]
+        (state.PUBLIC_BASE, state.HIDE_LOGS_ON_PUBLIC,
+         state.TUNNEL_STATE_FILE) = self.saved[7], self.saved[8], self.saved[9]
+        state._TUNNEL_FILE_CACHE.update({"key": None, "url": ""})
         media.INFO_CACHE.clear()
         shutil.rmtree(self.root, ignore_errors=True)
 
@@ -528,6 +539,95 @@ class SortStateTests(ServeStateCase):
     def test_an_unchanged_choice_does_not_write(self):
         self.listing("/?sort=name&order=asc")
         self.assertFalse(os.path.exists(state.VIEW_CONFIG))
+
+
+class PublicTunnelShareTests(ServeStateCase):
+    """Share copies the public tunnel URL while a tunnel is on, and the logs
+    are hidden (button and route) on the public URL itself."""
+
+    def publish_tunnel(self, url="https://abc-123.trycloudflare.com"):
+        with open(state.TUNNEL_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"url": url, "provider": "cloudflare", "active": True},
+                      f)
+
+    def test_share_base_is_the_lan_without_a_tunnel(self):
+        handler = self.listing("/", host="127.0.0.1:8999")
+        base, is_public = handler.share_base()
+        self.assertFalse(is_public)
+        self.assertTrue(base.startswith("http://"))
+        self.assertEqual(handler.lan_base(), base)
+
+    def test_an_active_tunnel_wins_the_share_base(self):
+        self.publish_tunnel()
+        handler = self.listing("/", host="127.0.0.1:8999")
+        self.assertEqual(handler.share_base(),
+                         ("https://abc-123.trycloudflare.com/", True))
+        self.assertEqual(handler.lan_base(),
+                         "https://abc-123.trycloudflare.com/")
+
+    def test_an_inactive_tunnel_file_is_ignored(self):
+        with open(state.TUNNEL_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"url": "https://dead.trycloudflare.com",
+                       "active": False}, f)
+        handler = self.listing("/", host="127.0.0.1:8999")
+        self.assertFalse(handler.share_base()[1])
+
+    def test_an_explicit_public_base_wins_over_the_tunnel_file(self):
+        self.publish_tunnel()
+        state.PUBLIC_BASE = "https://files.example.com"
+        handler = self.listing("/", host="127.0.0.1:8999")
+        self.assertEqual(handler.share_base(),
+                         ("https://files.example.com/", True))
+
+    def test_a_tunnel_host_request_keeps_its_own_public_base(self):
+        handler = self.listing("/", host="xyz.serveo.net")
+        self.assertEqual(handler.share_base(), ("https://xyz.serveo.net/", True))
+
+    def test_the_share_button_is_marked_public(self):
+        self.publish_tunnel()
+        buttons = views.section_buttons(
+            lan_base="https://abc-123.trycloudflare.com/", public_base=True)
+        self.assertIn('data-public="1"', buttons)
+        self.assertIn('data-base="https://abc-123.trycloudflare.com/"', buttons)
+        plain = views.section_buttons(lan_base="http://192.168.1.5:8999/")
+        self.assertNotIn("data-public", plain)
+
+    def test_logs_button_is_omitted_when_logs_are_hidden(self):
+        buttons = views.section_buttons(show_logs=False)
+        self.assertNotIn("logs-btn", buttons)
+        self.assertIn("about-btn", buttons)
+
+    def test_a_public_page_has_no_logs_button_and_a_public_share(self):
+        handler = self.listing("/?logs", host="abc.trycloudflare.com:443")
+        handler._do_get()
+        self.assertEqual(handler.status, 403,
+                         "the logs route itself is refused on the public URL")
+        folder = self.listing("/", host="abc.trycloudflare.com:443")
+        folder.send_listing(None, "")
+        body = folder.text()
+        self.assertNotIn("logs-btn", body)
+        self.assertIn('data-public="1"', body)
+
+    def test_the_logs_list_route_is_refused_on_the_public_url(self):
+        handler = self.listing("/?logs&files=1",
+                               host="abc.trycloudflare.com")
+        handler._do_get()
+        self.assertEqual(handler.status, 403)
+        self.assertIn("hidden on the public URL", handler.text())
+
+    def test_the_logs_still_show_on_the_lan(self):
+        handler = self.listing("/?logs&files=1", host="192.168.1.5:8999")
+        handler._do_get()
+        self.assertEqual(handler.status, 200)
+        self.assertIn("serve-debug.log", handler.text())
+
+    def test_hiding_can_be_turned_off(self):
+        state.HIDE_LOGS_ON_PUBLIC = False
+        handler = self.listing("/?logs&files=1",
+                               host="abc.trycloudflare.com")
+        handler._do_get()
+        self.assertEqual(handler.status, 200)
+        self.assertTrue(handler.logs_visible())
 
 
 if __name__ == "__main__":

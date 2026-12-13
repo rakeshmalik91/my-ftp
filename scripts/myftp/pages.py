@@ -153,12 +153,16 @@ def breadcrumbs(rel, qs=""):
     return "".join(parts)
 
 
-def section_buttons(active="", lan_base=""):
+def section_buttons(active="", lan_base="", public_base=False, show_logs=True):
     """About / Logs / Upload / Share buttons shown in the header menu.
 
     About and Logs open in an in-page dialog; the full pages are still
     reachable at ?about and ?logs. Upload opens the upload dialog and Share
-    copies a link that uses the LAN address, so it works on other devices.
+    copies a link other devices can open: the LAN address normally, or the
+    public tunnel URL while a tunnel is on (public_base marks the button so
+    the copy handler trusts that base wherever it is clicked). Logs is
+    omitted entirely while show_logs is false (a public-URL request with
+    log-hiding on) - the handler refuses ?logs there too.
 
     The order matches the folder template's menu: Download, Upload, Share,
     Details, Logs, About.
@@ -169,13 +173,19 @@ def section_buttons(active="", lan_base=""):
                      'title="Upload files or a folder into the SHARED '
                      'directory"><span class="mi">\U0001F4E4</span>'
                      '<span class="btn-text">Upload</span></button>')
+    share_title = ("Copy the public tunnel link" if public_base
+                   else "Copy a link other devices can open")
+    public_attr = ' data-public="1"' if public_base else ""
     parts.append(f'<button class="btn" id="share-url-btn" type="button" '
-                 f'title="Copy a link other devices can open" '
+                 f'title="{share_title}"'
+                 f'{public_attr} '
                  f'data-base="{html.escape(lan_base)}">'
                  f'<span class="mi">\U0001F517</span>'
                  f'<span class="btn-text">Share</span></button>')
     for key, label in (("logs", "\U0001F4DC Logs"),
                        ("about", "\u2139\uFE0F About")):
+        if key == "logs" and not show_logs:
+            continue
         cls = "btn active" if key == active else "btn"
         icon, _, text = label.partition(" ")
         parts.append(f'<button class="{cls}" id="{key}-btn" type="button" '

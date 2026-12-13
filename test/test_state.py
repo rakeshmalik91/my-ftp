@@ -5,6 +5,7 @@ These are the last pieces of state the app writes to disk: the rotating debug
 log a started server attach to, and the listing preferences every browser
 reshares. Both are exercised in a scratch folder, never in the repo's own logs
 or assets."""
+import json
 import logging
 import os
 import shutil
@@ -240,6 +241,83 @@ class StatKeyTests(unittest.TestCase):
     def test_something_that_is_not_there(self):
         self.assertIsNone(state._stat_key(os.path.join(self.root, "gone")))
         self.assertIsNone(state._stat_key(""))
+
+
+class PublicTunnelStateTests(unittest.TestCase):
+    """The tunnel-state file serve.py reads for its Share bases."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-tunnelstate-")
+        self.saved = (state.PUBLIC_BASE, state.TUNNEL_STATE_FILE)
+        state.PUBLIC_BASE = ""
+        state.TUNNEL_STATE_FILE = os.path.join(self.root, "tunnel-url.json")
+        state._TUNNEL_FILE_CACHE.update({"key": None, "url": ""})
+
+    def tearDown(self):
+        (state.PUBLIC_BASE, state.TUNNEL_STATE_FILE) = self.saved
+        state._TUNNEL_FILE_CACHE.update({"key": None, "url": ""})
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def publish(self, payload):
+        with open(state.TUNNEL_STATE_FILE, "w", encoding="utf-8") as f:
+            if isinstance(payload, str):
+                f.write(payload)
+            else:
+                json.dump(payload, f)
+
+    def test_no_file_means_no_tunnel(self):
+        self.assertEqual(state.public_tunnel_base(), "")
+
+    def test_an_active_file_gives_its_origin(self):
+        self.publish({"url": "https://abc.trycloudflare.com", "active": True})
+        self.assertEqual(state.public_tunnel_base(),
+                         "https://abc.trycloudflare.com/")
+
+    def test_an_inactive_or_broken_file_gives_nothing(self):
+        self.publish({"url": "https://abc.trycloudflare.com",
+                      "active": False})
+        self.assertEqual(state.public_tunnel_base(), "")
+        self.publish("not json at all")
+        self.assertEqual(state.public_tunnel_base(), "")
+        self.publish({"url": "not a url", "active": True})
+        self.assertEqual(state.public_tunnel_base(), "")
+
+    def test_an_explicit_public_base_wins(self):
+        self.publish({"url": "https://abc.trycloudflare.com", "active": True})
+        state.PUBLIC_BASE = "https://files.example.com/somewhere"
+        self.assertEqual(state.public_tunnel_base(),
+                         "https://files.example.com/")
+
+    def test_the_file_is_reread_when_it_changes(self):
+        self.publish({"url": "https://one.trycloudflare.com", "active": True})
+        self.assertEqual(state.public_tunnel_base(),
+                         "https://one.trycloudflare.com/")
+        self.publish({"url": "https://two-eh.trycloudflare.com",
+                      "active": True})
+        self.assertEqual(state.public_tunnel_base(),
+                         "https://two-eh.trycloudflare.com/")
+        self.publish({"url": "", "active": False})
+        self.assertEqual(state.public_tunnel_base(), "")
+
+    def test_tunnel_hosts(self):
+        for host in ("abc.trycloudflare.com", "abc.trycloudflare.com:443",
+                     "xyz.serveo.net",
+                     "1e83ac8adeb44108-49-37-47-96.serveousercontent.com",
+                     "ABC.TRYCLOUDFLARE.COM"):
+            self.assertTrue(state.is_public_tunnel_host(host), host)
+        for host in ("127.0.0.1", "localhost", "192.168.1.5",
+                     "files.example.com", "", None,
+                     "nottrycloudflare.com", "trycloudflare.com.evil.com"):
+            self.assertFalse(state.is_public_tunnel_host(host), str(host))
+
+    def test_normalize_public_base(self):
+        self.assertEqual(state.normalize_public_base("https://a/b?c=d"),
+                         "https://a/")
+        self.assertEqual(state.normalize_public_base(""), "")
+        self.assertEqual(state.normalize_public_base(None), "")
+        self.assertEqual(state.normalize_public_base("ftp://a/"), "")
+        self.assertEqual(state.normalize_public_base("a-trycloudflare.com"),
+                         "")
 
 
 if __name__ == "__main__":

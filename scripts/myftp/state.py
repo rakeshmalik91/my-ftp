@@ -11,6 +11,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import urllib.parse
 from logging.handlers import TimedRotatingFileHandler
 
 # layout:  <root>/scripts/myftp/state.py  +  <root>/assets  +  <root>/static
@@ -61,6 +62,19 @@ SHARE_ICON = "\U0001F5A5"
 
 SORT_COLUMNS = ("name", "size", "mtime")
 SORT_ORDERS = ("asc", "desc")
+
+# The public tunnel (tray-started cloudflared/Serveo) is a separate process,
+# so it publishes its live URL here for serve.py to read: Share buttons then
+# copy the tunnel URL instead of a LAN one, and a request that arrived through
+# the tunnel can be told apart from one that came in over the LAN or loopback.
+# The tray rewrites the file on every tunnel state change and clears it when
+# the tunnel stops; serve.py only reads it (cached on the file's stamp).
+TUNNEL_STATE_FILE = os.path.join(USER_CONFIG_DIR, "tunnel-url.json")
+PUBLIC_BASE = ""             # explicit --public-base override, "" = none
+HIDE_LOGS_ON_PUBLIC = True   # ?logs is refused on tunnel/public hosts
+PUBLIC_TUNNEL_HOST_SUFFIXES = (".trycloudflare.com", ".serveo.net",
+                               ".serveousercontent.com")
+_TUNNEL_FILE_CACHE = {"key": None, "url": ""}
 
 # Upload quota and disk headroom constraints
 MIN_DISK_HEADROOM = 50 * 1024 * 1024  # 50 MB minimum free disk headroom after upload
@@ -128,6 +142,55 @@ def save_view_config(cfg):
         return True
     except OSError:
         return False
+
+
+def normalize_public_base(url):
+    """A usable share base ('https://<host>/') from a tunnel URL, or ''."""
+    try:
+        parts = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return ""
+    return "%s://%s/" % (parts.scheme, parts.netloc)
+
+
+def is_public_tunnel_host(host):
+    """True when a bare hostname is a public-tunnel domain (any port)."""
+    host = str(host or "").strip().lower().split(":")[0].strip("[]")
+    if host in ("trycloudflare.com", "serveo.net", "serveousercontent.com"):
+        return True
+    return host.endswith(PUBLIC_TUNNEL_HOST_SUFFIXES)
+
+
+def public_tunnel_base():
+    """The live public tunnel URL ('https://<host>/'), or '' when none is on.
+
+    An explicit --public-base wins; otherwise the tray's tunnel-state file is
+    read (cached on its stamp, so a page render costs one stat). A file that
+    says the tunnel is not active reads as no tunnel, whatever URL it holds.
+    """
+    override = normalize_public_base(PUBLIC_BASE)
+    if override:
+        return override
+    try:
+        st = os.stat(TUNNEL_STATE_FILE)
+    except OSError:
+        _TUNNEL_FILE_CACHE.update({"key": None, "url": ""})
+        return ""
+    key = (TUNNEL_STATE_FILE, st.st_mtime_ns, st.st_size)
+    if _TUNNEL_FILE_CACHE.get("key") == key:
+        return _TUNNEL_FILE_CACHE["url"]
+    url = ""
+    try:
+        with open(TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+        if isinstance(stored, dict) and stored.get("active"):
+            url = normalize_public_base(stored.get("url"))
+    except (OSError, ValueError):
+        url = ""
+    _TUNNEL_FILE_CACHE.update({"key": key, "url": url})
+    return url
 
 
 def _stat_key(path):

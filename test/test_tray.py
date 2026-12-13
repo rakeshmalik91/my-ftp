@@ -99,7 +99,7 @@ def install_fake_qt():
     for name in ("QApplication", "QCheckBox", "QComboBox", "QFileDialog",
                  "QFormLayout", "QHBoxLayout", "QLabel", "QLineEdit", "QMenu",
                  "QMessageBox", "QProgressBar", "QPushButton", "QScrollArea",
-                 "QSpinBox", "QVBoxLayout", "QWidget", "QFrame"):
+                 "QSizePolicy", "QSpinBox", "QVBoxLayout", "QWidget", "QFrame"):
         setattr(qt_widgets, name, _any(name))
 
     binding = types.ModuleType(FAKE_BINDING)
@@ -162,6 +162,7 @@ tray.log_error = lambda message, *args: tray_errors.append(message % args
 # Keep tests isolated from the user's real tray-config.json
 _test_cfg_dir = tempfile.mkdtemp(prefix="myftp-tray-test-")
 tray.CONFIG_PATH = os.path.join(_test_cfg_dir, "tray-config.json")
+tray.TUNNEL_STATE_FILE = os.path.join(_test_cfg_dir, "tunnel-url.json")
 
 
 class FakeEdit:
@@ -326,6 +327,10 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["host"], "0.0.0.0")
         self.assertFalse(cfg["autostart"])
         self.assertFalse(cfg["openOnStart"])
+        self.assertEqual(cfg["tunnel_provider"], "cloudflare")
+        self.assertFalse(cfg["tunnel_enabled"])
+        self.assertTrue(cfg["hide_logs_on_public"])
+        self.assertIsNone(cfg["preferences_geometry"])
         self.assertIsNone(cfg["folder"])
         self.assertIsNone(cfg["upload_folder"])
         self.assertEqual(cfg["shares"],
@@ -341,13 +346,30 @@ class ConfigTests(unittest.TestCase):
     def test_stored_values_win(self):
         self.write_config({"port": 9123, "host": "127.0.0.1",
                            "autostart": True, "openOnStart": True,
-                           "upload_folder": "D:\\Up"})
+                           "upload_folder": "D:\\Up",
+                           "tunnel_provider": "serveo",
+                           "tunnel_enabled": True,
+                           "hide_logs_on_public": False,
+                           "preferences_geometry": {
+                               "x": 40, "y": 50, "width": 800, "height": 640}})
         cfg = tray.load_config()
         self.assertEqual(cfg["port"], 9123)
         self.assertEqual(cfg["host"], "127.0.0.1")
         self.assertTrue(cfg["autostart"])
         self.assertTrue(cfg["openOnStart"])
         self.assertEqual(cfg["upload_folder"], "D:\\Up")
+        self.assertEqual(cfg["tunnel_provider"], "serveo")
+        self.assertTrue(cfg["tunnel_enabled"])
+        self.assertFalse(cfg["hide_logs_on_public"])
+        self.assertEqual(cfg["preferences_geometry"],
+                         {"x": 40, "y": 50, "width": 800, "height": 640})
+
+    def test_bad_tunnel_and_geometry_values_fall_back(self):
+        self.write_config({"tunnel_provider": "carrier-pigeon",
+                           "preferences_geometry": {"x": "gone"}})
+        cfg = tray.load_config()
+        self.assertEqual(cfg["tunnel_provider"], "cloudflare")
+        self.assertIsNone(cfg["preferences_geometry"])
 
     def test_a_null_value_does_not_clobber_the_default(self):
         self.write_config({"port": None, "host": None})
@@ -524,13 +546,14 @@ class PreferencesValuesTests(unittest.TestCase):
     """The dialog's values(), read back without building any widget."""
 
     def dialog(self, rows, port=8999, upload="", autostart=False,
-               upload_enabled=True):
+               upload_enabled=True, hide_logs=True):
         instance = tray.PreferencesDialog.__new__(tray.PreferencesDialog)
         instance.rows = rows
         instance.port_spin = FakeSpin(port)
         instance.upload_edit = FakeEdit(upload)
         instance.upload_enabled_box = FakeCheck(upload_enabled)
         instance.autostart_box = FakeCheck(autostart)
+        instance.hide_logs_box = FakeCheck(hide_logs)
         return instance
 
     def row(self, name, path, enabled=True):
@@ -543,7 +566,8 @@ class PreferencesValuesTests(unittest.TestCase):
                          {"shares": [{"name": "Games", "path": "D:\\G"}],
                           "port": 8999, "upload_folder": "",
                           "upload_enabled": True,
-                          "autostart": False})
+                          "autostart": False,
+                          "hide_logs_on_public": True})
 
     def test_an_incomplete_row_is_left_out(self):
         dialog = self.dialog([self.row("", "D:\\G"),
@@ -563,12 +587,13 @@ class PreferencesValuesTests(unittest.TestCase):
     def test_the_rest_of_the_form(self):
         dialog = self.dialog([self.row("G", "D:\\G")], port=7000,
                              upload="D:\\Up", autostart=True,
-                             upload_enabled=False)
+                             upload_enabled=False, hide_logs=False)
         self.assertEqual(dialog.values(),
                          {"shares": [{"name": "G", "path": "D:\\G"}],
                           "port": 7000, "upload_folder": "D:\\Up",
                           "upload_enabled": False,
-                          "autostart": True})
+                          "autostart": True,
+                          "hide_logs_on_public": False})
 
     def test_disabled_folder_keeps_its_flag(self):
         dialog = self.dialog([
@@ -1044,6 +1069,315 @@ class TunnelTests(unittest.TestCase):
         self.assertFalse(instance.start_server())
         self.assertEqual(len(instance.notified), 1)
         self.assertTrue(instance.notified[0][1])
+
+
+class WindowGeometryTests(unittest.TestCase):
+    def test_a_saved_geometry_round_trips(self):
+        geo = {"x": 120, "y": 80, "width": 900, "height": 700}
+        self.assertEqual(tray.normalize_window_geometry(geo), geo)
+
+    def test_a_too_small_window_is_clamped_to_the_minimum(self):
+        geo = tray.normalize_window_geometry(
+            {"x": 0, "y": 0, "width": 300, "height": 200})
+        self.assertEqual((geo["width"], geo["height"]), (620, 440))
+
+    def test_unusable_geometries_read_as_none(self):
+        for geo in (None, "680x580", {}, {"x": 1},
+                    {"x": 0, "y": 0, "width": "wide", "height": 600},
+                    {"x": 0, "y": 0, "width": True, "height": 600},
+                    {"x": 0, "y": 0, "width": 99999, "height": 600}):
+            self.assertIsNone(tray.normalize_window_geometry(geo), str(geo))
+
+    def test_a_window_saved_on_a_gone_monitor_is_pulled_on_screen(self):
+        geo = {"x": 5000, "y": 3000, "width": 800, "height": 600}
+        pulled = tray.clamp_geometry_to_screen(geo, (0, 0, 1920, 1080))
+        self.assertLessEqual(pulled["x"] + 100, 1920)
+        self.assertLessEqual(pulled["y"] + 100, 1080)
+        self.assertEqual((pulled["width"], pulled["height"]), (800, 600))
+
+    def test_the_dialog_remembers_its_geometry_on_close(self):
+        instance = tray.PreferencesDialog.__new__(tray.PreferencesDialog)
+        instance.x = lambda: 33
+        instance.y = lambda: 44
+        instance.width = lambda: 812
+        instance.height = lambda: 601
+        instance._remember_geometry()
+        self.assertEqual(instance.window_geometry,
+                         {"x": 33, "y": 44, "width": 812, "height": 601})
+
+
+class TunnelPersistenceTests(unittest.TestCase):
+    def test_the_serveo_label_does_not_claim_downloads_are_blocked(self):
+        label = dict(tray.TUNNEL_PROVIDERS)["serveo"]
+        self.assertNotIn("no download,", label.lower())
+        self.assertIn("downloads allowed", label)
+
+    def test_a_provider_name_is_validated(self):
+        self.assertEqual(tray.valid_tunnel_provider("serveo"), "serveo")
+        self.assertEqual(tray.valid_tunnel_provider("bogus"), "cloudflare")
+        self.assertEqual(tray.valid_tunnel_provider(None), "cloudflare")
+
+    def test_the_tunnel_state_file_round_trips(self):
+        tmp = tempfile.mkdtemp(prefix="myftp-tunstate-")
+        saved = tray.TUNNEL_STATE_FILE
+        tray.TUNNEL_STATE_FILE = os.path.join(tmp, "tunnel-url.json")
+        try:
+            self.assertTrue(tray.write_tunnel_state_file(
+                "https://abc.trycloudflare.com", "cloudflare", True))
+            with open(tray.TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
+                stored = json.load(f)
+            self.assertEqual(stored["url"], "https://abc.trycloudflare.com")
+            self.assertEqual(stored["provider"], "cloudflare")
+            self.assertTrue(stored["active"])
+            # stopping clears the URL even if a stale one is handed in
+            self.assertTrue(tray.write_tunnel_state_file("", "cloudflare",
+                                                         False))
+            with open(tray.TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
+                stored = json.load(f)
+            self.assertEqual(stored["url"], "")
+            self.assertFalse(stored["active"])
+        finally:
+            tray.TUNNEL_STATE_FILE = saved
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_setting_the_state_publishes_the_active_url(self):
+        instance = app()
+        instance._set_tunnel_state(
+            state="active", url="https://xyz.trycloudflare.com")
+        with open(tray.TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+        self.assertTrue(stored["active"])
+        self.assertEqual(stored["url"], "https://xyz.trycloudflare.com")
+        instance._set_tunnel_state(state="stopped", url="")
+        with open(tray.TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+        self.assertFalse(stored["active"])
+
+    def test_starting_a_tunnel_remembers_it_was_wanted(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "port": 8999})
+        starts = []
+
+        class FakeThread:
+            def __init__(self, target=None, args=(), daemon=None):
+                starts.append((target, args))
+
+            def start(self):
+                pass
+
+        saved_thread = tray.threading.Thread
+        tray.threading.Thread = FakeThread
+        try:
+            self.assertTrue(instance.start_tunnel("serveo"))
+        finally:
+            tray.threading.Thread = saved_thread
+        self.assertTrue(instance.config["tunnel_enabled"])
+        self.assertEqual(instance.config["tunnel_provider"], "serveo")
+        self.assertEqual(len(starts), 1)
+
+    def test_only_an_explicit_stop_forgets_the_tunnel(self):
+        instance = app()
+        instance.setIcon = lambda icon: None
+        instance.setToolTip = lambda tip: None
+        instance.tunnel_proc = FakeProc(running=True)
+        instance.config["tunnel_enabled"] = True
+        instance.stop_tunnel(announce=False)
+        self.assertTrue(instance.config["tunnel_enabled"],
+                        "an internal stop keeps the wanted state")
+        instance.config["tunnel_enabled"] = True
+        instance.tunnel_proc = FakeProc(running=True)
+        instance.stop_tunnel(announce=True, forget=True)
+        self.assertFalse(instance.config["tunnel_enabled"],
+                         "the dialog's Stop button switches it off for good")
+
+    def test_a_live_tunnel_is_announced_once_with_its_url(self):
+        instance = app()
+        instance._last_tunnel_state = "connecting"
+        instance._set_tunnel_state(
+            state="active", url="https://live.trycloudflare.com")
+        instance._refresh_state()
+        instance._refresh_state()
+        announced = [text for text, _warn in instance.notified
+                     if "live.trycloudflare.com" in text]
+        self.assertEqual(len(announced), 1)
+
+    def test_restarting_carries_a_live_tunnel_over(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "host": "0.0.0.0", "port": 8999})
+        instance.setIcon = lambda icon: None
+        instance.setToolTip = lambda tip: None
+        instance.proc = FakeProc(running=True)
+        instance.tunnel_proc = FakeProc(running=True)
+        instance._set_tunnel_state(
+            state="active", url="https://old.trycloudflare.com")
+        instance.port_busy = lambda: False
+        relaunched = []
+        saved_popen, saved_icon = tray.subprocess.Popen, tray.tray_icon
+        tray.subprocess.Popen = lambda cmd, **kw: relaunched.append(cmd) \
+            or FakeProc()
+        tray.tray_icon = lambda public=False: "icon"
+        try:
+            instance.restart_app()
+        finally:
+            tray.subprocess.Popen, tray.tray_icon = saved_popen, saved_icon
+        cfg = tray.load_config()
+        self.assertTrue(cfg["tunnel_enabled"],
+                        "the relaunched tray restores the tunnel")
+        self.assertTrue(any("new URL" in text for text, _w
+                            in instance.notified),
+                        "the user is warned the public URL will change")
+        self.assertEqual(len(relaunched), 1)
+
+    def test_server_start_restores_a_wanted_tunnel(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "host": "0.0.0.0", "port": 8999,
+                        "tunnel_enabled": True})
+        instance.setIcon = lambda icon: None
+        instance.setToolTip = lambda tip: None
+        instance.port_busy = lambda: False
+        restored = []
+        instance.start_tunnel = lambda provider=None: restored.append(True) \
+            or True
+        saved = (tray.subprocess.Popen, tray.SERVE_PY, tray.tray_icon)
+        tray.SERVE_PY = __file__
+        tray.tray_icon = lambda public=False: "icon"
+        tray.subprocess.Popen = lambda cmd, **kw: FakeProc()
+        try:
+            self.assertTrue(instance.start_server(announce=False))
+        finally:
+            (tray.subprocess.Popen, tray.SERVE_PY,
+             tray.tray_icon) = saved
+        self.assertEqual(restored, [True])
+
+    def test_the_hide_logs_choice_rides_on_the_server_command_line(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "host": "0.0.0.0", "port": 8999,
+                        "hide_logs_on_public": False})
+        instance.setIcon = lambda icon: None
+        instance.setToolTip = lambda tip: None
+        instance.port_busy = lambda: False
+        started = {}
+        saved = (tray.subprocess.Popen, tray.SERVE_PY, tray.tray_icon)
+        tray.SERVE_PY = __file__
+        tray.tray_icon = lambda public=False: "icon"
+
+        def popen(cmd, **kwargs):
+            started["cmd"] = cmd
+            return FakeProc()
+
+        tray.subprocess.Popen = popen
+        try:
+            self.assertTrue(instance.start_server(announce=False))
+        finally:
+            (tray.subprocess.Popen, tray.SERVE_PY,
+             tray.tray_icon) = saved
+        self.assertIn("--show-logs-on-public", started["cmd"])
+
+
+class TunnelDialogOpenTests(unittest.TestCase):
+    def dialog_with(self, instance):
+        dlg = tray.TunnelDialog(instance)
+        open_state = {"enabled": None}
+        dlg.open_btn = types.SimpleNamespace(
+            setEnabled=lambda v: open_state.update({"enabled": v}),
+            setText=lambda t: None, clicked=None)
+        dlg.copy_btn = types.SimpleNamespace(
+            setEnabled=lambda v: None, setText=lambda t: None)
+        dlg.stop_btn = types.SimpleNamespace(setEnabled=lambda v: None)
+        dlg.url_edit = FakeEdit("")
+        dlg.status_label = types.SimpleNamespace(setText=lambda t: None)
+        dlg.progress = types.SimpleNamespace(setRange=lambda a, b: None,
+                                             setValue=lambda v: None)
+        return dlg, open_state
+
+    def test_open_in_browser_is_enabled_only_with_a_url(self):
+        instance = app()
+        dlg, open_state = self.dialog_with(instance)
+        instance._set_tunnel_state(state="connecting", url="")
+        dlg.sync_ui()
+        self.assertFalse(open_state["enabled"])
+        instance._set_tunnel_state(
+            state="active", url="https://open-me.trycloudflare.com")
+        dlg.sync_ui()
+        self.assertTrue(open_state["enabled"])
+
+    def test_open_in_browser_opens_the_tunnel_url(self):
+        instance = app()
+        dlg, _state = self.dialog_with(instance)
+        instance._set_tunnel_state(
+            state="active", url="https://open-me.trycloudflare.com")
+        dlg.sync_ui()
+        opened = []
+        saved_gui = getattr(tray.QtGui, "QDesktopServices", None)
+        tray.QtGui.QDesktopServices = types.SimpleNamespace(
+            openUrl=lambda url: opened.append(url.url))
+        try:
+            dlg._open_in_browser()
+        finally:
+            if saved_gui is None:
+                del tray.QtGui.QDesktopServices
+            else:
+                tray.QtGui.QDesktopServices = saved_gui
+        self.assertEqual(opened, ["https://open-me.trycloudflare.com"])
+
+
+class PreferencesTunnelWarningTests(unittest.TestCase):
+    """Saving Preferences over a live tunnel restarts it (new URL): the user
+    is warned first and can back out with nothing saved."""
+
+    def fake_dialog(self, geometry):
+        class FakeDialog:
+            def __init__(self):
+                self.window_geometry = geometry
+
+            def exec(self):
+                return tray.QDialog.Accepted
+
+            def values(self):
+                return {"shares": [{"name": "G", "path": "D:\\G"},
+                                   {"name": "H", "path": "D:\\H"}],
+                        "port": 8999, "upload_folder": "",
+                        "upload_enabled": True, "autostart": False,
+                        "hide_logs_on_public": True}
+
+        return FakeDialog
+
+    def run_save(self, confirm, geometry=None):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "host": "0.0.0.0", "port": 8999,
+                        "upload_enabled": True, "hide_logs_on_public": True})
+        instance.setIcon = lambda icon: None
+        instance.setToolTip = lambda tip: None
+        instance.proc = FakeProc(running=True)
+        instance.tunnel_proc = FakeProc(running=True)
+        instance._confirm_tunnel_restart = lambda: confirm
+        restarted = []
+        instance.restart_app = lambda: restarted.append(True)
+        saved = (tray.PreferencesDialog, tray.tray_icon)
+        tray.PreferencesDialog = (
+            lambda config, autostart_on, parent=None:
+            self.fake_dialog(geometry)())
+        tray.tray_icon = lambda public=False: "icon"
+        try:
+            instance.show_preferences()
+        finally:
+            tray.PreferencesDialog, tray.tray_icon = saved
+        return instance, restarted
+
+    def test_declining_the_warning_saves_nothing(self):
+        instance, restarted = self.run_save(confirm=False)
+        self.assertEqual(instance.config["shares"],
+                         [{"name": "G", "path": "D:\\G"}],
+                         "backing out leaves the old folders in place")
+        self.assertEqual(restarted, [])
+
+    def test_accepting_restarts_and_remembers_the_window(self):
+        geometry = {"x": 10, "y": 20, "width": 800, "height": 620}
+        instance, restarted = self.run_save(confirm=True, geometry=geometry)
+        self.assertEqual(len(instance.config["shares"]), 2)
+        self.assertEqual(restarted, [True])
+        self.assertEqual(instance.config["preferences_geometry"], geometry)
+        self.assertEqual(tray.load_config()["preferences_geometry"], geometry)
 
 
 if __name__ == "__main__":

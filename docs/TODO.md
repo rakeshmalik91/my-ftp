@@ -12,14 +12,14 @@
 
 ### 2026-12-11
 
-- [ ] when public tunnel is on, share url buttons should copy with public url
+- [x] when public tunnel is on, share url buttons should copy with public url
 - [ ] create release with zip and msi. name release myftp-YYYY.MM.DD & tag YYYY.MM.DD. create a single batch script to compile, build, create release, tag and upload
-- [ ] make default height of settings window longer. on setting window resize spacing between components just are changing equally, should be handled correctly. should persist setting window size, position etc.
-- [ ] hide server logs on public url (make it configurable)
-- [ ] to check why public url stopped working after i added a new folder in setting. is it by design or bug? then we should at least restart the server & give a heads up as url would change
-- [ ] why does serveo public url mention "no download"? it allows download or not?
+- [x] make default height of settings window longer. on setting window resize spacing between components just are changing equally, should be handled correctly. should persist setting window size, position etc.
+- [x] hide server logs on public url (make it configurable)
+- [x] to check why public url stopped working after i added a new folder in setting. is it by design or bug? then we should at least restart the server & give a heads up as url would change
+- [x] why does serveo public url mention "no download"? it allows download or not?
 - [ ] to check why app crashed once while creating cloudflare tunnel
-- [ ] add "open in browser" button in public tunnel modal
+- [x] add "open in browser" button in public tunnel modal
 
 
 ### Older 

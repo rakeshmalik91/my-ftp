@@ -32,7 +32,7 @@ function makeTimers() {
   };
 }
 
-function page(base) {
+function page(base, isPublic) {
   const doc = new dom.Document();
   const actions = doc.createElement("div");
   actions.id = "header-actions";
@@ -50,13 +50,14 @@ function page(base) {
   const share = doc.createElement("button");
   share.id = "share-url-btn";
   share.setAttribute("data-base", base === undefined ? "" : base);
+  if (isPublic) share.setAttribute("data-public", "1");
   share.setAttribute("title", "Copy a link other devices can open");
   actions.appendChild(share);
   return doc;
 }
 
-function boot(base, location) {
-  const doc = page(base);
+function boot(base, location, isPublic) {
+  const doc = page(base, isPublic);
   const timers = makeTimers();
   const copied = [];
   const env = dom.install({
@@ -303,6 +304,49 @@ function boot(base, location) {
     assert.equal(doc.documentElement.classList.contains("is-ios"), true,
                  "iPadOS gets is-ios class for top header extension");
     console.log("ok 13  iOS/iPadOS adds is-ios class on documentElement");
+  }
+
+  /* while a public tunnel is on the Share base is the tunnel URL, marked
+     data-public, and it wins wherever the button is clicked */
+  {
+    const {click, copied, shareBtn} = boot(
+      "https://abc-123.trycloudflare.com/", undefined, true);
+    click(shareBtn);
+    await new Promise(function (resolve) { setImmediate(resolve); });
+    assert.equal(copied[0],
+                 "https://abc-123.trycloudflare.com/Music/Hindi/"
+                 + "?sort=name&order=asc",
+                 "on this machine Share copies the public tunnel URL");
+    console.log("ok 14  with a tunnel on, Share copies the public URL (localhost)");
+  }
+
+  /* the same from a phone on the LAN: the tunnel URL, not the LAN address */
+  {
+    const {click, copied, shareBtn} = boot(
+      "https://abc-123.trycloudflare.com/", {
+        pathname: "/Photos/IMG_1.jpg", search: "", hash: "",
+        href: "http://192.168.1.20:8999/Photos/IMG_1.jpg",
+        hostname: "192.168.1.20"}, true);
+    click(shareBtn);
+    await new Promise(function (resolve) { setImmediate(resolve); });
+    assert.equal(copied[0],
+                 "https://abc-123.trycloudflare.com/Photos/IMG_1.jpg",
+                 "on the LAN Share still copies the public tunnel URL");
+    console.log("ok 15  with a tunnel on, Share copies the public URL (LAN)");
+  }
+
+  /* and through the tunnel itself the public base is the page's own host */
+  {
+    const {click, copied, shareBtn} = boot(
+      "https://abc-123.trycloudflare.com/", {
+        pathname: "/Photos/", search: "?q=cat", hash: "",
+        href: "https://abc-123.trycloudflare.com/Photos/?q=cat",
+        hostname: "abc-123.trycloudflare.com"}, true);
+    click(shareBtn);
+    await new Promise(function (resolve) { setImmediate(resolve); });
+    assert.equal(copied[0],
+                 "https://abc-123.trycloudflare.com/Photos/?q=cat");
+    console.log("ok 16  through the tunnel, Share copies the tunnel URL");
   }
 
   console.log("\nclient: header menu and share - all assertions passed");

@@ -1,5 +1,6 @@
 /* myFTP header helpers loaded once on every page: the hamburger menu on
-   narrow screens and the Share button that copies a LAN URL.
+   narrow screens and the Share button that copies a shareable URL (the LAN
+   address, or the public tunnel URL while a tunnel is on).
 
    These are wired by delegation on document so they keep working after the
    single-page router swaps the header in: the buttons they act on are found
@@ -68,8 +69,14 @@
     }
   });
 
-  /* Share copies the current URL, rewrapped to the LAN address so it opens on
-     other devices. The base lives on the button itself, fresh each page. */
+  /* Share copies the current URL, rewrapped to the button's base so it opens
+     on other devices: the LAN address normally, or the public tunnel URL
+     while a tunnel is on. The server marks a public base with data-public,
+     and that base wins wherever the button is clicked - on this machine, on
+     the LAN, or through the tunnel itself. A plain LAN base is only used
+     from loopback / the LAN itself; on some other public hostname the page's
+     own address is the link that works, so it is kept. The base lives on the
+     button itself, fresh each page. */
   document.addEventListener("click", function (e) {
     var t = e.target;
     var shareBtn = t && t.closest ? t.closest("#share-url-btn") : null;
@@ -112,7 +119,13 @@
     var host = location.hostname;
     var isLocal = host === "localhost" || host === "127.0.0.1"
       || host === "::1" || host === "";
-    var url = (base && isLocal)
+    var isPublicBase = shareBtn.getAttribute("data-public") === "1";
+    var baseHost = "";
+    if (base) {
+      try { baseHost = new URL(base).hostname; } catch (err) { baseHost = ""; }
+    }
+    var useBase = !!(base && (isPublicBase || isLocal || baseHost === host));
+    var url = useBase
       ? base.replace(/\/$/, "") + location.pathname + location.search
           + location.hash
       : location.href;

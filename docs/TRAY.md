@@ -42,6 +42,7 @@ Right-click the tray icon:
 | Menu item | What it does |
 | --- | --- |
 | \U0001F310 Open in browser | opens the folder list in the default browser |
+| \U0001F517 Public Tunnel... | starts/stops a public tunnel (Cloudflare or Serveo) and shows its temporary URL, with Copy and Open in browser buttons |
 | \u25B6 Start server | starts `serve.py` |
 | \u23F9 Stop server | stops it; the tray icon stays |
 | \u2699 Preferences... | opens the preferences window (below) |
@@ -68,9 +69,14 @@ hover state and a darker pressed state; disabled rows stay dimmed.
 | Port | 1-65535 |
 | Uploads folder | where the web app's Share uploads land; blank defaults to `<first served folder>\UPLOADS` |
 | Start with Windows | adds/removes a shortcut in the Startup folder |
+| Hide server logs on the public tunnel URL | on by default: the web app shows no Logs button and refuses `?logs` when a page is opened through the tunnel URL (the logs name local paths and every request) |
+| Window size/position | remembered in `tray-config.json` and restored next time; resizing the window only grows/shrinks the folder list - every other control keeps its fixed height and spacing |
 
-Saving restarts the server when a folder, the port or the uploads folder
-changed. Every row needs a
+Saving restarts the server when a folder, the port, the uploads folder or
+the hide-logs choice changed. If a public tunnel is live at that moment it
+is restarted with the server - on a **new** public URL - so saving first
+shows a warning ("the public URL will change") and backing out of it saves
+nothing. Every row needs a
 unique, slash-free name and a path; a path that is missing right now - a drive
 that is not connected - is **kept and marked `unavailable`** (red) rather than
 rejected, and the tray notes how many folders are unavailable after saving.
@@ -78,6 +84,29 @@ rejected, and the tray notes how many folders are unavailable after saving.
 The **Uploads folder** is not a served folder: it is served silently under
 `/__uploads__/` (shown as an "Uploads" tile on the home page) and never appears
 in the served-folder list here or in the web app's About.
+
+## Public tunnel
+
+**Public Tunnel...** exposes the server on a temporary HTTPS URL anyone with
+the link can open. The dialog shows the provider, progress, the URL once it
+is live (new URL on every start/restart), and **Copy**, **Open in browser**
+and **Stop** buttons. While a tunnel is on, the web app's **Share** buttons
+copy the public URL instead of the LAN address.
+
+- **Cloudflare Quick Tunnel** - downloads cloudflared on first use; uploads
+  through it are limited to 100 MB.
+- **Serveo via SSH** - uses the `ssh` already on PATH, nothing to download
+  (that is what Serveo's own "no downloads" pitch means - **file downloads
+  through it work like any tunnel**). It has no 100 MB limit, but the free
+  anonymous tunnel expires after 10 minutes, is bandwidth-capped and shows
+  a one-time browser warning page; a free Serveo account with your SSH key
+  removes the timer.
+
+A tunnel left on is remembered: restarting the tray (Preferences save or
+**Restart myFTP**) brings it back with the server - under a new URL, which
+a tray notification announces. Only the dialog's **Stop** button switches
+it off for good. The live URL is published to
+`<user-home>\.my-ftp\tunnel-url.json` for `serve.py` to read.
 
 `Start with Windows` creates
 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\my-ftp-tray.lnk`
