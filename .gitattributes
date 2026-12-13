@@ -1,2 +1,6 @@
 # Exclude the lib folder from GitHub language statistics
 lib/** linguist-vendored
+
+# Batch files must keep CRLF line endings: cmd's label lookup misbehaves on
+# LF-only .bat files
+*.bat text eol=crlf

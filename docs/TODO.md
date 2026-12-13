@@ -13,7 +13,7 @@
 ### 2026-12-11
 
 - [x] when public tunnel is on, share url buttons should copy with public url
-- [ ] create release with zip and msi. name release myftp-YYYY.MM.DD & tag YYYY.MM.DD. create a single batch script to compile, build, create release, tag and upload
+- [x] create release with zip and msi. name release myftp-YYYY.MM.DD & tag YYYY.MM.DD. create a single batch script to compile, build, create release, tag and upload
 - [x] make default height of settings window longer. on setting window resize spacing between components just are changing equally, should be handled correctly. should persist setting window size, position etc.
 - [x] hide server logs on public url (make it configurable)
 - [x] to check why public url stopped working after i added a new folder in setting. is it by design or bug? then we should at least restart the server & give a heads up as url would change

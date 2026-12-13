@@ -11,12 +11,12 @@ import shutil
 import struct
 import subprocess
 
-from myftp.state import NO_WINDOW, ROOT_DIR, _stat_key
+from myftp.state import DATA_ROOT, NO_WINDOW, _stat_key
 
 # ExifTool (vendored under lib/exif-tools) reads a raw file's embedded preview
 # JPEG reliably across every camera format. It is preferred when present; the
 # built-in TIFF reader below stays as a dependency-free fallback.
-EXIFTOOL = os.path.join(ROOT_DIR, "lib", "exif-tools", "exiftool.exe")
+EXIFTOOL = os.path.join(DATA_ROOT, "lib", "exif-tools", "exiftool.exe")
 if not os.path.isfile(EXIFTOOL):
     EXIFTOOL = shutil.which("exiftool") or ""
 

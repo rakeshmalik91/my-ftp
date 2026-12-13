@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- myFTP installer (WiX Toolset v3 authoring: candle.exe/light.exe needs no
+     .NET SDK, so release.bat can fetch the pinned v3.14.1 binaries itself).
+
+     The staged app files are harvested into files.wxs by
+     packaging/release_tools.py (wix-fragment) at release time, so this file
+     only carries the product identity, install location and shortcut.
+
+     Build (release.bat):
+       candle -arch x64 ^
+           -dStagingDir=<abs staging dir> -dProductVersion=<x.y.z.0> ^
+           packaging\product.wxs dist\gen\files.wxs
+       light -b <abs staging dir> -out dist\myftp-YYYY.MM.DD.msi ^
+           dist\gen\product.wixobj dist\gen\files.wixobj
+
+     ProductVersion comes from the release date with the year rebased
+     (2026.12.13 -> 26.12.13.0; MSI fields are capped at 255). The
+     UpgradeCode never changes: it is what ties upgrades together. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="myFTP"
+           Language="1033"
+           Version="$(var.ProductVersion)"
+           Manufacturer="Rakesh Malik"
+           UpgradeCode="e028a0d0-a029-4cca-b906-e3ab27ac6f99">
+    <Package Id="*"
+             Keywords="Installer"
+             Description="myFTP installer"
+             Comments="myFTP - serve local folders over HTTP"
+             InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"/>
+    <MajorUpgrade Schedule="afterInstallValidate"
+                   AllowSameVersionUpgrades="yes"
+                   DowngradeErrorMessage="A newer version of myFTP is already installed. Please uninstall it before installing this version."/>
+    <Media Id="1" Cabinet="myftp.cab" EmbedCab="yes"/>
+    <Icon Id="ProductIcon" SourceFile="$(var.StagingDir)\_internal\assets\my-ftp.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon"/>
+
+    <Feature Id="MainFeature" Title="myFTP" Level="1">
+      <ComponentGroupRef Id="AppFiles"/>
+      <ComponentRef Id="StartMenuShortcut"/>
+    </Feature>
+  </Product>
+
+  <Fragment>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="APPLICATIONFOLDER" Name="myFTP"/>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="StartMenuFolder" Name="myFTP">
+          <Component Id="StartMenuShortcut" Guid="*">
+            <Shortcut Id="AppShortcut"
+                      Name="myFTP"
+                      Description="myFTP tray server - serve local folders over HTTP"
+                      Target="[APPLICATIONFOLDER]myftp-tray.exe"
+                      WorkingDirectory="APPLICATIONFOLDER"/>
+            <RemoveFolder Id="RemoveStartMenuFolder" Directory="StartMenuFolder" On="uninstall"/>
+            <RegistryValue Root="HKCU" Key="Software\myFTP" Name="installed"
+                           Type="string" Value="" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+  </Fragment>
+</Wix>

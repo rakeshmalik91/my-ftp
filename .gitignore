@@ -24,3 +24,7 @@ logs/
 
 .coverage
 .idea
+
+# release builds (release.bat)
+/dist/
+/build/

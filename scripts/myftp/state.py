@@ -10,18 +10,32 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import tempfile
 import urllib.parse
 from logging.handlers import TimedRotatingFileHandler
 
 # layout:  <root>/scripts/myftp/state.py  +  <root>/assets  +  <root>/static
+# A frozen (PyInstaller) build has no scripts/ beside it: the exe's own
+# folder is the root the static/templates/assets/lib folders sit in, and its
+# logs go under %LOCALAPPDATA%\myFTP\logs because an install under
+# Program Files is not writable by the user running the app.
+FROZEN = bool(getattr(sys, "frozen", False))
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))          # myftp/
 SCRIPTS_DIR = os.path.dirname(PACKAGE_DIR)                        # scripts/
-ROOT_DIR = os.path.dirname(SCRIPTS_DIR)                           # project root
-ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
-STATIC_DIR = os.path.join(ROOT_DIR, "static")
+ROOT_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if FROZEN
+            else os.path.dirname(SCRIPTS_DIR))                    # project root
+# data files (static/templates/assets/lib) travel inside PyInstaller's
+# _internal folder in a frozen build, not beside the exe
+DATA_ROOT = getattr(sys, "_MEIPASS", ROOT_DIR) if FROZEN else ROOT_DIR
+ASSETS_DIR = os.path.join(DATA_ROOT, "assets")
+STATIC_DIR = os.path.join(DATA_ROOT, "static")
 STATIC_URL = "/__static__/"
-LOG_DIR = os.path.join(ROOT_DIR, "logs")
+if FROZEN:
+    LOG_DIR = os.path.join(os.environ.get("LOCALAPPDATA")
+                           or tempfile.gettempdir(), "myFTP", "logs")
+else:
+    LOG_DIR = os.path.join(ROOT_DIR, "logs")
 DEFAULT_LOG = os.path.join(LOG_DIR, "serve-debug.log")
 USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
 VIEW_CONFIG = os.path.join(USER_CONFIG_DIR, "view-config.json")
@@ -33,6 +47,13 @@ APP_TOUCH_ICON = os.path.join(ASSETS_DIR, "apple-touch-icon.png")
 MANIFEST_FILE = os.path.join(ASSETS_DIR, "manifest.json")
 LOG_BACKUPS = 3  # days of logs kept
 APP_VERSION = "1.0"
+# a release build stamps its date (YYYY.MM.DD) into a VERSION file beside the
+# exe (see release.bat); a source checkout has none and keeps the default
+try:
+    with open(os.path.join(ROOT_DIR, "VERSION"), "r", encoding="utf-8") as _vf:
+        APP_VERSION = _vf.read().strip() or APP_VERSION
+except OSError:
+    pass
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
 # All request/error diagnostics go here; the console stays clean.
 LOG = logging.getLogger("my-ftp")

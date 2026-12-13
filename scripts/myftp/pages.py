@@ -12,7 +12,7 @@ import urllib.parse
 
 from myftp import state
 from myftp.kinds import file_kind, is_hidden_name
-from myftp.state import (ROOT_DIR, SHARES, SHARE_ICON, UPLOADS_LABEL,
+from myftp.state import (DATA_ROOT, SHARES, SHARE_ICON, UPLOADS_LABEL,
                          UPLOAD_ICON, UPLOAD_SHARE_NAME)
 
 TAG_PATTERN = re.compile(r"%%([A-Za-z0-9_]+)%%")
@@ -45,7 +45,7 @@ def render_template(template, context=None, **kwargs):
 # templates: the HTML/CSS lives in templates/ so it can be edited on its own
 # --------------------------------------------------------------------------
 
-TEMPLATES_DIR = os.path.join(ROOT_DIR, "templates")
+TEMPLATES_DIR = os.path.join(DATA_ROOT, "templates")
 
 
 def _read_template(name):

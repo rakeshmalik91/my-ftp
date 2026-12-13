@@ -44,11 +44,22 @@ if sys.platform == "win32":
         pass
 
 # layout:  <root>/tray.pyw  +  <root>/scripts/serve.py  +  <root>/assets
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))          # project root
+# A frozen (PyInstaller) build has no tray.pyw/scripts beside it: the exe's
+# own folder is the root, the server is the sibling myftp-server exe, and
+# logs go under %LOCALAPPDATA%\myFTP\logs (Program Files is not writable).
+FROZEN = bool(getattr(sys, "frozen", False))
+SCRIPT_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if FROZEN
+              else os.path.dirname(os.path.abspath(__file__)))    # project root
 SCRIPTS_DIR = os.path.join(SCRIPT_DIR, "scripts")
-ASSETS_DIR = os.path.join(SCRIPT_DIR, "assets")
-LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
+# bundled data (the icon) sits in PyInstaller's _internal folder when frozen
+DATA_ROOT = getattr(sys, "_MEIPASS", SCRIPT_DIR) if FROZEN else SCRIPT_DIR
+ASSETS_DIR = os.path.join(DATA_ROOT, "assets")
+LOG_DIR = (os.path.join(os.environ.get("LOCALAPPDATA") or SCRIPT_DIR,
+                        "myFTP", "logs") if FROZEN
+           else os.path.join(SCRIPT_DIR, "logs"))
 SERVE_PY = os.path.join(SCRIPTS_DIR, "serve.py")
+SERVER_EXE = os.path.join(SCRIPT_DIR, "myftp-server.exe"
+                          if sys.platform == "win32" else "myftp-server")
 USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
 CONFIG_PATH = os.path.join(USER_CONFIG_DIR, "tray-config.json")
 DEFAULT_CONFIG_PATH = CONFIG_PATH
@@ -452,9 +463,17 @@ def set_autostart(enabled, config, parent=None):
     except OSError as exc:
         warn(parent, "Could not reach the Startup folder: %s" % exc)
         return False
-    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    if not os.path.isfile(pythonw):
-        pythonw = sys.executable
+    if FROZEN:
+        # the shortcut points straight at the tray exe; the share/port
+        # arguments are its command line
+        target_path = sys.executable
+        arg_prefix = ""
+    else:
+        target_path = os.path.join(os.path.dirname(sys.executable),
+                                   "pythonw.exe")
+        if not os.path.isfile(target_path):
+            target_path = sys.executable
+        arg_prefix = '"%s" ' % os.path.abspath(__file__).replace("'", "''")
     args = ' '.join('--share "%s=%s"' % (share["name"], share["path"])
                     for share in enabled_shares(config))
     args += ' --host %s --port %s' % (config["host"], config["port"])
@@ -463,13 +482,13 @@ def set_autostart(enabled, config, parent=None):
         "$sh = New-Object -COMObject WScript.Shell; "
         "$sc = $sh.CreateShortcut('%s'); "
         "$sc.TargetPath = '%s'; "
-        "$sc.Arguments = '\"%s\" %s'; "
+        "$sc.Arguments = '%s%s'; "
         "$sc.WorkingDirectory = '%s'; "
         "$sc.Description = 'my-ftp tray server'; "
         "$sc.Save();" % (lnk.replace("'", "''"),
-                         pythonw.replace("'", "''"),
-                         os.path.abspath(__file__).replace("'", "''"),
-                         args,
+                         target_path.replace("'", "''"),
+                         arg_prefix.replace("'", "''"),
+                         args.replace("'", "''"),
                          SCRIPT_DIR.replace("'", "''")))
     try:
         run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy",
@@ -1136,7 +1155,10 @@ class TrayApp(QSystemTrayIcon):
     def start_server(self, announce=True):
         if self.running:
             return True
-        if not os.path.isfile(SERVE_PY):
+        # frozen builds run the sibling server exe; source builds run
+        # serve.py with this same interpreter
+        server_target = SERVER_EXE if FROZEN else SERVE_PY
+        if not os.path.isfile(server_target):
             self.notify("serve.py was not found next to tray.pyw", True)
             return False
         active_shares = enabled_shares(self.config)
@@ -1155,7 +1177,7 @@ class TrayApp(QSystemTrayIcon):
                 self.notify("Port %d is already in use by another server."
                             % self.config["port"], True)
                 return False
-        cmd = [sys.executable, SERVE_PY]
+        cmd = [SERVER_EXE] if FROZEN else [sys.executable, SERVE_PY]
         for share in active_shares:
             cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
         if not self.config.get("upload_enabled", True):
@@ -1453,7 +1475,8 @@ class TrayApp(QSystemTrayIcon):
             if not self.port_busy():
                 break
             time.sleep(0.05)
-        cmd = [sys.executable, os.path.abspath(__file__)]
+        cmd = ([sys.executable] if FROZEN
+               else [sys.executable, os.path.abspath(__file__)])
         # the relaunched tray reloads shares (including disabled ones) and
         # upload_enabled from tray-config.json; only host/port ride along
         cmd += ["--host", self.config["host"], "--port", str(self.config["port"])]
