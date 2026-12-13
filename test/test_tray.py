@@ -1301,12 +1301,14 @@ class TunnelDialogOpenTests(unittest.TestCase):
         dlg.sync_ui()
         self.assertTrue(open_state["enabled"])
 
-    def test_open_in_browser_opens_the_tunnel_url(self):
+    def test_open_in_browser_opens_the_tunnel_url_and_closes_the_modal(self):
         instance = app()
         dlg, _state = self.dialog_with(instance)
         instance._set_tunnel_state(
             state="active", url="https://open-me.trycloudflare.com")
         dlg.sync_ui()
+        hidden = []
+        dlg.hide = lambda: hidden.append(True)
         opened = []
         saved_gui = getattr(tray.QtGui, "QDesktopServices", None)
         tray.QtGui.QDesktopServices = types.SimpleNamespace(
@@ -1319,6 +1321,8 @@ class TunnelDialogOpenTests(unittest.TestCase):
             else:
                 tray.QtGui.QDesktopServices = saved_gui
         self.assertEqual(opened, ["https://open-me.trycloudflare.com"])
+        self.assertEqual(hidden, [True],
+                         "the modal closes once the browser has the URL")
 
 
 class PreferencesTunnelWarningTests(unittest.TestCase):

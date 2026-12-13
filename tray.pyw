@@ -951,6 +951,7 @@ class TunnelDialog(QDialog):
         url = self.url_edit.text().strip()
         if url:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
+            self.hide()
 
     def _stop_tunnel(self):
         # the Stop button is the user switching the tunnel off, so it is
