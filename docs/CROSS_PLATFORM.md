@@ -199,6 +199,24 @@ unchanged: the web UI is already browser-based and platform-neutral.
    distro/brew.
 6. **`.gitignore`/`.gitattributes`** — ignore `.DS_Store` and friends;
    pin `*.sh`/`*.command`/`*.desktop` to LF.
+7. **Packaged vs external dependencies (verified against a staged build)** —
+   packaged by PyInstaller into `_internal/` when present in the build
+   environment (build scripts install them if missing): the CPython
+   runtime, PySide6 with its Qt platform/image-format plugins
+   (`qwindows`/`qxcb`/macOS equivalents are collected automatically and
+   were confirmed in a staged Windows build), Pillow (+ its binary
+   decoders) and pillow-heif, the app's `static`/`templates`/`assets`
+   data folders, and — Windows only — the vendored ExifTool tree under
+   `lib/`. External by design, with graceful fallbacks in code: `ffmpeg`/
+   `ffprobe` (video conversion/thumbnails; without it those features say
+   so and everything else works), a system `exiftool` on Linux/macOS
+   (built-in TIFF reader fallback), OpenSSH for Serveo (ships with macOS
+   and most Linux distros), and `cloudflared`, which the tray downloads
+   on first use into `<config-dir>/bin` (per-user, writable on every
+   platform - never the install folder). Linux builds additionally need
+   the system `libEGL`/`libGL`/`libxkbcommon` libraries at runtime in
+   the worst case; the release workflows install them before building so
+   PyInstaller can collect what it can.
 
 ## 7. Implementation checklist
 
@@ -239,8 +257,9 @@ unchanged: the web UI is already browser-based and platform-neutral.
   (`my-ftp-YYYY.MM.DD-windows-x64.zip` + `.msi`,
   `my-ftp-YYYY.MM.DD-linux-x64.tar.gz`,
   `my-ftp-YYYY.MM.DD-macos-arm64.tar.gz`) and SHA-256 checksums.
-  Re-running on a day whose tag already exists fails fast instead of
-  overwriting a published release.
+  Re-running on the same day **replaces** that day's tag and release (the
+  old release is deleted only after the new builds succeed); `release.bat
+  --upload` behaves the same way.
 
 ## 9. Non-goals / follow-ups
 

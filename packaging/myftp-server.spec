@@ -29,7 +29,9 @@ a = Analysis(
     pathex=[os.path.join(ROOT, "scripts")],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    # imported lazily inside images.pil_image(); name it explicitly so the
+    # frozen server always bundles Pillow when it is installed at build time
+    hiddenimports=["PIL.Image"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

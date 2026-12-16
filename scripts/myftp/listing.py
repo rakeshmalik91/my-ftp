@@ -174,7 +174,9 @@ def folder_share(path, exts, ratios, cache, limit=MUSIC_SCAN_LIMIT):
     try:
         for base, dirs, files in os.walk(path):
             dirs[:] = sorted(d for d in dirs if not is_hidden_name(d))
-            for name in files:
+            # sorted files too: the limit must stop at the same files on
+            # every platform (os.walk order is filesystem-dependent)
+            for name in sorted(files):
                 if is_hidden_name(name):
                     continue
                 try:

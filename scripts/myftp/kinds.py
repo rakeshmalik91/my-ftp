@@ -21,6 +21,12 @@ EXTRA_MIME = {
     ".woff2": "font/woff2",
     ".ico": "image/x-icon",
     ".wasm": "application/wasm",
+    # video/image types some platforms' mime registries lack (notably
+    # Windows), which would otherwise be served as application/octet-stream
+    # and lose their inline playback
+    ".mkv": "video/x-matroska",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
 }
 
 # Types the browser can render directly (served inline, never downloaded).

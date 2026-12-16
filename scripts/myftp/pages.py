@@ -85,7 +85,8 @@ def link_for(rel_path, trailing_slash=False):
     if rel_path in (".", ""):
         return "/"
     parts = [urllib.parse.quote(p)
-             for p in rel_path.replace(os.sep, "/").split("/") if p]
+             for p in rel_path.replace("\\", "/").replace(os.sep, "/")
+             .split("/") if p]
     url = "/" + "/".join(parts)
     return url + "/" if trailing_slash else url
 

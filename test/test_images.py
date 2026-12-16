@@ -455,7 +455,10 @@ class ThumbJpegTests(CacheDirCase):
         self.target = os.path.join(images.IMAGE_CACHE_DIR, "t.jpg")
 
     def real_picture(self):
-        from PIL import Image
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow not installed")
         path = os.path.join(self.root, "pic.png")
         Image.new("RGB", (800, 600), (200, 40, 90)).save(path, "PNG")
         return path
@@ -835,7 +838,10 @@ class ImageSizeTests(CacheDirCase):
 
     def real_png(self, name, size):
         """A PNG a decoder can really open (the fixtures are headers only)."""
-        from PIL import Image
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow not installed")
         path = os.path.join(self.root, name)
         Image.new("RGB", size, (10, 20, 30)).save(path, "PNG")
         return path

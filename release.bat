@@ -8,6 +8,7 @@ rem       Nothing is tagged, pushed or uploaded.
 rem   release.bat --upload
 rem       The local build, then: tag YYYY.MM.DD, push the branch and the tag,
 rem       and create GitHub release "myftp-YYYY.MM.DD" with the artifacts.
+rem       Re-running on the same day REPLACES that day's tag and release.
 rem       Requires a clean git tree, gh authenticated, and asks to confirm.
 rem
 rem Layout of the release: myftp-tray.exe and myftp-server.exe (onedir
@@ -74,12 +75,15 @@ if "%UPLOAD%"=="1" (
         git status --short
         exit /b 1
     )
+    rem A same-day rebuild replaces that day's tag/release instead of failing.
+    set "REPLACE_TAG="
     git rev-parse -q --verify "refs/tags/%TAG%" >nul 2>nul
-    if not errorlevel 1 (echo Tag %TAG% already exists locally. & exit /b 1)
+    if not errorlevel 1 set "REPLACE_TAG=1"
     git ls-remote --tags origin "refs/tags/%TAG%" > "%TEMP%\myftp-release-remote.txt"
     set "REMOTETAG="
     for /f "usebackq delims=" %%L in ("%TEMP%\myftp-release-remote.txt") do set "REMOTETAG=1"
-    if defined REMOTETAG (echo Tag %TAG% already exists on origin. & exit /b 1)
+    if defined REMOTETAG set "REPLACE_TAG=1"
+    if defined REPLACE_TAG echo Tag %TAG% already exists - the upload step will replace that day's release.
     for /f "usebackq delims=" %%B in (`git rev-parse --abbrev-ref HEAD`) do set "BRANCH=%%B"
     if "%BRANCH%"=="HEAD" (echo Detached HEAD - check out the branch to release first. & exit /b 1)
 )
@@ -110,6 +114,18 @@ python -c "import PySide6" >nul 2>nul
 if errorlevel 1 (
     echo Installing the tray dependencies ^(requirements.txt^)...
     python -m pip install -r requirements.txt
+    if errorlevel 1 goto :fail
+)
+python -c "import PIL" >nul 2>nul
+if errorlevel 1 (
+    echo Installing Pillow ^(bundled into the server exe for image previews^)...
+    python -m pip install Pillow
+    if errorlevel 1 goto :fail
+)
+python -c "import pillow_heif" >nul 2>nul
+if errorlevel 1 (
+    echo Installing pillow-heif ^(bundled for HEIC previews^)...
+    python -m pip install pillow-heif
     if errorlevel 1 goto :fail
 )
 
@@ -200,8 +216,17 @@ echo.
 echo === [8/8] Tag and publish ===
 choice /M "Create tag %TAG%, push %BRANCH%, and publish release myftp-%RELDATE% on GitHub"
 if errorlevel 2 (
-    echo Upload cancelled - the local artifacts in dist\ are untouched.
+    echo Upload cancelled - the local artifacts in dist\ are untouched, and any existing %TAG% release is untouched too.
     exit /b 0
+)
+rem Replace a same-day release/tag (deleted only now that the new build and
+rem tests have succeeded). Each delete tolerates "nothing there" - the
+rem precheck may have seen a local-only or remote-only tag.
+if defined REPLACE_TAG (
+    echo Replacing existing tag/release %TAG%...
+    gh release delete "%TAG%" --yes --cleanup-tag >nul 2>&1
+    git push origin ":refs/tags/%TAG%" >nul 2>&1
+    git tag -d "%TAG%" >nul 2>&1
 )
 git tag -a "%TAG%" -m "myftp-%RELDATE%"
 if errorlevel 1 goto :fail
@@ -231,6 +256,7 @@ echo       Nothing is tagged, pushed or uploaded.
 echo   release.bat --upload [--skip-tests] [--date YYYY.MM.DD]
 echo       As above, then tag YYYY.MM.DD, push, and publish the GitHub
 echo       release "myftp-YYYY.MM.DD" with the zip, the MSI and checksums.
+echo       Building again on the same day replaces that day's release.
 exit /b 0
 
 :usage_fail

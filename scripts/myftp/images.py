@@ -669,6 +669,11 @@ def scaled_image(path, scale=1.0, native_size=None):
                 os.replace(target + ".part", target)
             prune_image_cache()
             return target
+        if decodable and os.path.isfile(source):
+            # the cache copy could not be written (e.g. the cache folder is
+            # not writable): hand over the extracted preview itself rather
+            # than nothing - it is already a browser-paintable JPEG on disk
+            return source
         # a native image that could not be reduced still shows, full-size
         return path if ext in NATIVE_IMAGE_EXTS else None
 

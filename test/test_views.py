@@ -417,9 +417,13 @@ class AboutTests(ServeStateCase):
                          ["address", "app", "python", "serving", "version"])
         self.assertEqual(info["app"], "myFTP")
         self.assertEqual(info["serving"],
-                         "Downloads=%(root)s\\Downloads  "
-                         "music=%(root)s\\music  photos=%(root)s\\photos  "
-                         "mixed=%(root)s\\mixed" % {"root": self.root})
+                         "Downloads=%(downloads)s  "
+                         "music=%(music)s  photos=%(photos)s  "
+                         "mixed=%(mixed)s" % {
+                             "downloads": os.path.join(self.root, "Downloads"),
+                             "music": os.path.join(self.root, "music"),
+                             "photos": os.path.join(self.root, "photos"),
+                             "mixed": os.path.join(self.root, "mixed")})
 
     def test_the_full_page(self):
         handler = self.listing()

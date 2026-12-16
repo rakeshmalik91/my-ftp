@@ -124,15 +124,18 @@ def _artifact_description(name):
     """One-line description of a release artifact, by platform in its name."""
     lower = name.lower()
     if lower.endswith(".msi"):
-        return "Windows installer (per-machine, Start-menu shortcut)"
+        return ("Windows installer (per-machine, Start-menu shortcut; "
+                "optional `ffmpeg` for video previews)")
     if "macos" in lower or "darwin" in lower:
-        return ("macOS portable build (extract, run `./myftp-tray`; "
-                "needs `ffmpeg`/`exiftool` from Homebrew)")
+        return ("macOS portable build (extract, run `./myftp-tray`; needs "
+                "`ffmpeg`/`exiftool` from Homebrew; if macOS blocks the "
+                "app, run `xattr -dr com.apple.quarantine .` first)")
     if "linux" in lower:
         return ("Linux portable build (extract, run `./myftp-tray`; "
                 "needs `ffmpeg`/`exiftool` from your distro)")
     if "windows" in lower or lower.endswith(".zip"):
-        return "Windows portable build (unzip anywhere, run `myftp\\myftp-tray.exe`)"
+        return ("Windows portable build (unzip anywhere, run "
+                "`myftp\\myftp-tray.exe`; optional `ffmpeg` for video previews)")
     return "portable build (extract anywhere, run `myftp-tray`)"
 
 

@@ -20,22 +20,20 @@ def _primary_lan_ip():
         return ""
 
 
-def lan_addresses(port):
-    addrs = []
-    try:
-        hostname = socket.gethostname()
-        for info in socket.getaddrinfo(hostname, port, socket.AF_INET):
-            ip = info[4][0]
-            if ip not in addrs and not ip.startswith("127."):
-                addrs.append(ip)
-    except OSError:
-        pass
-    # On some Linux/macOS setups the hostname resolves only to loopback;
-    # the primary interface address is still reachable by other devices.
+def lan_addresses(port=None):
+    """The LAN address other devices can reach this machine at, if any.
+
+    Deliberately the routing-table answer only, never hostname resolution:
+    getaddrinfo(gethostname()) can stall for tens of seconds (or hang) on
+    macOS/mDNS setups, and this runs on the listing hot path (share_base),
+    so a slow answer would freeze every folder page. The UDP primary
+    address is the same address the hostname normally resolves to.
+    The port argument is kept for call-site compatibility.
+    """
     primary = _primary_lan_ip()
-    if primary and primary not in addrs and not primary.startswith("127."):
-        addrs.append(primary)
-    return addrs
+    if primary and not primary.startswith("127."):
+        return [primary]
+    return []
 
 
 def port_in_use(host, port):

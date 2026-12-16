@@ -210,14 +210,25 @@ def main():
         print(f"Debug log: {log_path}\n")
 
     ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg:
-        if args.video_encoder == "auto":
+    detect_thread = None
+    if ffmpeg and args.video_encoder == "auto":
+        # Probe for a hardware encoder in the background: spawning ffmpeg
+        # can take seconds on some platforms, and the socket is already
+        # listening - first requests must be answered (with the libx264
+        # fallback) instead of stalling in the backlog until it finishes.
+        def _detect_encoder():
             encoder = transcode.detect_h264_encoder(ffmpeg)
-        else:
-            encoder = args.video_encoder
-            transcode.H264_ENCODER = encoder
+            if state.LOG.handlers:
+                state.LOG.info("Transcode H.264 video encoder: %s", encoder)
+
+        detect_thread = threading.Thread(target=_detect_encoder,
+                                         name="encoder-detect", daemon=True)
+        detect_thread.start()
+    elif ffmpeg:
+        transcode.H264_ENCODER = args.video_encoder
         if state.LOG.handlers:
-            state.LOG.info("Transcode H.264 video encoder: %s", encoder)
+            state.LOG.info("Transcode H.264 video encoder: %s",
+                           args.video_encoder)
 
     if state.LOG.handlers:
         state.LOG.info("Started serving %s on %s (pid %d)",
@@ -232,4 +243,6 @@ def main():
             state.LOG.info("Stopped by user")
         print("\nStopped.")
     finally:
+        if detect_thread is not None:
+            detect_thread.join(timeout=2)
         server.server_close()

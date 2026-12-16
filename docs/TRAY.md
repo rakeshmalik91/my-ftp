@@ -102,8 +102,11 @@ is live (new URL on every start/restart), and **Copy**, **Open in browser**
 and **Stop** buttons. While a tunnel is on, the web app's **Share** buttons
 copy the public URL instead of the LAN address.
 
-- **Cloudflare Quick Tunnel** - downloads cloudflared on first use; uploads
-  through it are limited to 100 MB.
+- **Cloudflare Quick Tunnel** - downloads the official cloudflared binary
+  for your OS/architecture on first use into the `bin` folder of the
+  per-user config directory (an existing `cloudflared` on PATH, or one in
+  `lib/cloudflared/` beside the app, is used instead); uploads through it
+  are limited to 100 MB.
 - **Serveo via SSH** - uses the `ssh` already on PATH, nothing to download
   (that is what Serveo's own "no downloads" pitch means - **file downloads
   through it work like any tunnel**). It has no 100 MB limit, but the free
@@ -114,8 +117,10 @@ copy the public URL instead of the LAN address.
 A tunnel left on is remembered: restarting the tray (Preferences save or
 **Restart myFTP**) brings it back with the server - under a new URL, which
 a tray notification announces. Only the dialog's **Stop** button switches
-it off for good. The live URL is published to
-`<user-home>\.my-ftp\tunnel-url.json` for `serve.py` to read.
+it off for good. The live URL is published to `tunnel-url.json` in the
+per-user config directory (`~/.my-ftp` on Windows, `$XDG_CONFIG_HOME/my-ftp`
+on Linux, `~/Library/Application Support/myFTP` on macOS) for `serve.py`
+to read - both sides resolve the same path from the same helpers.
 
 `Start at login` creates the platform's login item pointing at the tray with
 the current `--share "Name=Path" ... --host ... --port ...` arguments;

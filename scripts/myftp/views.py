@@ -324,13 +324,16 @@ class ListingMixin:
         opts = "".join(
             f'<option value="{k}"{" selected" if k == sort_key else ""}>{lab}</option>'
             for k, lab in (("name", "Name"), ("size", "Size"), ("mtime", "Date")))
+        # (hoisted out of the f-string: a backslash in an f-string
+        # expression is a syntax error before Python 3.12)
+        sort_arrow = "\U0001F53C" if order == "asc" else "\U0001F53D"
         sort_box = (
             '<span class="sortbox" title="Sort">'
             # arrow first so it lines up with the other menu icons
             f'<a class="sortdir" id="sort-dir" '
             f'href="?sort={sort_key}&order={"desc" if order == "asc" else "asc"}" '
             f'title="Reverse order">'
-            f'{"\U0001F53C" if order == "asc" else "\U0001F53D"}</a>'
+            f'{sort_arrow}</a>'
             f'<span class="sortlabel">Order by</span>'
             f'<select class="sortsel" id="sort-key" aria-label="Sort by">{opts}</select>'
             '</span>')

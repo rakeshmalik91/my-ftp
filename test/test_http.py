@@ -1189,7 +1189,10 @@ class OrientedRawTests(unittest.TestCase):
     """
 
     def setUp(self):
-        from PIL import Image
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow not installed")
         self.root = tempfile.mkdtemp(prefix="myftp-orient-")
         self.pics = os.path.join(self.root, "pics")
         os.makedirs(self.pics)

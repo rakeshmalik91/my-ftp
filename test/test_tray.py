@@ -968,6 +968,8 @@ class TunnelTests(unittest.TestCase):
             exe = os.path.join(tmp, tray.cloudflared_exe_name())
             with open(exe, "wb") as f:
                 f.write(b"fake")
+            if sys.platform != "win32":
+                os.chmod(exe, 0o755)   # find_cloudflared requires the exec bit
             self.assertEqual(tray.find_cloudflared(), exe)
         finally:
             tray.shutil.which = saved_which

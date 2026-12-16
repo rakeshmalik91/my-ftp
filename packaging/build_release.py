@@ -62,6 +62,13 @@ def ensure_build_tools():
         run([sys.executable, "-m", "pip", "install", "PyInstaller"])
     if importlib.util.find_spec("PySide6") is None:
         run([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
+    if importlib.util.find_spec("PIL") is None:
+        # bundled into the frozen server by PyInstaller (image previews);
+        # without it the release silently loses Pillow-backed thumbnails
+        run([sys.executable, "-m", "pip", "install", "Pillow"])
+    if importlib.util.find_spec("pillow_heif") is None:
+        # optional HEIF/HEIC decoding, likewise bundled when present
+        run([sys.executable, "-m", "pip", "install", "pillow-heif"])
 
 
 def stage(stage_dir, release_date):
@@ -138,7 +145,7 @@ def main(argv=None):
     if not args.skip_tests:
         run([sys.executable, "-m", "compileall", "-q",
              "scripts", "tray.pyw", "packaging"])
-        run([sys.executable, os.path.join("test", "run_tests.py")])
+        run([sys.executable, "-u", os.path.join("test", "run_tests.py")])
     else:
         print("tests skipped (--skip-tests)")
 

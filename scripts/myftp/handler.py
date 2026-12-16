@@ -138,7 +138,11 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         Either is None when the path is outside every served folder.
         """
         path = urllib.parse.unquote(urllib.parse.urlsplit(url_path).path)
-        path = path.lstrip("/")
+        # a backslash is a separator in a URL path on every platform (it is
+        # how Windows-style links and traversal attempts arrive); without
+        # this, "..\\..\\x" is one odd filename on Linux/macOS instead of
+        # the escape it is on Windows
+        path = path.replace("\\", "/").lstrip("/")
         if not path:
             return "", None
         name, _, rest = path.partition("/")

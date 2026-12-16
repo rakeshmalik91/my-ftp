@@ -86,4 +86,4 @@ No third-party packages are installed, and `pytest` is not required.
 ## License
 
 [GNU General Public License v3](LICENSE) - Copyright (C) 2026 Rakesh Malik.
-Co-authored by Stepfun Step 5.
+Co-authored by Stepfun Step 5 and Meta Muse Ember 1.1.

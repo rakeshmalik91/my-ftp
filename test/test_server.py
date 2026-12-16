@@ -408,6 +408,36 @@ class BootTests(unittest.TestCase):
             proc.kill()
             proc.wait(timeout=30)
 
+    def wait_until_listening(self, proc, port):
+        """Poll the port with bare connects until the subprocess binds.
+
+        Polling with connect_ex (instead of full HTTP fetches with a 10s
+        timeout) keeps this fast even when the subprocess is slow to
+        start - on macOS CI a spawned serve.py can take tens of seconds
+        to answer its first request for environment reasons alone.
+        """
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                return False
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(0.25)
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    return True
+            time.sleep(0.1)
+        return False
+
+    def fetch_when_ready(self, url):
+        """Fetch, retrying briefly: answering can lag the listen socket."""
+        last_error = None
+        for _ in range(50):
+            try:
+                return fetch(url, 30)
+            except Exception as err:
+                last_error = err
+                time.sleep(0.2)
+        raise last_error
+
     def test_server_starts_and_answers(self):
         root = tempfile.mkdtemp(prefix="myftp-boot-")
         port = free_port()
@@ -418,16 +448,12 @@ class BootTests(unittest.TestCase):
                           "--log", "none"])
         try:
             url = "http://127.0.0.1:%d/" % port
-            status, body = b"", b""
-            for _ in range(100):
-                try:
-                    status, body = fetch(url, 10)
-                    break
-                except Exception:
-                    time.sleep(0.1)
+            self.assertTrue(self.wait_until_listening(proc, port),
+                            "the server never started listening")
+            status, body = self.fetch_when_ready(url)
             self.assertEqual(status, 200)
             self.assertIn("/Stuff", body.decode("utf-8"))
-            status, body = fetch(url + "Stuff/note.txt?raw=1", 10)
+            status, body = fetch(url + "Stuff/note.txt?raw=1", 30)
             self.assertEqual(status, 200)
             self.assertEqual(body, b"hello")
         finally:
@@ -439,13 +465,8 @@ class BootTests(unittest.TestCase):
         first = self.boot(["--share", "Stuff=%s" % root, "--port", str(port),
                            "--log", "none"])
         try:
-            # wait until the first one really answers
-            for _ in range(100):
-                try:
-                    fetch("http://127.0.0.1:%d/" % port, 10)
-                    break
-                except Exception:
-                    time.sleep(0.1)
+            # wait until the first one is really listening
+            self.assertTrue(self.wait_until_listening(first, port))
             second = self.boot(["--share", "Stuff=%s" % root, "--port",
                                 str(port), "--log",
                                 "none"])
@@ -472,13 +493,10 @@ class BootTests(unittest.TestCase):
             text=True)
         try:
             name = os.path.basename(root)
-            status, body = b"", b""
-            for _ in range(100):
-                try:
-                    status, body = fetch("http://127.0.0.1:%d/" % port, 10)
-                    break
-                except Exception:
-                    time.sleep(0.1)
+            self.assertTrue(self.wait_until_listening(proc, port),
+                            "the server never started listening")
+            status, body = self.fetch_when_ready(
+                "http://127.0.0.1:%d/" % port)
             self.assertEqual(status, 200)
             self.assertIn(name, body.decode("utf-8"))
             # and the uploads folder was made next to it

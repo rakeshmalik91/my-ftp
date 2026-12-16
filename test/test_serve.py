@@ -394,6 +394,9 @@ class ImageMetaTests(unittest.TestCase):
         self.assertEqual(first["rows"], second["rows"])
         with open(path, "wb") as f:
             f.write(fixtures.tiny_jpeg(800, 600))
+        # the cache key is (size, mtime) and the two tiny headers can share
+        # a size and (on a fast machine) an mtime tick: stamp it changed
+        os.utime(path, (2000000000.0, 2000000000.0))
         third = serve.image_meta(path)
         rows = {label: value for label, value in third["rows"]}
         self.assertEqual(rows["Dimensions"], "800 × 600")
@@ -527,10 +530,14 @@ class ImageDecodeThrottleTests(unittest.TestCase):
         root = tempfile.mkdtemp(prefix="myftp-throttle-")
         try:
             paths = []
+            from PIL import Image
             for i in range(24):
                 p = os.path.join(root, "t%02d.jpg" % i)
-                with open(p, "wb") as f:
-                    f.write(fixtures.tiny_jpeg(640, 480))
+                # a real, decodable JPEG: a header-only fixture's size
+                # cannot be read by every Pillow version, which would let
+                # this test pass without ever reaching the decode throttle
+                Image.new("RGB", (640, 480), (i * 10 % 256, 40, 200)).save(
+                    p, "JPEG")
                 paths.append(p)
 
             permits = max(1, (os.cpu_count() or 2) - 1)
@@ -538,14 +545,14 @@ class ImageDecodeThrottleTests(unittest.TestCase):
             guard = threading.Lock()
             real = images._pil_reduce
 
-            def wrapper(source, width, target):
+            def wrapper(source, width, target, orientation=None):
                 with guard:
                     seen["now"] += 1
                     seen["max"] = max(seen["max"], seen["now"])
                 try:
                     # hold the permit so the requests truly overlap
                     time.sleep(0.02)
-                    return real(source, width, target)
+                    return real(source, width, target, orientation)
                 finally:
                     with guard:
                         seen["now"] -= 1

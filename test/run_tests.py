@@ -4,6 +4,8 @@ server) and the client tests (the static JavaScript, through node).
 usage:  python test\\run_tests.py [-v]
 exits non-zero when anything fails.
 """
+import faulthandler
+import importlib
 import os
 import re
 import shutil
@@ -24,11 +26,22 @@ OK_LINE = re.compile(r"^ok \d+")
 
 
 def run_python_tests(verbose):
-    print("=" * 72)
-    print("server: scripts\\serve.py")
-    print("=" * 72)
+    print("=" * 72, flush=True)
+    print("server: scripts\\serve.py", flush=True)
+    print("=" * 72, flush=True)
     loader = unittest.TestLoader()
+    # import each test module with a progress line first: if a platform
+    # ever hangs during discovery (as the macOS CI jobs did), the last
+    # line names the module instead of leaving a silent, dotless run
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    for filename in sorted(os.listdir(HERE)):
+        if filename.startswith("test_") and filename.endswith(".py"):
+            print("importing %s..." % filename[:-3], flush=True)
+            importlib.import_module(filename[:-3])
     suite = loader.discover(HERE, pattern="test_*.py")
+    print("discovered %d tests; running..." % suite.countTestCases(),
+          flush=True)
     result = unittest.TextTestRunner(verbosity=2 if verbose else 1).run(suite)
     print("python: %d tests, %d failures, %d errors"
           % (result.testsRun, len(result.failures), len(result.errors)))
@@ -89,6 +102,16 @@ def run_client_tests():
 
 
 def main(argv):
+    # A hung test (e.g. a live-server wait that never completes on some
+    # platform) must fail loudly with a stack trace instead of eating the
+    # whole CI job silently. The suite normally finishes in ~2 minutes;
+    # MYFTP_TEST_WATCHDOG overrides the limit in seconds (CI sets 300).
+    try:
+        watchdog = int(os.environ.get("MYFTP_TEST_WATCHDOG", "600"))
+    except ValueError:
+        watchdog = 600
+    if watchdog > 0:
+        faulthandler.dump_traceback_later(watchdog, exit=True)
     verbose = "-v" in argv or "--verbose" in argv
     python_ok = run_python_tests(verbose)
     client_ok = run_client_tests()

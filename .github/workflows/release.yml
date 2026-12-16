@@ -1,0 +1,238 @@
+name: Release
+
+# Create a GitHub release from the latest master commit:
+#   tag     YYYY.MM.DD          (today, UTC - or the optional date input)
+#   release my-ftp-YYYY.MM.DD
+# Assets (built on each OS by packaging/build_release.py):
+#   my-ftp-YYYY.MM.DD-windows-x64.zip / .msi   (WiX MSI built Windows-only)
+#   my-ftp-YYYY.MM.DD-linux-x64.tar.gz
+#   my-ftp-YYYY.MM.DD-macos-arm64.tar.gz
+# plus SHA-256 checksums. Run manually (workflow_dispatch) from the master
+# branch. Building again on the same day REPLACES that day's release and
+# tag (the old release is deleted only once the new builds have succeeded,
+# so a failed build never destroys a published release).
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Release date/tag as YYYY.MM.DD (blank = today, UTC)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prep:
+    name: Guard master, compute release date
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      date: ${{ steps.date.outputs.date }}
+    steps:
+      - name: Require the master branch
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/master" ]; then
+            echo "::error::Releases are created from the latest master only (got ${{ github.ref }}). Run this workflow from the master branch."
+            exit 1
+          fi
+
+      - name: Compute the release date
+        id: date
+        env:
+          RELEASE_DATE_INPUT: ${{ inputs.date }}
+        run: |
+          if [ -n "$RELEASE_DATE_INPUT" ]; then
+            D="$RELEASE_DATE_INPUT"
+          else
+            D=$(date -u +%Y.%m.%d)
+          fi
+          if ! printf '%s' "$D" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$'; then
+            echo "::error::Release date '$D' is not in YYYY.MM.DD format."
+            exit 1
+          fi
+          echo "date=$D" >> "$GITHUB_OUTPUT"
+          echo "Release date/tag: $D (release my-ftp-$D)"
+
+  build:
+    name: Build ${{ matrix.platform }}-${{ matrix.arch }}
+    needs: prep
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            arch: x64
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+          - os: macos-latest
+            platform: macos
+            arch: arm64
+    env:
+      RELEASE_DATE: ${{ needs.prep.outputs.date }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install media tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libimage-exiftool-perl \
+            libegl1 libgl1 libxkbcommon-x11-0
+
+      - name: Install media tools (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          command -v exiftool >/dev/null || brew install exiftool
+
+      - name: Install media tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Pillow is bundled by PyInstaller when present (image previews),
+          # and the release build runs the full test suite
+          python -m pip install -r requirements.txt PyInstaller Pillow pillow-heif
+
+      # Full test suite (build_release defaults), then PyInstaller + stage +
+      # headless server smoke + archive + per-archive SHA-256.
+      - name: Build release archive
+        shell: bash
+        run: >-
+          python packaging/build_release.py --date "$RELEASE_DATE"
+          --server-only-smoke
+
+      # The MSI is Windows-only (WiX v3, same pinned binaries release.bat
+      # fetches). Staged folder is dist/stage/myftp from the step above.
+      - name: Build Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candle = (Get-Command candle -ErrorAction SilentlyContinue)
+          if ($candle) {
+            $candleExe = $candle.Source
+          } else {
+            New-Item -ItemType Directory -Force dist\tools | Out-Null
+            Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile 'dist\tools\wix314-binaries.zip'
+            Expand-Archive -Force 'dist\tools\wix314-binaries.zip' -DestinationPath 'dist\tools\wix3-extract'
+            $candleExe = (Get-ChildItem -Recurse -Filter candle.exe 'dist\tools\wix3-extract' | Select-Object -First 1).FullName
+          }
+          $lightExe = Join-Path (Split-Path $candleExe -Parent) 'light.exe'
+          $msiVersion = (python packaging/release_tools.py msi-version $env:RELEASE_DATE).Trim()
+          New-Item -ItemType Directory -Force dist\gen | Out-Null
+          python packaging/release_tools.py wix-fragment 'dist/stage/myftp' 'dist/gen/files.wxs'
+          & $candleExe -nologo -arch x64 "-dStagingDir=$PWD\dist\stage\myftp" "-dProductVersion=$msiVersion" -out 'dist\gen\' packaging\product.wxs 'dist\gen\files.wxs'
+          if ($LASTEXITCODE -ne 0) { throw "candle failed ($LASTEXITCODE)" }
+          $msi = "dist\my-ftp-$env:RELEASE_DATE-windows-x64.msi"
+          & $lightExe -nologo -b "$PWD\dist\stage\myftp" -out $msi 'dist\gen\product.wixobj' 'dist\gen\files.wixobj'
+          if ($LASTEXITCODE -ne 0) { throw "light failed ($LASTEXITCODE)" }
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/my-ftp-${{ env.RELEASE_DATE }}-${{ matrix.platform }}-${{ matrix.arch }}.*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Tag and publish my-ftp-${{ needs.prep.outputs.date }}
+    needs: [prep, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_DATE: ${{ needs.prep.outputs.date }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Checksums and release notes
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, sys
+          sys.path.insert(0, os.path.join(os.getcwd(), "packaging"))
+          import release_tools
+          date = os.environ["RELEASE_DATE"]
+          folder = "release-assets"
+          names = sorted(
+              n for n in os.listdir(folder)
+              if n.startswith("my-ftp-%s-" % date)
+              and n.endswith((".zip", ".tar.gz", ".msi")))
+          if not names:
+              raise SystemExit("no release artifacts found in %s" % folder)
+          sha_name = "my-ftp-%s-sha256.txt" % date
+          with open(os.path.join(folder, sha_name), "w", encoding="utf-8") as out:
+              for name in names:
+                  digest = hashlib.sha256()
+                  with open(os.path.join(folder, name), "rb") as f:
+                      for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                          digest.update(chunk)
+                  out.write("%s  %s\n" % (digest.hexdigest(), name))
+          notes = release_tools.release_notes_multi(
+              date, names, os.path.join(folder, sha_name))
+          with open("RELEASE_NOTES.md", "w", encoding="utf-8", newline="\n") as f:
+              f.write(notes)
+          print("artifacts:", ", ".join(names))
+          PY
+
+      # Same-day rebuild: replace the existing release/tag rather than
+      # failing. This runs only after every platform build above succeeded
+      # and the new artifacts are in hand, never before.
+      - name: Replace any existing same-day release
+        run: |
+          if gh release view "$RELEASE_DATE" >/dev/null 2>&1; then
+            echo "Release $RELEASE_DATE already exists - replacing it (tag will point at $GITHUB_SHA)"
+            gh release delete "$RELEASE_DATE" --yes --cleanup-tag
+          elif git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_DATE" >/dev/null 2>&1; then
+            echo "Tag $RELEASE_DATE exists without a release - replacing it"
+            git push origin ":refs/tags/$RELEASE_DATE"
+          fi
+
+      # gh creates the tag (pointing at this master commit) together with
+      # the release when the tag does not exist yet.
+      - name: Create tag and GitHub release
+        run: |
+          gh release create "$RELEASE_DATE" \
+            --title "my-ftp-$RELEASE_DATE" \
+            --target "$GITHUB_SHA" \
+            --notes-file RELEASE_NOTES.md \
+            release-assets/my-ftp-"$RELEASE_DATE"-*
+          gh release view "$RELEASE_DATE" --json url --jq .url

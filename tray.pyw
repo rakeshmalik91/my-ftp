@@ -34,6 +34,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -72,8 +73,7 @@ def _frozen_log_dir():
     """Log directory for a frozen build (see state.py:_frozen_log_dir)."""
     if sys.platform == "win32":
         return os.path.join(os.environ.get("LOCALAPPDATA")
-                            or os.path.dirname(os.path.abspath(sys.executable)),
-                            "myFTP", "logs")
+                            or tempfile.gettempdir(), "myFTP", "logs")
     home = os.path.expanduser("~")
     if sys.platform == "darwin":
         return os.path.join(home, "Library", "Logs", "myFTP")
@@ -971,7 +971,10 @@ def find_cloudflared():
         os.path.join(TUNNEL_BIN_DIR, exe),
         os.path.join(SCRIPT_DIR, "lib", "cloudflared", exe),
     ):
-        if os.path.isfile(candidate):
+        # a leftover download that lost its executable bit (or was written
+        # by something else) must not shadow a fresh download off-Windows
+        if os.path.isfile(candidate) and (
+                sys.platform == "win32" or os.access(candidate, os.X_OK)):
             return candidate
     return None
 
@@ -979,8 +982,14 @@ def find_cloudflared():
 def cloudflared_download_url():
     """Official GitHub release URL for the current OS and architecture."""
     machine = (platform.machine() or "").lower()
-    arch = "arm64" if ("arm64" in machine or "aarch64" in machine) else (
-        "386" if machine in ("x86", "i386", "i686") else "amd64")
+    if "arm64" in machine or "aarch64" in machine:
+        arch = "arm64"
+    elif machine.startswith("arm"):
+        arch = "arm"          # 32-bit Linux (cloudflared-linux-arm)
+    elif machine in ("x86", "i386", "i686"):
+        arch = "386"
+    else:
+        arch = "amd64"
     if sys.platform == "win32":
         os_name = "windows"
     elif sys.platform == "darwin":
@@ -1500,7 +1509,13 @@ class TrayApp(QSystemTrayIcon):
             if provider == "serveo":
                 exe = shutil.which("ssh")
                 if not exe:
-                    raise RuntimeError("ssh was not found on PATH")
+                    if sys.platform == "win32":
+                        hint = ("install the OpenSSH client (Settings > "
+                                "Apps > Optional features)")
+                    else:
+                        hint = "install openssh (brew/apt/dnf)"
+                    raise RuntimeError(
+                        "ssh was not found on PATH (%s)" % hint)
                 cmd = [
                     exe,
                     "-o", "StrictHostKeyChecking=no",
@@ -1732,7 +1747,8 @@ class TrayApp(QSystemTrayIcon):
             "Serve any local folder over HTTP with in-browser previews."
             "<br><br>"
             "&copy; Rakesh 2026<br>"
-            "Co-authored by: Stepfun Step 5"
+            "Co-authored by: Stepfun Step 5<br>"
+            "Meta Muse Ember 1.1"
             "<br><br>"
             "<span style='color:#8b93a3'>Licensed under the GNU GPL v3"
             ".</span>" % title)
