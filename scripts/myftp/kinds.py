@@ -5,6 +5,7 @@ downloaded and what is sniffed as text, so they are all kept together here.
 """
 import mimetypes
 import os
+import sys
 import urllib.parse
 
 # mimetypes misses some of these; module scripts need a JavaScript MIME type.
@@ -97,6 +98,10 @@ BINARY_EXT = IMAGE_EXTS | VIDEO_EXTS | AUDIO_EXTS | {
 
 TEXT_CACHE = {}
 
+# Windows device names: legal file names everywhere else, uncreatable there.
+WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {
+    "%s%d" % (prefix, n) for prefix in ("COM", "LPT") for n in range(1, 10)}
+
 
 def safe_upload_path(base, rel):
     """Join a client-supplied relative path onto base, staying inside base."""
@@ -111,6 +116,12 @@ def safe_upload_path(base, rel):
         if part[0] in "/\\" or ":" in part:
             return None
         if any(ch in part for ch in '<>|?*') or ord(part[0]) < 32:
+            return None
+        # Windows device names (CON, NUL, COM1, ...) cannot be created as
+        # files there at all; on Linux/macOS they are ordinary names, so
+        # the check is win32-only.
+        if sys.platform == "win32" and \
+                part.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES:
             return None
         parts.append(part)
     dest = os.path.normpath(os.path.join(base, *parts))
@@ -173,9 +184,13 @@ def mime_of(path):
 
 
 # Windows shell metadata and other noise that is never worth browsing.
+# Dot-prefixed names (.DS_Store, .Trash-*, .fseventsd, ...) are hidden by
+# is_hidden_name already; the non-dot macOS junk is listed here, and the
+# "Icon\r" entry is the literal macOS custom-folder-icon file name.
 HIDDEN_NAMES = {"desktop.ini", "thumbs.db", "ehthumbs.db", "folder.htt",
                 "pagefile.sys", "hiberfil.sys",
-                "$recycle.bin", "system volume information"}
+                "$recycle.bin", "system volume information",
+                "icon\r", "network trash folder", "temporary items"}
 
 
 def is_hidden_name(name):

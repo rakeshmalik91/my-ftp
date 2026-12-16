@@ -1,21 +1,30 @@
 # The system tray app
 
-[`tray.pyw`](../tray.pyw) runs the server from the Windows notification area.
-It is a Qt app, so it needs one Qt binding:
+[`tray.pyw`](../tray.pyw) runs the server from the system tray (the menu bar
+on macOS). It is a Qt app, so it needs one Qt binding:
 
 ```
 pip install -r requirements.txt      # PySide6, or PyQt6/PyQt5/PySide2
-pythonw tray.pyw [FOLDER] [--share NAME=PATH]... [--port 8999] [--host 0.0.0.0]
+pythonw tray.pyw [FOLDER] ...        # Windows
+python3 tray.pyw [FOLDER] ...        # Linux / macOS
 ```
 
-or double-click [`tray.bat`](../tray.bat), which checks for Python and PySide6
-first. Because it runs under `pythonw` there is no console window; failures go
-to `scripts\logs\tray-debug.log` (see [USAGE.md](USAGE.md#log-files)).
+or double-click [`tray.bat`](../tray.bat) (Windows), run `./tray.sh`
+(Linux), or double-click `tray.command` (macOS) — each checks for Python and
+a Qt binding first. Because it runs detached there is no console window;
+failures go to `logs/tray-debug.log` next to `tray.pyw` (see
+[USAGE.md](USAGE.md#log-files)). On Linux the tray icon needs a
+status-notifier host (GNOME needs the AppIndicator extension); with no
+desktop tray at all the app exits with a message, as on a headless Windows
+machine.
 
-Settings live in `assets\tray-config.json` and are re-read on every
-start: served folders, host, port, autostart and open-on-start. Command-line
-arguments override them. A single old-style `folder` entry is picked up as one
-folder named after it, and an empty list falls back to `D:\Downloads`.
+Settings live in `tray-config.json` in the per-user config directory
+(`~/.my-ftp` on Windows, `$XDG_CONFIG_HOME/my-ftp` on Linux,
+`~/Library/Application Support/myFTP` on macOS; an older `~/.my-ftp` copy
+is still read) and are re-read on every start: served folders, host, port,
+autostart and open-on-start. Command-line arguments override them. A single
+old-style `folder` entry is picked up as one folder named after it, and an
+empty list falls back to `D:\Downloads` on Windows, `~/Downloads` elsewhere.
 
 ## Served folders
 
@@ -68,7 +77,7 @@ hover state and a darker pressed state; disabled rows stay dimmed.
 | Served folders | a row per folder: name + path + a green/red available/unavailable flag + **Browse...**, with **Add folder** and **Remove** |
 | Port | 1-65535 |
 | Uploads folder | where the web app's Share uploads land; blank defaults to `<first served folder>\UPLOADS` |
-| Start with Windows | adds/removes a shortcut in the Startup folder |
+| Start at login ("Start with Windows" on Windows) | adds/removes the platform login item (below) |
 | Hide server logs on the public tunnel URL | on by default: the web app shows no Logs button and refuses `?logs` when a page is opened through the tunnel URL (the logs name local paths and every request) |
 | Window size/position | remembered in `tray-config.json` and restored next time; resizing the window only grows/shrinks the folder list - every other control keeps its fixed height and spacing |
 
@@ -108,10 +117,15 @@ a tray notification announces. Only the dialog's **Stop** button switches
 it off for good. The live URL is published to
 `<user-home>\.my-ftp\tunnel-url.json` for `serve.py` to read.
 
-`Start with Windows` creates
-`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\my-ftp-tray.lnk`
-pointing at `pythonw.exe tray.pyw --share "Name=Path" ...`; unchecking it
-removes the shortcut. The same setting is reported in the menu for convenience.
+`Start at login` creates the platform's login item pointing at the tray with
+the current `--share "Name=Path" ... --host ... --port ...` arguments;
+unchecking it removes the item:
+
+- Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\my-ftp-tray.lnk`
+  → `pythonw.exe tray.pyw ...`
+- Linux: `$XDG_CONFIG_HOME/autostart/my-ftp-tray.desktop`
+  (default `~/.config/autostart/`)
+- macOS: `~/Library/LaunchAgents/com.myftp.tray.plist` (launchd, `RunAtLoad`)
 
 ## Behaviour worth knowing
 

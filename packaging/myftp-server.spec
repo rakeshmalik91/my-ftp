@@ -1,8 +1,11 @@
 # PyInstaller spec: the myFTP server (scripts/serve.py) as a console exe.
-# Built by release.bat into dist\pyi\myftp-server\ (onedir). The data folders
-# are copied to the exe's own folder, which is what state.py resolves as the
-# root in a frozen build: <exe dir>\static, \templates, \assets, \lib.
+# Built by release.bat / release.sh into dist/pyi/myftp-server/ (onedir). The
+# data folders are copied to the exe's own folder, which is what state.py
+# resolves as the root in a frozen build: <exe dir>/static, /templates,
+# /assets, /lib. The vendored lib/ tree is a Windows ExifTool build, so it
+# is bundled on Windows only; Linux/macOS use a system exiftool on PATH.
 import os
+import sys
 
 ROOT = os.path.normpath(os.path.join(SPECPATH, ".."))
 
@@ -10,8 +13,16 @@ datas = [
     (os.path.join(ROOT, "static"), "static"),
     (os.path.join(ROOT, "templates"), "templates"),
     (os.path.join(ROOT, "assets"), "assets"),
-    (os.path.join(ROOT, "lib"), "lib"),
 ]
+if sys.platform == "win32":
+    datas.append((os.path.join(ROOT, "lib"), "lib"))
+
+if sys.platform == "win32":
+    ICON = os.path.join(ROOT, "assets", "my-ftp.ico")
+elif sys.platform == "darwin":
+    ICON = os.path.join(ROOT, "assets", "my-ftp.icns")
+else:
+    ICON = os.path.join(ROOT, "assets", "icon.png")
 
 a = Analysis(
     [os.path.join(ROOT, "scripts", "serve.py")],
@@ -43,7 +54,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=os.path.join(ROOT, "assets", "my-ftp.ico"),
+    icon=ICON,
 )
 
 coll = COLLECT(

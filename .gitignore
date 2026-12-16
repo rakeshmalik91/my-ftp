@@ -2,6 +2,12 @@
 __pycache__/
 *.py[cod]
 
+# macOS Finder metadata
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
 assets/tray-config.json
 assets/view-config.json
 !assets/icon.png

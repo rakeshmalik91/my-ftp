@@ -333,15 +333,16 @@ class ConfigTests(unittest.TestCase):
         self.assertIsNone(cfg["preferences_geometry"])
         self.assertIsNone(cfg["folder"])
         self.assertIsNone(cfg["upload_folder"])
-        self.assertEqual(cfg["shares"],
-                         [{"name": "Downloads", "path": "D:\\Downloads"}])
+        self.assertEqual(cfg["shares"], [{"name": "Downloads",
+                                           "path": tray.DEFAULT_FOLDER}])
 
     def test_a_missing_config_falls_back_to_the_default_folder(self):
-        # the tray has always defaulted to D:\Downloads, so a fresh install
-        # behaves the same way it always has
+        # the tray has always defaulted to a Downloads folder (D:\Downloads
+        # on Windows, ~/Downloads elsewhere), so a fresh install behaves
+        # the same way it always has
         cfg = tray.load_config()
-        self.assertEqual(cfg["shares"],
-                         [{"name": "Downloads", "path": "D:\\Downloads"}])
+        self.assertEqual(cfg["shares"], [{"name": "Downloads",
+                                           "path": tray.DEFAULT_FOLDER}])
 
     def test_stored_values_win(self):
         self.write_config({"port": 9123, "host": "127.0.0.1",
@@ -453,23 +454,29 @@ class StartupShortcutTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-lnk-")
         self.saved_appdata = os.environ.get("APPDATA")
-        self.saved = (tray.startup_lnk, tray.run_hidden, tray.warn)
+        self.saved = (tray.startup_lnk, tray.autostart_path,
+                      tray.run_hidden, tray.warn)
         os.environ["APPDATA"] = self.root
 
     def tearDown(self):
-        (tray.startup_lnk, tray.run_hidden, tray.warn) = self.saved
+        (tray.startup_lnk, tray.autostart_path,
+         tray.run_hidden, tray.warn) = self.saved
         if self.saved_appdata is None:
             os.environ.pop("APPDATA", None)
         else:
             os.environ["APPDATA"] = self.saved_appdata
         shutil.rmtree(self.root, ignore_errors=True)
 
+    @unittest.skipUnless(sys.platform == "win32",
+                         "the .lnk Startup shortcut is Windows-only")
     def test_it_lives_in_the_startup_folder(self):
         lnk = tray.startup_lnk()
         self.assertTrue(lnk.replace("/", "\\").endswith(
             "Microsoft\\Windows\\Start Menu\\Programs\\Startup"
             "\\my-ftp-tray.lnk"))
 
+    @unittest.skipUnless(sys.platform == "win32",
+                         "PowerShell .lnk creation is Windows-only")
     def test_enabling_writes_the_shortcut_through_powershell(self):
         calls = []
         tray.run_hidden = lambda cmd, timeout=60: calls.append((cmd, timeout))
@@ -491,7 +498,7 @@ class StartupShortcutTests(unittest.TestCase):
 
     def test_disabling_removes_the_file_and_runs_nothing(self):
         lnk = os.path.join(self.root, "my-ftp-tray.lnk")
-        tray.startup_lnk = lambda: lnk
+        tray.autostart_path = lambda: lnk
         with open(lnk, "w", encoding="utf-8") as f:
             f.write("x")
         calls = []
@@ -502,7 +509,7 @@ class StartupShortcutTests(unittest.TestCase):
 
     def test_disabling_when_there_is_no_shortcut_is_fine(self):
         lnk = os.path.join(self.root, "my-ftp-tray.lnk")
-        tray.startup_lnk = lambda: lnk
+        tray.autostart_path = lambda: lnk
         calls = []
         tray.run_hidden = lambda cmd, timeout=60: calls.append(cmd)
         self.assertTrue(tray.set_autostart(False, {"shares": []}))
@@ -511,12 +518,14 @@ class StartupShortcutTests(unittest.TestCase):
     def test_a_shortcut_that_cannot_be_removed_is_reported(self):
         lnk = os.path.join(self.root, "my-ftp-tray.lnk")
         os.makedirs(lnk)                  # a directory cannot be os.remove'd
-        tray.startup_lnk = lambda: lnk
+        tray.autostart_path = lambda: lnk
         warnings = []
         tray.warn = lambda parent, text, title="my-ftp": warnings.append(text)
         self.assertFalse(tray.set_autostart(False, {"shares": []}))
         self.assertEqual(len(warnings), 1)
 
+    @unittest.skipUnless(sys.platform == "win32",
+                         "PowerShell .lnk creation is Windows-only")
     def test_a_failed_powershell_run_is_reported(self):
         tray.warn = lambda parent, text, title="my-ftp": None
 
@@ -527,6 +536,8 @@ class StartupShortcutTests(unittest.TestCase):
         self.assertFalse(tray.set_autostart(
             True, {"shares": [], "host": "0.0.0.0", "port": 8999}))
 
+    @unittest.skipUnless(sys.platform == "win32",
+                         "PowerShell .lnk creation is Windows-only")
     def test_every_share_is_passed_on_the_command_line(self):
         script = {}
 
@@ -540,6 +551,51 @@ class StartupShortcutTests(unittest.TestCase):
             "host": "0.0.0.0", "port": 1234})
         self.assertIn('"A=D:\\A"', script["cmd"])
         self.assertIn('"B=D:\\B"', script["cmd"])
+
+
+@unittest.skipIf(sys.platform == "win32",
+                 "the .desktop/.plist login item is for Linux/macOS")
+class PosixAutostartTests(unittest.TestCase):
+    """set_autostart writes a launchd plist (macOS) or an XDG .desktop
+    entry (Linux) instead of a Windows shortcut."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="myftp-autostart-")
+        self.saved = tray.autostart_path
+        self.item = os.path.join(self.root, "sub", "my-ftp-tray-item")
+        tray.autostart_path = lambda: self.item
+
+    def tearDown(self):
+        tray.autostart_path = self.saved
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_the_path_matches_the_platform(self):
+        tray.autostart_path = self.saved
+        path = tray.autostart_path()
+        if sys.platform == "darwin":
+            self.assertTrue(path.replace(os.sep, "/").endswith(
+                "Library/LaunchAgents/com.myftp.tray.plist"), path)
+        else:
+            self.assertTrue(path.replace(os.sep, "/").endswith(
+                "autostart/my-ftp-tray.desktop"), path)
+
+    def test_enabling_writes_the_login_item_with_the_shares(self):
+        config = {"shares": [{"name": "Games", "path": "/srv/Games"}],
+                  "host": "0.0.0.0", "port": 8999}
+        self.assertTrue(tray.set_autostart(True, config))
+        with open(self.item, "rb") as f:
+            text = f.read().decode("utf-8", "replace")
+        self.assertIn("--share", text)
+        self.assertIn("Games=/srv/Games", text)
+        self.assertIn("--port", text)
+        self.assertIn("8999", text)
+
+    def test_disabling_removes_the_login_item(self):
+        config = {"shares": [], "host": "0.0.0.0", "port": 8999}
+        self.assertTrue(tray.set_autostart(True, config))
+        self.assertTrue(os.path.isfile(self.item))
+        self.assertTrue(tray.set_autostart(False, config))
+        self.assertFalse(os.path.exists(self.item))
 
 
 class PreferencesValuesTests(unittest.TestCase):
@@ -893,7 +949,13 @@ class TunnelTests(unittest.TestCase):
     def test_download_url_matches_platform(self):
         url = tray.cloudflared_download_url()
         self.assertTrue(url.startswith("https://github.com/cloudflare/cloudflared/"))
-        self.assertIn("cloudflared-", url)
+        if sys.platform == "win32":
+            self.assertIn("cloudflared-windows-", url)
+            self.assertTrue(url.endswith(".exe"), url)
+        elif sys.platform == "darwin":
+            self.assertIn("cloudflared-darwin-", url)
+        else:
+            self.assertIn("cloudflared-linux-", url)
 
     def test_find_cloudflared_checks_bin_dir(self):
         tmp = tempfile.mkdtemp(prefix="myftp-cf-")

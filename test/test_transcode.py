@@ -324,6 +324,10 @@ class H264EncoderTests(unittest.TestCase):
         self.assertIn("h264_amf", amf)
         self.assertIn("-quality", amf)
 
+        vt = transcode.h264_encoder_args("h264_videotoolbox")
+        self.assertIn("h264_videotoolbox", vt)
+        self.assertIn("-q:v", vt)
+
         x264 = transcode.h264_encoder_args("libx264")
         self.assertIn("libx264", x264)
         self.assertIn("ultrafast", x264)

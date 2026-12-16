@@ -89,8 +89,11 @@ def main():
     parser.add_argument("--max-upload", type=int, default=None,
                         help="Maximum upload file size in bytes (default: unlimited)")
     parser.add_argument("--video-encoder", default="auto",
-                        choices=["auto", "h264_nvenc", "h264_qsv", "h264_amf", "libx264"],
-                        help="H.264 video encoder for transcode (default: auto)")
+                        choices=["auto", "h264_nvenc", "h264_qsv", "h264_amf",
+                                 "h264_videotoolbox", "libx264"],
+                        help="H.264 video encoder for transcode (default: auto; "
+                             "auto prefers the platform GPU encoder: NVENC/QSV/AMF "
+                             "on Windows, VideoToolbox on macOS)")
     parser.add_argument("--log", metavar="FILE", default=state.DEFAULT_LOG,
                         help="Debug log file (default: logs/serve-debug.log "
                              "next to serve.py, or 'none' to disable)")
@@ -181,7 +184,8 @@ def main():
 
     if port_in_use(args.host, args.port) and not args.force:
         sys.exit(f"error: port {args.port} is already in use by another server.\n"
-                 f"       Close it (or run stop.bat, or pick --port N), then run again.\n"
+                 f"       Close it (stop.bat on Windows, stop.sh on Linux/macOS,\n"
+                 f"       or pick --port N), then run again.\n"
                  f"       Use --force only if you know it is not a serve.py instance.")
 
     try:

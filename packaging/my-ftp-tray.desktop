@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=myFTP Tray
+Comment=my-ftp tray server - serve local folders over HTTP
+Exec=myftp-tray
+Icon=my-ftp
+Terminal=false
+Categories=Network;FileTransfer;
+X-GNOME-Autostart-enabled=true

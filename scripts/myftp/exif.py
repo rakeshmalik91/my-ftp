@@ -10,15 +10,36 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 
 from myftp.state import DATA_ROOT, NO_WINDOW, _stat_key
 
-# ExifTool (vendored under lib/exif-tools) reads a raw file's embedded preview
-# JPEG reliably across every camera format. It is preferred when present; the
-# built-in TIFF reader below stays as a dependency-free fallback.
-EXIFTOOL = os.path.join(DATA_ROOT, "lib", "exif-tools", "exiftool.exe")
-if not os.path.isfile(EXIFTOOL):
-    EXIFTOOL = shutil.which("exiftool") or ""
+
+def _find_exiftool():
+    """The ExifTool to run, or "" when there is none.
+
+    The vendored tree under lib/exif-tools is a Windows (Strawberry Perl)
+    build: its exiftool.exe must never be executed on Linux/macOS. Off
+    Windows an executable vendored `exiftool` script wins, then the one on
+    PATH (apt libimage-exiftool-perl / brew exiftool). The built-in TIFF
+    reader below stays as the dependency-free fallback either way.
+    """
+    tools_dir = os.path.join(DATA_ROOT, "lib", "exif-tools")
+    if sys.platform == "win32":
+        bundled = os.path.join(tools_dir, "exiftool.exe")
+        if os.path.isfile(bundled):
+            return bundled
+    else:
+        bundled = os.path.join(tools_dir, "exiftool")
+        if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
+            return bundled
+    return shutil.which("exiftool") or ""
+
+
+# ExifTool reads a raw file's embedded preview JPEG reliably across every
+# camera format. It is preferred when present; the built-in TIFF reader
+# below stays as a dependency-free fallback.
+EXIFTOOL = _find_exiftool()
 
 # TIFF field sizes; ASCII, RATIONAL and SRATIONAL need extra handling.
 TIFF_TYPES = {1: ("B", 1), 2: ("s", 1), 3: ("H", 2), 4: ("I", 4), 5: ("II", 8),

@@ -18,9 +18,43 @@ from logging.handlers import TimedRotatingFileHandler
 # layout:  <root>/scripts/myftp/state.py  +  <root>/assets  +  <root>/static
 # A frozen (PyInstaller) build has no scripts/ beside it: the exe's own
 # folder is the root the static/templates/assets/lib folders sit in, and its
-# logs go under %LOCALAPPDATA%\myFTP\logs because an install under
-# Program Files is not writable by the user running the app.
+# logs go to the per-user log/state directory for the platform (under
+# %LOCALAPPDATA%\myFTP\logs on Windows) because an install under Program
+# Files is not writable by the user running the app. tray.pyw carries a
+# copy of the two helpers below: keep them in sync.
 FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def _user_config_dir():
+    """Where tray-config.json / view-config.json / tunnel-url.json live.
+
+    Windows keeps the historical ~/.my-ftp; Linux honours XDG_CONFIG_HOME
+    (default ~/.config/my-ftp); macOS uses ~/Library/Application Support.
+    A legacy ~/.my-ftp config from before this mapping is still read (see
+    load_view_config) so an upgrade does not lose preferences.
+    """
+    home = os.path.expanduser("~")
+    if sys.platform == "win32":
+        return os.path.join(home, ".my-ftp")
+    if sys.platform == "darwin":
+        return os.path.join(home, "Library", "Application Support", "myFTP")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    return os.path.join(base, "my-ftp")
+
+
+def _frozen_log_dir():
+    """Log directory for a frozen build (not writable install locations)."""
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("LOCALAPPDATA")
+                            or tempfile.gettempdir(), "myFTP", "logs")
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        return os.path.join(home, "Library", "Logs", "myFTP")
+    base = (os.environ.get("XDG_STATE_HOME")
+            or os.path.join(home, ".local", "state"))
+    return os.path.join(base, "my-ftp", "logs")
+
+
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))          # myftp/
 SCRIPTS_DIR = os.path.dirname(PACKAGE_DIR)                        # scripts/
 ROOT_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if FROZEN
@@ -31,13 +65,10 @@ DATA_ROOT = getattr(sys, "_MEIPASS", ROOT_DIR) if FROZEN else ROOT_DIR
 ASSETS_DIR = os.path.join(DATA_ROOT, "assets")
 STATIC_DIR = os.path.join(DATA_ROOT, "static")
 STATIC_URL = "/__static__/"
-if FROZEN:
-    LOG_DIR = os.path.join(os.environ.get("LOCALAPPDATA")
-                           or tempfile.gettempdir(), "myFTP", "logs")
-else:
-    LOG_DIR = os.path.join(ROOT_DIR, "logs")
+LOG_DIR = _frozen_log_dir() if FROZEN else os.path.join(ROOT_DIR, "logs")
 DEFAULT_LOG = os.path.join(LOG_DIR, "serve-debug.log")
-USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
+USER_CONFIG_DIR = _user_config_dir()
+LEGACY_USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
 VIEW_CONFIG = os.path.join(USER_CONFIG_DIR, "view-config.json")
 DEFAULT_VIEW_CONFIG = VIEW_CONFIG
 LEGACY_VIEW_CONFIG = os.path.join(ASSETS_DIR, "view-config.json")
@@ -141,8 +172,15 @@ def load_view_config():
     """Listing preferences remembered between sessions and shared by devices."""
     cfg = {"sort": "name", "order": "asc"}
     target = VIEW_CONFIG
-    if target == DEFAULT_VIEW_CONFIG and not os.path.isfile(target) and os.path.isfile(LEGACY_VIEW_CONFIG):
-        target = LEGACY_VIEW_CONFIG
+    if target == DEFAULT_VIEW_CONFIG and not os.path.isfile(target):
+        # a config written before the per-platform config dir existed, or
+        # the copy shipped in assets/ by very old builds
+        for candidate in (os.path.join(LEGACY_USER_CONFIG_DIR,
+                                       "view-config.json"),
+                          LEGACY_VIEW_CONFIG):
+            if candidate != target and os.path.isfile(candidate):
+                target = candidate
+                break
     try:
         with open(target, "r", encoding="utf-8") as f:
             stored = json.load(f)

@@ -1,4 +1,5 @@
-# serve.py, icon.py, run.bat and stop.bat need nothing but Python 3.8+.
+# The server (serve.py) and the POSIX launchers (run.sh/tray.sh/stop.sh)
+# need nothing but Python 3.8+ (3.9+ for the tray's Qt wheels).
 #
 # The system tray app (tray.pyw) uses one Qt binding - the first one
 # installed wins: PySide6, PyQt6, PyQt5 or PySide2.

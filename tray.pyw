@@ -1,17 +1,19 @@
-"""my-ftp system tray app - control serve.py from the Windows tray.
+"""my-ftp system tray app - control serve.py from the system tray.
 
 Usage:
-    pythonw tray.pyw [FOLDER] [--port 8999] [--host 0.0.0.0]
+    pythonw tray.pyw [FOLDER] [--port 8999] [--host 0.0.0.0]   (Windows)
+    python3 tray.pyw [FOLDER] [--port 8999] [--host 0.0.0.0]   (Linux/macOS)
 
 Requires PySide6:   pip install PySide6
 
-Right-click the tray icon for:
+Right-click the tray icon (menu-bar icon on macOS) for:
 
     Open in browser / Start / Stop / Restart / Preferences... /
     Open debug log / Exit
 
-Preferences (folder, port, start with Windows) live in the Preferences window;
-they are stored in tray-config.json next to this file.
+Preferences (folder, port, start at login) live in the Preferences window;
+they are stored in tray-config.json in the per-user config directory (see
+_user_config_dir below; ~/.my-ftp on Windows).
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
@@ -25,8 +27,10 @@ import argparse
 import json
 import logging
 import os
+import plistlib
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -46,25 +50,60 @@ if sys.platform == "win32":
 # layout:  <root>/tray.pyw  +  <root>/scripts/serve.py  +  <root>/assets
 # A frozen (PyInstaller) build has no tray.pyw/scripts beside it: the exe's
 # own folder is the root, the server is the sibling myftp-server exe, and
-# logs go under %LOCALAPPDATA%\myFTP\logs (Program Files is not writable).
+# logs go to the per-user log directory for the platform (Program Files /
+# /Applications are not writable). The two helpers below are copies of the
+# ones in scripts/myftp/state.py - keep them in sync, the server reads the
+# same config and tunnel-state files from the same places.
 FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def _user_config_dir():
+    """Where tray-config.json lives (see state.py:_user_config_dir)."""
+    home = os.path.expanduser("~")
+    if sys.platform == "win32":
+        return os.path.join(home, ".my-ftp")
+    if sys.platform == "darwin":
+        return os.path.join(home, "Library", "Application Support", "myFTP")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    return os.path.join(base, "my-ftp")
+
+
+def _frozen_log_dir():
+    """Log directory for a frozen build (see state.py:_frozen_log_dir)."""
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("LOCALAPPDATA")
+                            or os.path.dirname(os.path.abspath(sys.executable)),
+                            "myFTP", "logs")
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        return os.path.join(home, "Library", "Logs", "myFTP")
+    base = (os.environ.get("XDG_STATE_HOME")
+            or os.path.join(home, ".local", "state"))
+    return os.path.join(base, "my-ftp", "logs")
+
+
 SCRIPT_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if FROZEN
               else os.path.dirname(os.path.abspath(__file__)))    # project root
 SCRIPTS_DIR = os.path.join(SCRIPT_DIR, "scripts")
 # bundled data (the icon) sits in PyInstaller's _internal folder when frozen
 DATA_ROOT = getattr(sys, "_MEIPASS", SCRIPT_DIR) if FROZEN else SCRIPT_DIR
 ASSETS_DIR = os.path.join(DATA_ROOT, "assets")
-LOG_DIR = (os.path.join(os.environ.get("LOCALAPPDATA") or SCRIPT_DIR,
-                        "myFTP", "logs") if FROZEN
-           else os.path.join(SCRIPT_DIR, "logs"))
+LOG_DIR = _frozen_log_dir() if FROZEN else os.path.join(SCRIPT_DIR, "logs")
 SERVE_PY = os.path.join(SCRIPTS_DIR, "serve.py")
 SERVER_EXE = os.path.join(SCRIPT_DIR, "myftp-server.exe"
                           if sys.platform == "win32" else "myftp-server")
-USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
+USER_CONFIG_DIR = _user_config_dir()
+LEGACY_USER_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".my-ftp")
 CONFIG_PATH = os.path.join(USER_CONFIG_DIR, "tray-config.json")
 DEFAULT_CONFIG_PATH = CONFIG_PATH
 LEGACY_CONFIG_PATH = os.path.join(ASSETS_DIR, "tray-config.json")
-ICON_FILE = os.path.join(ASSETS_DIR, "my-ftp.ico")
+if sys.platform == "win32":
+    ICON_FILE = os.path.join(ASSETS_DIR, "my-ftp.ico")
+elif sys.platform == "darwin" and os.path.isfile(
+        os.path.join(ASSETS_DIR, "my-ftp.icns")):
+    ICON_FILE = os.path.join(ASSETS_DIR, "my-ftp.icns")
+else:
+    ICON_FILE = os.path.join(ASSETS_DIR, "icon.png")
 TRAY_LOG = os.path.join(LOG_DIR, "tray-debug.log")
 LOG_BACKUPS = 3  # days of logs kept
 TUNNEL_BIN_DIR = os.path.join(USER_CONFIG_DIR, "bin")
@@ -83,7 +122,10 @@ TUNNEL_PROVIDERS = (
 # tunnel is active; the tray rewrites it on every tunnel state change.
 TUNNEL_STATE_FILE = os.path.join(USER_CONFIG_DIR, "tunnel-url.json")
 
-DEFAULT_FOLDER = "D:\\Downloads"
+if sys.platform == "win32":
+    DEFAULT_FOLDER = "D:\\Downloads"      # historical default, kept for existing installs
+else:
+    DEFAULT_FOLDER = os.path.join(os.path.expanduser("~"), "Downloads")
 
 DEFAULT_CONFIG = {
     "shares": [],             # [{"name": ..., "path": ..., "enabled": True}, ...]
@@ -239,6 +281,21 @@ def write_tunnel_state_file(url="", provider=None, active=False):
         return False
 
 
+def _both_basename(path):
+    """The last component of a path, splitting on BOTH '/' and '\\'.
+
+    os.path.basename only splits on the host separator, so a config written
+    on Windows ("D:\\Music\\Hindi") would name a share after the whole
+    string on Linux/macOS (and vice versa). A bare drive root ("D:") or
+    filesystem root reads as "" so callers fall back to a plain name.
+    """
+    trimmed = (path or "").strip().strip('"').rstrip("\\/")
+    if not trimmed or re.fullmatch(r"[A-Za-z]:", trimmed):
+        return ""
+    parts = [part for part in re.split(r"[\\/]+", trimmed) if part]
+    return parts[-1] if parts else ""
+
+
 def normalize_shares(shares, fallback_path=None):
     """Clean a [{name, path, enabled}] list: names unique, paths never empty."""
     out, seen = [], set()
@@ -257,7 +314,7 @@ def normalize_shares(shares, fallback_path=None):
         if not path:
             continue
         if not name:
-            name = os.path.basename(path.rstrip("\\/")) or "folder"
+            name = _both_basename(path) or "folder"
         base = name
         count = 2
         while name.lower() in seen:
@@ -269,7 +326,7 @@ def normalize_shares(shares, fallback_path=None):
             entry["enabled"] = False
         out.append(entry)
     if not out and fallback_path:
-        name = os.path.basename(fallback_path.rstrip("\\/")) or "folder"
+        name = _both_basename(fallback_path) or "folder"
         out.append({"name": name, "path": fallback_path})
     return out
 
@@ -282,8 +339,15 @@ def enabled_shares(cfg):
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
     target = CONFIG_PATH
-    if target == DEFAULT_CONFIG_PATH and not os.path.isfile(target) and os.path.isfile(LEGACY_CONFIG_PATH):
-        target = LEGACY_CONFIG_PATH
+    if target == DEFAULT_CONFIG_PATH and not os.path.isfile(target):
+        # a config from before the per-platform config dir existed, or the
+        # copy shipped in assets/ by very old builds
+        for candidate in (os.path.join(LEGACY_USER_CONFIG_DIR,
+                                       "tray-config.json"),
+                          LEGACY_CONFIG_PATH):
+            if candidate != target and os.path.isfile(candidate):
+                target = candidate
+                break
     try:
         with open(target, "r", encoding="utf-8") as f:
             stored = json.load(f)
@@ -371,7 +435,13 @@ def emoji_icon(char, size=16):
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     painter = QPainter(pm)
-    font = QtGui.QFont("Segoe UI Emoji")
+    if sys.platform == "win32":
+        family = "Segoe UI Emoji"
+    elif sys.platform == "darwin":
+        family = "Apple Color Emoji"
+    else:
+        family = "Noto Color Emoji"
+    font = QtGui.QFont(family)
     font.setPixelSize(max(8, size - 3))
     painter.setFont(font)
     painter.setPen(QColor("#e6e6e6"))
@@ -439,17 +509,42 @@ def tray_icon(public=False):
 
 
 # --------------------------------------------------------------------------
-# start with Windows (shortcut in the Startup folder)
+# start at login (Windows Startup shortcut / XDG autostart / launchd plist)
 # --------------------------------------------------------------------------
 
 def startup_lnk():
+    """The Windows Startup-folder shortcut (Windows branch of autostart)."""
     base = os.path.join(os.environ.get("APPDATA", ""), "Microsoft",
                         "Windows", "Start Menu", "Programs", "Startup")
     return os.path.join(base, "my-ftp-tray.lnk")
 
 
+def autostart_path():
+    """The login item set_autostart() creates, wherever this platform keeps it."""
+    if sys.platform == "win32":
+        return startup_lnk()
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library",
+                            "LaunchAgents", "com.myftp.tray.plist")
+    base = os.environ.get("XDG_CONFIG_HOME") \
+        or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "autostart", "my-ftp-tray.desktop")
+
+
+def _tray_command(config):
+    """How the tray itself is launched (frozen exe, or python + tray.pyw)."""
+    if FROZEN:
+        cmd = [sys.executable]
+    else:
+        cmd = [sys.executable, os.path.abspath(__file__)]
+    for share in enabled_shares(config):
+        cmd += ["--share", "%s=%s" % (share["name"], share["path"])]
+    cmd += ["--host", str(config["host"]), "--port", str(config["port"])]
+    return cmd
+
+
 def set_autostart(enabled, config, parent=None):
-    lnk = startup_lnk()
+    lnk = autostart_path()
     if not enabled:
         try:
             if os.path.exists(lnk):
@@ -461,8 +556,50 @@ def set_autostart(enabled, config, parent=None):
     try:
         os.makedirs(os.path.dirname(lnk), exist_ok=True)
     except OSError as exc:
-        warn(parent, "Could not reach the Startup folder: %s" % exc)
+        warn(parent, "Could not reach the folder for the startup item: %s"
+             % exc)
         return False
+    if sys.platform == "darwin":
+        # launchd agent: an argument array, so no shell quoting anywhere
+        log_file = os.path.join(LOG_DIR, "tray-autostart.log")
+        payload = {
+            "Label": "com.myftp.tray",
+            "ProgramArguments": _tray_command(config),
+            "WorkingDirectory": SCRIPT_DIR,
+            "RunAtLoad": True,
+            "ProcessType": "Background",
+            "StandardOutPath": log_file,
+            "StandardErrorPath": log_file,
+        }
+        try:
+            with open(lnk, "wb") as f:
+                f.write(plistlib.dumps(payload))
+        except OSError as exc:
+            warn(parent, "Could not add the startup item: %s" % exc)
+            return False
+        return True
+    if sys.platform != "win32":
+        # XDG autostart entry (Linux and other Unix desktops)
+        lines = [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Version=1.0",
+            "Name=myFTP Tray",
+            "Comment=my-ftp tray server - serve local folders over HTTP",
+            "Exec=" + shlex.join(_tray_command(config)),
+            "Icon=" + os.path.join(ASSETS_DIR, "icon.png"),
+            "Terminal=false",
+            "Categories=Network;FileTransfer;",
+            "X-GNOME-Autostart-enabled=true",
+            "",
+        ]
+        try:
+            with open(lnk, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(lines))
+        except OSError as exc:
+            warn(parent, "Could not add the startup item: %s" % exc)
+            return False
+        return True
     if FROZEN:
         # the shortcut points straight at the tray exe; the share/port
         # arguments are its command line
@@ -640,7 +777,8 @@ class PreferencesDialog(QDialog):
         add_field_row("Uploads folder:", upload_row)
 
         self.autostart_box = self._fixed_height(
-            QCheckBox("Start my-ftp with Windows"))
+            QCheckBox("Start my-ftp with Windows" if sys.platform == "win32"
+                      else "Start my-ftp at login"))
         self.autostart_box.setChecked(bool(autostart_on))
         add_field_row("", self.autostart_box)
 
@@ -706,7 +844,7 @@ class PreferencesDialog(QDialog):
     def folder_name(path):
         """The name a folder gets by default: its own folder name."""
         path = path.strip().strip('"').rstrip("\\/")
-        return os.path.basename(path) or path
+        return _both_basename(path) or path
 
     def _share_row(self, name="", path="", enabled=True):
         row = QHBoxLayout()
@@ -844,10 +982,14 @@ def cloudflared_download_url():
     arch = "arm64" if ("arm64" in machine or "aarch64" in machine) else (
         "386" if machine in ("x86", "i386", "i686") else "amd64")
     if sys.platform == "win32":
-        return ("https://github.com/cloudflare/cloudflared/releases/latest/"
-                "download/cloudflared-windows-%s.exe" % arch)
+        os_name = "windows"
+    elif sys.platform == "darwin":
+        os_name = "darwin"
+    else:
+        os_name = "linux"
+    suffix = ".exe" if sys.platform == "win32" else ""
     return ("https://github.com/cloudflare/cloudflared/releases/latest/"
-            "download/cloudflared-linux-%s" % arch)
+            "download/cloudflared-%s-%s%s" % (os_name, arch, suffix))
 
 
 def extract_tunnel_url(line, provider="cloudflare"):
@@ -1358,7 +1500,7 @@ class TrayApp(QSystemTrayIcon):
             if provider == "serveo":
                 exe = shutil.which("ssh")
                 if not exe:
-                    raise RuntimeError("ssh.exe was not found on PATH")
+                    raise RuntimeError("ssh was not found on PATH")
                 cmd = [
                     exe,
                     "-o", "StrictHostKeyChecking=no",
@@ -1511,7 +1653,7 @@ class TrayApp(QSystemTrayIcon):
 
     def show_preferences(self):
         dialog = PreferencesDialog(self.config,
-                                   os.path.exists(startup_lnk()),
+                                   os.path.exists(autostart_path()),
                                    parent=None)
         result = dialog.exec()
         # the window's size/position are remembered even on Cancel
@@ -1564,7 +1706,7 @@ class TrayApp(QSystemTrayIcon):
                                                 "hide_logs_on_public")})
         if not save_config(self.config):
             self.notify("Could not save tray-config.json", True)
-        if new["autostart"] != os.path.exists(startup_lnk()):
+        if new["autostart"] != os.path.exists(autostart_path()):
             set_autostart(new["autostart"], self.config)
         if changed and self.running:
             self.restart_app()
@@ -1610,7 +1752,7 @@ class TrayApp(QSystemTrayIcon):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Run serve.py from the Windows system tray.")
+        description="Run serve.py from the system tray (menu bar on macOS).")
     parser.add_argument("folder", nargs="?", default=None,
                         help="Folder to serve, named after it "
                              "(default: tray-config.json)")
@@ -1645,8 +1787,7 @@ def main(argv=None):
                 cli_shares.append({"name": name, "path": path})
         if args.folder:
             cli_shares.append({
-                "name": os.path.basename(args.folder.rstrip("\\/"))
-                or "folder",
+                "name": _both_basename(args.folder) or "folder",
                 "path": args.folder})
         if cli_shares:
             config["shares"] = cli_shares
@@ -1658,7 +1799,7 @@ def main(argv=None):
         save_config(config)
 
         if not QSystemTrayIcon.isSystemTrayAvailable():
-            warn(None, "The Windows system tray is not available.")
+            warn(None, "The system tray (menu bar) is not available.")
             return 1
 
         tray = TrayApp(config)

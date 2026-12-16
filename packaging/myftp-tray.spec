@@ -1,11 +1,19 @@
 # PyInstaller spec: the myFTP tray app (tray.pyw) as a windowed exe.
-# Built by release.bat into dist\pyi\myftp-tray\ (onedir). release.bat merges
-# this with the server build into one folder (one shared _internal), because
-# the tray starts the sibling myftp-server.exe. `serve` is a hidden import:
-# the About box reads APP_VERSION from it at runtime.
+# Built by release.bat / release.sh into dist/pyi/myftp-tray/ (onedir). The
+# build script merges this with the server build into one folder (one shared
+# _internal), because the tray starts the sibling myftp-server binary.
+# `serve` is a hidden import: the About box reads APP_VERSION from it.
 import os
+import sys
 
 ROOT = os.path.normpath(os.path.join(SPECPATH, ".."))
+
+if sys.platform == "win32":
+    ICON = os.path.join(ROOT, "assets", "my-ftp.ico")
+elif sys.platform == "darwin":
+    ICON = os.path.join(ROOT, "assets", "my-ftp.icns")
+else:
+    ICON = os.path.join(ROOT, "assets", "icon.png")
 
 datas = [
     (os.path.join(ROOT, "assets"), "assets"),
@@ -45,7 +53,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=os.path.join(ROOT, "assets", "my-ftp.ico"),
+    icon=ICON,
 )
 
 coll = COLLECT(

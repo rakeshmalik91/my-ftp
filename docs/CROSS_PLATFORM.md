@@ -1,6 +1,7 @@
 # Linux & macOS support — audit and required changes
 
-Status: **audit complete; implementation in progress** (see §7 checklist).
+Status: **implemented** — §3–§6 changes are in the tree (see §7 checklist);
+§8 CI/release automation is covered by the following commits.
 This document records what must change for my-ftp to run on Linux and macOS
 in addition to Windows, grouped by area. It was written from a full read of
 the server package (`scripts/myftp/`), the tray app (`tray.pyw`), the
@@ -201,24 +202,24 @@ unchanged: the web UI is already browser-based and platform-neutral.
 
 ## 7. Implementation checklist
 
-- [ ] §3 server: platform config/log dirs (+ legacy fallback), neutral
+- [x] §3 server: platform config/log dirs (+ legacy fallback), neutral
       port message, UDP LAN fallback, reserved-name upload guard (win32),
       extra hidden names.
-- [ ] §4 media: ExifTool resolution per platform, VideoToolbox encoder
+- [x] §4 media: ExifTool resolution per platform, VideoToolbox encoder
       + CLI choice, specs exclude Windows `lib/` off-Windows.
-- [ ] §5 tray: default folder, icon/emoji font per platform, autostart
+- [x] §5 tray: default folder, icon/emoji font per platform, autostart
       per platform, separator-agnostic basename, cloudflared macOS URL,
       neutral ssh message, fixes `tray.bat` target.
-- [ ] §6 launchers/packaging: `.sh`/`.command` launchers,
+- [x] §6 launchers/packaging: `.sh`/`.command` launchers,
       `packaging/build_release.py` + `release.sh`, platform-aware
       `release_tools.py` (kill, smoke incl. `--server-only`, notes),
       spec icons, `my-ftp.icns`, desktop entry, gitignore/attributes.
-- [ ] Tests: tray/path helpers pass on POSIX (both-separator basename,
+- [x] Tests: tray/path helpers pass on POSIX (both-separator basename,
       platform-aware autostart/default-folder expectations), new
       `h264_videotoolbox` args test, smoke missing-stage still reports
       both executables; full suite green on Windows, exercised on
       Linux/macOS by CI.
-- [ ] Docs: README + TRAY/USAGE launcher/autostart updates.
+- [x] Docs: README + TRAY/USAGE launcher/autostart updates.
 
 ## 8. CI and release automation (separate commits, planned here)
 

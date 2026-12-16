@@ -9,15 +9,17 @@ or another PC. No uploads, no client software.
 
 | | |
 | --- | --- |
-| **Double-click `run.bat`** | serves `D:\Downloads` on port 8999 |
-| **Double-click `tray.bat`** | same server, from the Windows system tray |
-| **`stop.bat`** | stops the servers and the tray app |
+| **Double-click `run.bat`** (Windows) / **`./run.sh`** or **`run.command`** (Linux/macOS) | serves `D:\Downloads` / `~/Downloads` on port 8999 |
+| **Double-click `tray.bat`** / **`./tray.sh`** or **`tray.command`** | same server, from the system tray (menu bar on macOS) |
+| **`stop.bat`** / **`./stop.sh`** | stops the servers and the tray app |
 | **`pip install -r requirements.txt`** | Qt for the tray app (optional) |
 
 Then open the printed `http://<your-ip>:8999/` on your other device.
 
 `scripts/serve.py` needs only Python 3.8+; the tray app also needs
-[PySide6](requirements.txt).
+[PySide6](requirements.txt). For Linux/macOS installs (`ffmpeg`, `exiftool`),
+per-platform config/log locations and tray caveats, see
+[docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md).
 
 ## What it does
 
@@ -60,12 +62,13 @@ Then open the printed `http://<your-ip>:8999/` on your other device.
 | `static/` | bundled PDF.js, `pdf-viewer.js`, `video-player.js`, `image-viewer.js`, `share.js` |
 | `docs/` | detailed documentation |
 | `test/` | the test suite (`run_tests.py`, `test_serve.py`, `test_http.py`, `client/`) |
-| `run.bat`, `stop.bat`, `tray.bat`, `tray.pyw` | launchers and the tray app |
+| `run.bat`/`run.sh`, `stop.bat`/`stop.sh`, `tray.bat`/`tray.sh`, `tray.pyw` | launchers (Windows + Linux/macOS) and the tray app |
 
 ## Running the tests
 
 ```
-run_all_tests.bat            (or)   python test\run_tests.py
+run_all_tests.bat  (Windows)  /  ./run_all_tests.sh  (Linux/macOS)
+                                 (or)   python3 test/run_tests.py
 ```
 
 Runs the Python tests for `serve.py` plus a live server on fixture files, and
@@ -77,6 +80,8 @@ No third-party packages are installed, and `pytest` is not required.
 - [docs/USAGE.md](docs/USAGE.md) - command line, web UI, media support, uploads,
   logs and configuration.
 - [docs/TRAY.md](docs/TRAY.md) - the system tray app, its menu and preferences.
+- [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) - Linux/macOS support:
+  installs, per-platform paths, autostart, packaging and CI/release.
 
 ## License
 

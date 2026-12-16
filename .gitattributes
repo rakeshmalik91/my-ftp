@@ -4,3 +4,8 @@ lib/** linguist-vendored
 # Batch files must keep CRLF line endings: cmd's label lookup misbehaves on
 # LF-only .bat files
 *.bat text eol=crlf
+
+# POSIX scripts must keep LF endings (and the executable bit, set in the index)
+*.sh text eol=lf
+*.command text eol=lf
+*.desktop text eol=lf

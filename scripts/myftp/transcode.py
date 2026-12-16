@@ -9,6 +9,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -22,7 +23,16 @@ CONVERT_LOCK = threading.Lock()
 CONVERT_JOBS = {}          # source path -> {"thread", "error"}
 
 H264_ENCODER = "libx264"
-GPU_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
+# Hardware encoders per platform, most-preferred first. detect_h264_encoder
+# 1-frame-probes each candidate, so an encoder the local ffmpeg/GPU cannot
+# initialise is skipped harmlessly (VAAPI on Linux is intentionally absent:
+# it needs an hwupload filter chain this code does not build yet).
+if sys.platform == "darwin":
+    GPU_ENCODERS = ("h264_videotoolbox", "h264_nvenc", "h264_qsv")
+elif sys.platform == "win32":
+    GPU_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
+else:                                   # Linux and everything else
+    GPU_ENCODERS = ("h264_nvenc", "h264_qsv")
 
 
 def h264_encoder_args(encoder):
@@ -37,6 +47,11 @@ def h264_encoder_args(encoder):
         return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp",
                 "-qp_p", "28", "-qp_i", "28", "-profile:v", "high",
                 "-level", "4.1", "-pix_fmt", "yuv420p"]
+    if encoder == "h264_videotoolbox":
+        # macOS hardware encoder: quality-based (-q:v), no preset/pix_fmt -
+        # VideoToolbox negotiates its own pixel format from the input.
+        return ["-c:v", "h264_videotoolbox", "-q:v", "65",
+                "-profile:v", "high", "-level", "4.1"]
     return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
             "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p"]
 
@@ -44,7 +59,7 @@ def h264_encoder_args(encoder):
 def detect_h264_encoder(ffmpeg=None):
     """Detect available H.264 video encoder, preferring GPU over CPU.
 
-    Checks ffmpeg for GPU encoder support (NVENC, QSV, AMF) and probes
+    Checks ffmpeg for the platform GPU encoders (GPU_ENCODERS) and probes
     encoder initialization with a 1-frame dummy encode. Falls back to libx264.
     """
     global H264_ENCODER

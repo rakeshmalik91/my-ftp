@@ -20,18 +20,23 @@ python scripts\serve.py [FOLDER] [--host 0.0.0.0] [--port 8999]
 | `--public-base URL` | base URL the **Share** buttons copy (default: the active public tunnel URL, else the LAN address) |
 | `--show-logs-on-public` | show the server logs even when a page is opened through the public tunnel URL (logs are hidden there by default) |
 
-Windows shortcuts:
+Launchers (Windows `.bat`, Linux/macOS `.sh`; macOS Finder can also
+double-click the `.command` files):
 
 | Script | What it does |
 | --- | --- |
-| `run.bat` | serves `D:\Downloads` on port 8999 in a console window |
-| `stop.bat [PORT]` | stops every running server **and** tray app, reports whether the port is free |
-| `tray.bat` | checks for Python and PySide6, then starts `tray.pyw` |
-| `scripts/icon.py` | `python scripts\icon.py` regenerates `my-ftp.ico` and `docs/icon.png` |
+| `run.bat` / `run.sh` | serves `D:\Downloads` / `~/Downloads` on port 8999 in a console window (`MYFTP_SHARE` overrides the folder on POSIX) |
+| `stop.bat [PORT]` / `stop.sh [PORT]` | stops every running server **and** tray app, reports whether the port is free |
+| `tray.bat` / `tray.sh` | checks for Python and PySide6, then starts `tray.pyw` |
+| `scripts/icon.py` | `python scripts/utils/icon.py` regenerates `my-ftp.ico`, `my-ftp.icns` and `icon.png` |
 
 Only `scripts/serve.py` (and the `scripts/myftp/` package it runs from),
-`scripts/icon.py`, `run.bat` and `stop.bat` are needed for a plain
-HTTP share - they use nothing outside the standard library.
+`scripts/utils/icon.py`, `run.bat`/`run.sh` and `stop.bat`/`stop.sh` are
+needed for a plain HTTP share - they use nothing outside the standard
+library. On Linux/macOS, `ffmpeg`/`ffprobe` and `exiftool` come from your
+package manager (`apt install ffmpeg libimage-exiftool-perl`, or
+`brew install ffmpeg exiftool`); see [CROSS_PLATFORM.md](CROSS_PLATFORM.md)
+for per-platform paths and the tray caveats.
 
 ## Reaching it from other devices
 

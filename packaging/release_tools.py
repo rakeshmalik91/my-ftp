@@ -1,10 +1,11 @@
 """Helpers release.bat drives: MSI version mapping, WiX file harvest,
 release notes, and a smoke test of the staged exes.
 
-    python packaging\release_tools.py msi-version 2026.12.13   -> 26.12.13.0
-    python packaging\release_tools.py wix-fragment <staging> <out.wxs>
-    python packaging\release_tools.py notes <out.md> <YYYY.MM.DD> <zip> <msi> <sha256.txt|->
-    python packaging\release_tools.py smoke <staging>
+    python packaging/release_tools.py msi-version 2026.12.13   -> 26.12.13.0
+    python packaging/release_tools.py wix-fragment <staging> <out.wxs>
+    python packaging/release_tools.py notes <out.md> <YYYY.MM.DD> <zip> <msi> <sha256.txt|->
+    python packaging/release_tools.py notes-multi <out.md> <YYYY.MM.DD> <sha256.txt|-> <artifact>...
+    python packaging/release_tools.py smoke <staging> [--server-only]
 
 Standard library only, so it runs before anything is installed.
 """
@@ -19,6 +20,12 @@ import tempfile
 import time
 import urllib.request
 import xml.sax.saxutils as sax
+
+EXE_SUFFIX = ".exe" if sys.platform == "win32" else ""
+
+
+def _exe_name(stem):
+    return stem + EXE_SUFFIX
 
 DATE_RE = re.compile(r"^(\d{4})\.(\d{2})\.(\d{2})$")
 
@@ -113,8 +120,25 @@ def _git(args):
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def release_notes(date_text, zip_name, msi_name, sha_text):
-    """Markdown release notes: the commits since the previous date tag."""
+def _artifact_description(name):
+    """One-line description of a release artifact, by platform in its name."""
+    lower = name.lower()
+    if lower.endswith(".msi"):
+        return "Windows installer (per-machine, Start-menu shortcut)"
+    if "macos" in lower or "darwin" in lower:
+        return ("macOS portable build (extract, run `./myftp-tray`; "
+                "needs `ffmpeg`/`exiftool` from Homebrew)")
+    if "linux" in lower:
+        return ("Linux portable build (extract, run `./myftp-tray`; "
+                "needs `ffmpeg`/`exiftool` from your distro)")
+    if "windows" in lower or lower.endswith(".zip"):
+        return "Windows portable build (unzip anywhere, run `myftp\\myftp-tray.exe`)"
+    return "portable build (extract anywhere, run `myftp-tray`)"
+
+
+def release_notes_multi(date_text, artifacts, sha_text):
+    """Markdown release notes for an arbitrary artifact list: the commits
+    since the previous date tag, the downloads, and the checksums."""
     parse_date(date_text)
     previous = _git(["describe", "--tags", "--abbrev=0",
                      "--exclude", date_text])
@@ -129,13 +153,13 @@ def release_notes(date_text, zip_name, msi_name, sha_text):
                        capture_output=True, text=True)
         subject = proc.stdout.strip()
         since = "Changes in this release"
-    lines = ["## myftp-%s" % date_text, "",
+    lines = ["## my-ftp-%s" % date_text, "",
              "Released %s." % date_text, "",
              "### %s" % since, ""]
     lines += ["- %s" % line for line in subject.splitlines() if line.strip()]
-    lines += ["", "### Downloads", "",
-              "- `%s` - portable build (unzip anywhere, run `myftp\\myftp-tray.exe`)" % zip_name,
-              "- `%s` - Windows installer (per-machine, Start-menu shortcut)" % msi_name]
+    lines += ["", "### Downloads", ""]
+    lines += ["- `%s` - %s" % (name, _artifact_description(name))
+              for name in artifacts if name and name != "-"]
     if sha_text and os.path.isfile(sha_text):
         with open(sha_text, "r", encoding="utf-8") as f:
             checksums = [ln.strip() for ln in f if ln.strip()]
@@ -146,6 +170,16 @@ def release_notes(date_text, zip_name, msi_name, sha_text):
     return "\n".join(lines)
 
 
+def release_notes(date_text, zip_name, msi_name, sha_text):
+    """Markdown release notes: the commits since the previous date tag.
+
+    Kept for release.bat, which builds exactly a zip plus an MSI; an
+    msi_name of "-" (or empty) means a zip-only release.
+    """
+    artifacts = [name for name in (zip_name, msi_name) if name and name != "-"]
+    return release_notes_multi(date_text, artifacts, sha_text)
+
+
 def _port_busy(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.5)
@@ -154,18 +188,35 @@ def _port_busy(port):
 
 def _kill_listening(port):
     """Best-effort kill of whatever listens on `port` (the smoke server)."""
-    try:
-        out = subprocess.run(["netstat", "-ano", "-p", "tcp"],
-                             capture_output=True, text=True).stdout
-    except OSError:
+    if sys.platform == "win32":
+        try:
+            out = subprocess.run(["netstat", "-ano", "-p", "tcp"],
+                                 capture_output=True, text=True).stdout
+        except OSError:
+            return
+        for line in out.splitlines():
+            parts = line.split()
+            if (len(parts) >= 5 and parts[0] == "TCP"
+                    and parts[1].endswith(":%d" % port)
+                    and parts[3] == "LISTENING"):
+                subprocess.run(["taskkill", "/PID", parts[4], "/F"],
+                               capture_output=True)
         return
-    for line in out.splitlines():
-        parts = line.split()
-        if (len(parts) >= 5 and parts[0] == "TCP"
-                and parts[1].endswith(":%d" % port)
-                and parts[3] == "LISTENING"):
-            subprocess.run(["taskkill", "/PID", parts[4], "/F"],
-                           capture_output=True)
+    # POSIX: lsof (macOS/BSD + most Linux) or fuser (Linux), whichever exists
+    import shutil
+    if shutil.which("lsof"):
+        try:
+            out = subprocess.run(
+                ["lsof", "-ti", "tcp:%d" % port, "-sTCP:LISTEN"],
+                capture_output=True, text=True).stdout
+        except OSError:
+            return
+        for pid in out.split():
+            if pid.isdigit():
+                subprocess.run(["kill", "-9", pid], capture_output=True)
+    elif shutil.which("fuser"):
+        subprocess.run(["fuser", "-k", "-n", "tcp", str(port)],
+                       capture_output=True)
 
 
 def _wait_http(port, proc, timeout):
@@ -204,16 +255,37 @@ def _stop(proc):
             proc.wait(timeout=10)
 
 
-def smoke(stage):
+def _smoke_profile_paths(home):
+    """(tray-config path, tray log path) inside a scratch home, per platform.
+
+    Mirrors tray.pyw's _user_config_dir/_frozen_log_dir for the frozen
+    binaries the smoke test launches.
+    """
+    if sys.platform == "win32":
+        return (os.path.join(home, ".my-ftp", "tray-config.json"),
+                os.path.join(home, "AppData", "Local", "myFTP", "logs",
+                             "tray-debug.log"))
+    if sys.platform == "darwin":
+        return (os.path.join(home, "Library", "Application Support", "myFTP",
+                             "tray-config.json"),
+                os.path.join(home, "Library", "Logs", "myFTP",
+                             "tray-debug.log"))
+    return (os.path.join(home, ".config", "my-ftp", "tray-config.json"),
+            os.path.join(home, ".local", "state", "my-ftp", "logs",
+                         "tray-debug.log"))
+
+
+def smoke(stage, server_only=False):
     """Prove the staged exes run. Phase 1 starts the server exe directly and
     checks its pages; phase 2 starts the tray exe in a scratch profile and
     checks the server it spawns answers. A tray that exits 1 after saving
     its config, with no traceback in its log, only found no desktop system
     tray (headless build machine): noted, not failed - the server exe has
-    already been proven. Returns a list of failures."""
+    already been proven. server_only=True (headless CI) skips phase 2.
+    Returns a list of failures."""
     stage = os.path.abspath(stage)
-    tray_exe = os.path.join(stage, "myftp-tray.exe")
-    server_exe = os.path.join(stage, "myftp-server.exe")
+    tray_exe = os.path.join(stage, _exe_name("myftp-tray"))
+    server_exe = os.path.join(stage, _exe_name("myftp-server"))
     failures = []
     for exe, label in ((tray_exe, "tray"), (server_exe, "server")):
         if not os.path.isfile(exe):
@@ -225,8 +297,13 @@ def smoke(stage):
 
     home = tempfile.mkdtemp(prefix="myftp-smoke-")
     env = dict(os.environ)
-    env.update({"USERPROFILE": home, "HOME": home,
-                "LOCALAPPDATA": os.path.join(home, "AppData", "Local")})
+    env.update({"USERPROFILE": home, "HOME": home})
+    if sys.platform == "win32":
+        env["LOCALAPPDATA"] = os.path.join(home, "AppData", "Local")
+    else:
+        env.pop("LOCALAPPDATA", None)
+        env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
+        env["XDG_STATE_HOME"] = os.path.join(home, ".local", "state")
     # the real platform plugin, not offscreen: offscreen Qt reports no
     # system tray, and the tray quite rightly refuses to start there
     env.pop("QT_QPA_PLATFORM", None)
@@ -258,15 +335,16 @@ def smoke(stage):
             _check_home(19099, failures)
         _stop(server_proc)
         server_proc = None
-        if failures:
+        if failures or server_only:
+            if server_only and not failures:
+                print("smoke note: server-only mode (headless), tray phase "
+                      "skipped; the server binary was verified directly")
             return failures
 
         # phase 2: the tray exe brings its own server up on 8999
         tray_proc = subprocess.Popen([tray_exe], cwd=stage, env=env)
         body = _wait_http(tray_port, tray_proc, 45)
-        config = os.path.join(home, ".my-ftp", "tray-config.json")
-        log_file = os.path.join(home, "AppData", "Local", "myFTP", "logs",
-                                "tray-debug.log")
+        config, log_file = _smoke_profile_paths(home)
         log_text = ""
         if os.path.isfile(log_file):
             with open(log_file, "r", encoding="utf-8", errors="replace") as f:
@@ -316,8 +394,15 @@ def main(argv=None):
     p_notes.add_argument("zip_name")
     p_notes.add_argument("msi_name")
     p_notes.add_argument("sha_file")
+    p_notes_multi = sub.add_parser("notes-multi")
+    p_notes_multi.add_argument("out")
+    p_notes_multi.add_argument("date")
+    p_notes_multi.add_argument("sha_file")
+    p_notes_multi.add_argument("artifacts", nargs="+")
     p_smoke = sub.add_parser("smoke")
     p_smoke.add_argument("staging")
+    p_smoke.add_argument("--server-only", action="store_true",
+                         help="only run phase 1 (no desktop/tray needed)")
     args = parser.parse_args(argv)
     try:
         if args.command == "msi-version":
@@ -333,8 +418,17 @@ def main(argv=None):
             with open(args.out, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             print("wrote %s" % args.out)
+        elif args.command == "notes-multi":
+            text = release_notes_multi(
+                args.date, args.artifacts,
+                None if args.sha_file == "-" else args.sha_file)
+            parent = os.path.dirname(os.path.abspath(args.out))
+            os.makedirs(parent, exist_ok=True)
+            with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            print("wrote %s" % args.out)
         elif args.command == "smoke":
-            failures = smoke(args.staging)
+            failures = smoke(args.staging, server_only=args.server_only)
             if failures:
                 for failure in failures:
                     print("SMOKE FAIL: %s" % failure)

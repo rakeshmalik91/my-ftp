@@ -90,8 +90,8 @@ def write_ico(path, sizes=(16, 32, 48)):
     return path
 
 
-def write_png(path, size=256, bg=None):
-    """Write a size x size RGBA .png file."""
+def _png_bytes(size, bg=None):
+    """A size x size RGBA .png as bytes."""
     pixels = draw(size, bg=bg)
     raw = bytearray()
     for row in pixels:
@@ -103,12 +103,33 @@ def write_png(path, size=256, bg=None):
         return (struct.pack(">I", len(data)) + tag + data
                 + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
 
-    blob = (b"\x89PNG\r\n\x1a\n"
+    return (b"\x89PNG\r\n\x1a\n"
             + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
             + chunk(b"IEND", b""))
+
+
+def write_png(path, size=256, bg=None):
+    """Write a size x size RGBA .png file."""
     with open(path, "wb") as f:
-        f.write(blob)
+        f.write(_png_bytes(size, bg=bg))
+    return path
+
+
+def write_icns(path):
+    """Write a macOS .icns holding PNG-packed icons at the standard sizes.
+
+    Each entry is an OSType + length + the PNG bytes for that size
+    (ic07=128, ic08=256, ic09=512, ic10=1024), which is the form modern
+    macOS accepts without needing the older OSType-compressed encodings.
+    """
+    entries = b""
+    for tag, size in ((b"ic07", 128), (b"ic08", 256), (b"ic09", 512),
+                      (b"ic10", 1024)):
+        data = _png_bytes(size)
+        entries += tag + struct.pack(">I", len(data) + 8) + data
+    with open(path, "wb") as f:
+        f.write(b"icns" + struct.pack(">I", len(entries) + 8) + entries)
     return path
 
 
@@ -119,5 +140,6 @@ if __name__ == "__main__":
     assets = os.path.join(root, "assets")
     os.makedirs(assets, exist_ok=True)
     print("wrote", write_ico(os.path.join(assets, "my-ftp.ico")))
+    print("wrote", write_icns(os.path.join(assets, "my-ftp.icns")))
     print("wrote", write_png(os.path.join(assets, "icon.png"), 256))
     print("wrote", write_png(os.path.join(assets, "apple-touch-icon.png"), 256, bg=CARD_BG))
