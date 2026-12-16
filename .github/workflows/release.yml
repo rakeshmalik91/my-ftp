@@ -82,10 +82,10 @@ jobs:
       RELEASE_DATE: ${{ needs.prep.outputs.date }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -154,7 +154,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "light failed ($LASTEXITCODE)" }
 
       - name: Upload release artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/my-ftp-${{ env.RELEASE_DATE }}-${{ matrix.platform }}-${{ matrix.arch }}.*
@@ -173,12 +173,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Download all platform artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: release-assets

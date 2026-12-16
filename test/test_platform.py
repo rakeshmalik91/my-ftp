@@ -640,12 +640,23 @@ class WorkflowAndLauncherSourceTests(unittest.TestCase):
             self.assertNotIn("\t", self.read(".github/workflows/" + name),
                              name)
 
+    def test_no_node20_era_action_versions(self):
+        # actions on the Node 20 runtime are deprecated and force-run on
+        # Node 24 with warnings; keep every action on a Node 24 major
+        retired = ("actions/checkout@v4", "actions/setup-python@v5",
+                   "actions/setup-node@v4", "actions/upload-artifact@v4",
+                   "actions/download-artifact@v4")
+        for name in ("ci.yml", "release.yml"):
+            text = self.read(".github/workflows/" + name)
+            for token in retired:
+                self.assertNotIn(token, text, "%s in %s" % (token, name))
+
     def test_ci_matrix_and_steps(self):
         text = self.read(".github/workflows/ci.yml")
         for token in ("windows-latest", "ubuntu-latest", "macos-latest",
                       '"3.10"', '"3.11"', '"3.12"',
                       "test/run_tests.py", "QT_QPA_PLATFORM",
-                      "actions/setup-python@v5"):
+                      "actions/setup-python@v7"):
             self.assertIn(token, text)
 
     def test_release_workflow_guards_and_replace(self):
