@@ -279,6 +279,91 @@ async function testNavigationKillsPendingThumbnails() {
   console.log("ok 9  a navigation kills the pending thumbnails and walk");
 }
 
+async function testThumbnailModeForcesThumbnailsEverywhere() {
+  const tiles = [
+    dom.tile("notes.txt"),
+    dom.tile("archive.zip"),
+    dom.tile("docs", {dir: true}),
+  ];
+  const storage = new dom.Storage();
+  storage.setItem("myftp.tiles", "thumbnail");
+  const {page} = setup({
+    tiles,
+    localStorage: storage,
+    fetch: () => Promise.resolve({ok: true, json: () => Promise.resolve({
+      v: 2, music: false, image: false, art: null})}),
+  });
+  load();
+  await tick();
+  assert.equal(page.document.body.getAttribute("data-image"), "0");
+  tiles.filter(node => node.getAttribute("data-dir") !== "1").forEach(node => {
+    assert.ok(node.classList.contains("thumb"),
+              "every file tile is a thumbnail in thumbnail mode");
+    const img = node.querySelector("img.thumb");
+    assert.ok(img, "each tile carries an image");
+    assert.match(img.getAttribute("src"), /raw=1&thumb=1/);
+  });
+  page.document.querySelectorAll(".grid").forEach(grid => {
+    assert.ok(grid.classList.contains("thumbgrid"),
+              "the grid wears the thumbnail layout");
+  });
+  console.log("ok 10  thumbnail mode puts thumbnails on an ordinary folder");
+}
+
+async function testSmallModeStripsThumbnailsFromAnImageFolder() {
+  const tiles = [
+    dom.tile("IMG_0001.ARW"),
+    dom.tile("IMG_0002.JPG"),
+  ];
+  const storage = new dom.Storage();
+  storage.setItem("myftp.tiles", "small");
+  const {page} = setup({
+    tiles,
+    localStorage: storage,
+    fetch: () => Promise.resolve({ok: true, json: () => Promise.resolve({
+      v: 2, music: false, image: true, art: null})}),
+  });
+  load();
+  await tick();
+  assert.equal(page.document.body.getAttribute("data-image"), "1",
+               "the folder is still an image folder");
+  assert.equal(page.document.querySelectorAll(".tile.thumb").length, 0,
+               "but no tile became a thumbnail");
+  assert.equal(page.document.querySelectorAll("img.thumb").length, 0);
+  assert.equal(page.document.querySelectorAll(".grid.thumbgrid").length, 0);
+  console.log("ok 11  small mode keeps icon tiles even in an image folder");
+}
+
+async function testReapplySwitchesModesWithoutAReload() {
+  const tiles = [dom.tile("IMG_0001.ARW")];
+  const storage = new dom.Storage();
+  const {page} = setup({
+    tiles,
+    localStorage: storage,
+    fetch: () => Promise.resolve({ok: true, json: () => Promise.resolve({
+      v: 2, music: false, image: true, art: null})}),
+  });
+  load();
+  await tick();
+  assert.ok(tiles[0].classList.contains("thumb"),
+            "auto on an image folder shows a thumbnail");
+
+  storage.setItem("myftp.tiles", "small");
+  window.FolderInference.reapply();
+  assert.equal(page.document.querySelectorAll(".tile.thumb").length, 0,
+               "small mode strips the thumbnail");
+  assert.equal(tiles[0].querySelector("img.thumb"), null);
+
+  storage.setItem("myftp.tiles", "thumbnail");
+  window.FolderInference.reapply();
+  assert.ok(tiles[0].classList.contains("thumb"),
+            "thumbnail mode brings the thumbnail back");
+  const img = tiles[0].querySelector("img.thumb");
+  assert.ok(img && img.getAttribute("src"),
+            "the thumbnail image is fetched again");
+  console.log("ok 12  reapply switches modes without reloading the folder");
+}
+
 (async () => {
   await testFetchAppliesMusicGrouping();
   await testCachedVerdictIsUsed();
@@ -289,6 +374,9 @@ async function testNavigationKillsPendingThumbnails() {
   await testNeitherKeepsTheListing();
   await testGroupingSurvivesASecondRegroup();
   await testNavigationKillsPendingThumbnails();
+  await testThumbnailModeForcesThumbnailsEverywhere();
+  await testSmallModeStripsThumbnailsFromAnImageFolder();
+  await testReapplySwitchesModesWithoutAReload();
   console.log("\nclient: folder-inference.js - all assertions passed");
 })().catch(error => {
   console.error(error);

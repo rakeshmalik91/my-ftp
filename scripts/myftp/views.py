@@ -288,15 +288,26 @@ class ListingMixin:
                      'title="Play every image in this folder as a slideshow">'
                      '<span class="mi">\u25B6</span>'
                      '<span class="btn-text">Play Slideshow</span></a>')
+        # the tile view: thumbnails for image folders by default; the header
+        # button cycles auto -> thumbnail -> small icon and is remembered
+        thumb_toggle = ('<button class="btn" id="thumb-toggle" type="button" '
+                        'title="Tiles as thumbnails, small icons, or auto '
+                        '(image folders as thumbnails)" aria-label="Tiles: Auto" '
+                        'data-mode="auto">'
+                         '<span class="mi">\u24B6</span>'
+                        '<span class="btn-text" id="thumb-mode-label">'
+                        'Tiles: Auto</span></button>')
         return self._send_folder_page(rel, sort_key, order, groups_html,
                                       plain=home,
                                       music_popup=self.music_popup_html(
                                           dir_path, shuffle) if music_popup
-                                      else "", query=query,
-                                      slideshow=slideshow)
+                                          else "", query=query,
+                                      slideshow=slideshow,
+                                      thumb_toggle=thumb_toggle)
 
     def _send_folder_page(self, rel, sort_key, order, groups_html,
-                          plain=False, music_popup="", query="", slideshow=""):
+                          plain=False, music_popup="", query="", slideshow="",
+                          thumb_toggle=""):
         """Fill the folder template around an already built grid.
 
         plain=True drops the folder-only actions (zip download, upload): the
@@ -349,6 +360,7 @@ class ListingMixin:
             SORTBOX=sort_box,
             SEARCH=search_box,
             SLIDESHOW=slideshow,
+            THUMBTOGGLE=thumb_toggle,
             UPLOAD=("/" + UPLOAD_SHARE_NAME) if state.UPLOAD_ROOT else "",
         )
         page = page.replace("<body>",

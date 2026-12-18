@@ -13,7 +13,24 @@
   "use strict";
 
   var KEY = "myftp.infer.";
-  var TTL = 60 * 60 * 1000;                 // one hour
+  var MODE_KEY = "myftp.tiles";        // auto | thumbnail | small
+  var TTL = 60 * 60 * 1000;            // one hour
+
+  /* The tile view the user chose: thumbnails for image folders (auto), or
+     thumbnails everywhere (thumbnail), or small icons everywhere (small).
+     Kept in localStorage so it survives a reload and is read before the
+     first paint of every folder. */
+  function thumbMode() {
+    try {
+      var mode = localStorage.getItem(MODE_KEY);
+    } catch (err) {
+      return "auto";
+    }
+    if (mode === "auto" || mode === "thumbnail" || mode === "small") {
+      return mode;
+    }
+    return "auto";
+  }
 
   /* Thumbnails still in flight, and the folder walk behind them. Both are
      dropped when a navigation starts: see stopWork. */
@@ -36,6 +53,124 @@
     });
     thumbJobs = [];
     if (inferAbort) { inferAbort.abort(); inferAbort = null; }
+  }
+
+  /* Undo the thumbnail squares: back to the small icon tiles the server
+     rendered. Used when the user picks small icons, and before re-applying
+     a different mode, so tiles are never doubled up. */
+  function clearThumbs() {
+    var host = document.querySelector(".groups");
+    if (!host) return;
+    Array.prototype.forEach.call(
+      host.querySelectorAll(".grid"), function (g) {
+        g.classList.remove("thumbgrid");
+      });
+    Array.prototype.forEach.call(
+      host.querySelectorAll(".tile.thumb"), function (tile) {
+        tile.classList.remove("thumb", "folder", "pending");
+        var art = tile.querySelector("img.thumb");
+        if (art) art.remove();
+        var badge = tile.querySelector(".vbadge");
+        if (badge) badge.remove();
+      });
+    host.removeAttribute("data-thumbs");
+  }
+
+  /* An image folder reads better as a contact sheet than as rows, so every
+     tile becomes the same square: pictures show the image, folders show their
+     icon enlarged, videos show a frame - nothing mixes small icons with large
+     thumbnails. The server scales any image, raw ones included, to a small
+     size and pulls a frame for videos, so the tile only has to ask. */
+  function makeThumbs() {
+    /* small icons everywhere: strip any thumbnails and stop */
+    if (thumbMode() === "small") { clearThumbs(); return; }
+    var host = document.querySelector(".groups");
+    if (!host) return;
+    Array.prototype.forEach.call(host.querySelectorAll(".grid"), function (g) {
+      g.classList.add("thumbgrid");
+    });
+    var jobs = [];
+    Array.prototype.forEach.call(host.querySelectorAll(".tile"), function (tile) {
+      tile.classList.add("thumb");
+      if (tile.getAttribute("data-dir") === "1") {
+        tile.classList.add("folder");      // same square, just the icon
+        return;
+      }
+      var href = tile.getAttribute("href") || "";
+      var kind = tile.getAttribute("data-kind");
+      /* each square is fitted to a fixed box: served whole if already small,
+         capped otherwise, never a hazy percentage of a real photo. A video's
+         square is one frame the server grabs with ffmpeg. */
+      var src = href + (href.indexOf("?") === -1 ? "?" : "&")
+        + (kind === "video" ? "raw=1&frame=1" : "raw=1&thumb=1");
+      var art = document.createElement("img");
+      art.className = "thumb";
+      art.alt = "";
+      art.decoding = "async";
+      art.draggable = false;
+      art.hidden = true;                   // shown once its pixels arrive
+      var ticon = tile.querySelector(".ticon");
+      tile.insertBefore(art, ticon);
+      tile.classList.add("pending");
+      jobs.push({ art: art, src: src, tile: tile });
+      /* a play badge over the frame tells a video apart from a picture at a
+         glance, which one still frame on its own does not */
+      if (kind === "video") {
+        var badge = document.createElement("span");
+        badge.className = "vbadge";
+        badge.setAttribute("aria-hidden", "true");
+        badge.innerHTML = "&#9654;";
+        tile.appendChild(badge);
+      }
+    });
+     /* Load the thumbnails a few at a time. A folder of hundreds of images
+        used to open as many connections as there are tiles, which, with the
+        browser's per-host connection cap, starved the app's own navigation
+        fetch (clicking a folder or a crumb did nothing). A handful at a time
+        bounds how many run together and starts the next once this one is
+        done: the listing still fills in steadily, while the connections the
+        rest of the app asks for - a hop, a duration probe, a details fetch -
+        stay free instead of queueing behind a whole folder's thumbnails. */
+     var BATCH = 4, at = 0;
+     host.setAttribute("data-thumbs", "loading");
+     function loadBatch() {
+       if (thumbsStopped) return;          // navigated away: nothing to load
+       if (at >= jobs.length) {
+         host.removeAttribute("data-thumbs");
+         var leftover = host.querySelectorAll(".tile.pending");
+         for (var i = 0; i < leftover.length; i++)
+           leftover[i].classList.remove("pending");
+         thumbJobs = [];
+         return;
+       }
+       var end = Math.min(at + BATCH, jobs.length);
+       var remaining = end - at;
+       var start = at;
+       at = end;                         // advance; the next batch waits below
+       for (var k = start; k < end; k++) {
+         (function (job) {
+           thumbJobs.push(job);
+           job.done = false;
+           job.art.onload = function () {
+             if (thumbsStopped) return;
+             job.done = true;
+             job.art.hidden = false;
+             job.tile.classList.remove("pending");
+             if (--remaining === 0) loadBatch();
+           };
+           job.art.onerror = function () {
+             if (thumbsStopped) return;
+             job.done = true;
+             job.art.hidden = true;
+             job.tile.classList.remove("pending");
+             if (--remaining === 0) loadBatch();
+           };
+           job.art.src = job.src;
+         }(jobs[k]));
+       }
+     }
+    loadBatch();
+    document.dispatchEvent(new CustomEvent("folder-thumbed"));
   }
 
   function run() {
@@ -84,7 +219,11 @@
     var music = !!(data && data.music);
     document.body.setAttribute("data-music", music ? "1" : "0");
     document.body.setAttribute("data-image", data && data.image ? "1" : "0");
-    if (data && data.image) makeThumbs();
+    /* auto: image folders only; thumbnail: every folder; small: none */
+    var mode = thumbMode();
+    var want = mode === "thumbnail"
+      || (mode === "auto" && data && data.image);
+    if (want) makeThumbs();
     var hasQuery = !!(new URLSearchParams(location.search).get("q") || "").trim();
     if (music && !hasQuery) groupMusic();
     if (!music || document.getElementById("play-all-btn")) return;
@@ -177,123 +316,39 @@
     document.dispatchEvent(new CustomEvent("folder-grouped"));
   }
 
-  /* An image folder reads better as a contact sheet than as rows, so every
-     tile becomes the same square: pictures show the image, folders show their
-     icon enlarged, videos show a frame - nothing mixes small icons with large
-     thumbnails. The server scales any image, raw ones included, to a small
-     size and pulls a frame for videos, so the tile only has to ask. */
-   function makeThumbs() {
-     var host = document.querySelector(".groups");
-     if (!host) return;
-     Array.prototype.forEach.call(host.querySelectorAll(".grid"), function (g) {
-       g.classList.add("thumbgrid");
-     });
-     var jobs = [];
-     Array.prototype.forEach.call(host.querySelectorAll(".tile"), function (tile) {
-       tile.classList.add("thumb");
-       if (tile.getAttribute("data-dir") === "1") {
-         tile.classList.add("folder");      // same square, just the icon
-         return;
-       }
-       var href = tile.getAttribute("href") || "";
-       var kind = tile.getAttribute("data-kind");
-       /* each square is fitted to a fixed box: served whole if already small,
-          capped otherwise, never a hazy percentage of a real photo. A video's
-          square is one frame the server grabs with ffmpeg. */
-       var src = href + (href.indexOf("?") === -1 ? "?" : "&")
-         + (kind === "video" ? "raw=1&frame=1" : "raw=1&thumb=1");
-       var art = document.createElement("img");
-       art.className = "thumb";
-       art.alt = "";
-       art.decoding = "async";
-       art.draggable = false;
-       art.hidden = true;                   // shown once its pixels arrive
-       var ticon = tile.querySelector(".ticon");
-       tile.insertBefore(art, ticon);
-       tile.classList.add("pending");
-       jobs.push({ art: art, src: src, tile: tile });
-       /* a play badge over the frame tells a video apart from a picture at a
-          glance, which one still frame on its own does not */
-       if (kind === "video") {
-         var badge = document.createElement("span");
-         badge.className = "vbadge";
-         badge.setAttribute("aria-hidden", "true");
-         badge.innerHTML = "&#9654;";
-         tile.appendChild(badge);
-       }
-     });
-      /* Load the thumbnails a few at a time. A folder of hundreds of images
-         used to open as many connections as there are tiles, which, with the
-         browser's per-host connection cap, starved the app's own navigation
-         fetch (clicking a folder or a crumb did nothing). A handful at a time
-         bounds how many run together and starts the next once this one is
-         done: the listing still fills in steadily, while the connections the
-         rest of the app asks for - a hop, a duration probe, a details fetch -
-         stay free instead of queueing behind a whole folder's thumbnails. */
-      var BATCH = 4, at = 0;
-      host.setAttribute("data-thumbs", "loading");
-      function loadBatch() {
-        if (thumbsStopped) return;          // navigated away: nothing to load
-        if (at >= jobs.length) {
-          host.removeAttribute("data-thumbs");
-          var leftover = host.querySelectorAll(".tile.pending");
-          for (var i = 0; i < leftover.length; i++)
-            leftover[i].classList.remove("pending");
-          thumbJobs = [];
-          return;
-        }
-        var end = Math.min(at + BATCH, jobs.length);
-        var remaining = end - at;
-        var start = at;
-        at = end;                         // advance; the next batch waits below
-        for (var k = start; k < end; k++) {
-          (function (job) {
-            thumbJobs.push(job);
-            job.done = false;
-            job.art.onload = function () {
-              if (thumbsStopped) return;
-              job.done = true;
-              job.art.hidden = false;
-              job.tile.classList.remove("pending");
-              if (--remaining === 0) loadBatch();
-            };
-            job.art.onerror = function () {
-              if (thumbsStopped) return;
-              job.done = true;
-              job.art.hidden = true;
-              job.tile.classList.remove("pending");
-              if (--remaining === 0) loadBatch();
-            };
-            job.art.src = job.src;
-          }(jobs[k]));
-        }
-      }
-     loadBatch();
-     document.dispatchEvent(new CustomEvent("folder-thumbed"));
-     }
-
-
-    var cached = read();
-    if (cached) {
-      apply(cached);
-      return;
-    }
-    var url = location.pathname
-      + (location.search ? location.search + "&" : "?") + "infer=1";
-    /* the walk can take a while on a big tree, and a navigation makes it
-       worthless - one connection held for nothing */
-    inferAbort = new AbortController();
-    fetch(url, {signal: inferAbort.signal}).then(function (res) {
-      return res.ok ? res.json() : null;
-    }).then(function (data) {
-      if (!data || typeof data.music !== "boolean"
-          || typeof data.image !== "boolean") return;
-      write(data);
-      apply(data);
-    }).catch(function () {});
+  var cached = read();
+  if (cached) {
+    apply(cached);
+    return;
+  }
+  var url = location.pathname
+    + (location.search ? location.search + "&" : "?") + "infer=1";
+  /* the walk can take a while on a big tree, and a navigation makes it
+     worthless - one connection held for nothing */
+  inferAbort = new AbortController();
+  fetch(url, {signal: inferAbort.signal}).then(function (res) {
+    return res.ok ? res.json() : null;
+  }).then(function (data) {
+    if (!data || typeof data.music !== "boolean"
+        || typeof data.image !== "boolean") return;
+    write(data);
+    apply(data);
+  }).catch(function () {});
   }
 
-  window.FolderInference = { run: run, stop: stopWork };
+  /* Re-apply the chosen tile mode to the tiles already on screen: strip any
+     thumbnails and build them again, so toggling the header button takes
+     effect without reloading the folder. */
+  function reapply() {
+    var host = document.querySelector(".groups");
+    if (!host) return;
+    clearThumbs();
+    var mode = thumbMode();
+    var image = document.body.getAttribute("data-image") === "1";
+    if (mode === "thumbnail" || (mode === "auto" && image)) makeThumbs();
+  }
+
+  window.FolderInference = { run: run, stop: stopWork, reapply: reapply };
   /* the router kills this page's background work before it navigates */
   if (window.MYFTP && window.MYFTP.onHopStart) window.MYFTP.onHopStart(stopWork);
   run();

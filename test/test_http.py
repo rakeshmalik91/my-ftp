@@ -336,6 +336,23 @@ class ListingTests(HttpCase):
         _, _, body = self.get("/Downloads/music/?sort=name&order=asc")
         self.assertNotIn("slideshow=1", body.decode("utf-8"))
 
+    def test_folder_offers_a_tile_toggle(self):
+        # the header carries a button that cycles the tile view: auto
+        # (thumbnails for image folders, small icons elsewhere), thumbnails
+        # everywhere, or small icons everywhere
+        status, _, body = self.get("/Downloads/photos/?sort=name&order=asc")
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn('id="thumb-toggle"', html)
+        self.assertIn('data-mode="auto"', html)
+        self.assertIn(
+            '<span class="btn-text" id="thumb-mode-label">Tiles: Auto</span>',
+            html)
+        self.assertIn('aria-label="Tiles: Auto"', html)
+        # it lives in the quick bar, left of the refresh button
+        self.assertLess(html.index('id="thumb-toggle"'),
+                        html.index('id="refresh-btn"'))
+
     def test_unknown_share_is_forbidden(self):
         status, _, _ = self.get("/nope/")
         self.assertEqual(status, 403)

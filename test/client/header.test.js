@@ -287,6 +287,80 @@ function boot(base, location, isPublic) {
     console.log("ok 12  refresh button reloads current view via SPA router");
   }
 
+  function togglePage() {
+    const doc = page();
+    const quick = doc.createElement("div");
+    quick.id = "header-quick";
+    doc.appendChild(quick);
+    const toggle = doc.createElement("button");
+    toggle.id = "thumb-toggle";
+    toggle.setAttribute("data-mode", "auto");
+    toggle.innerHTML = '<span class="mi">&#128252;</span>'
+      + '<span class="btn-text" id="thumb-mode-label">Tiles: Auto</span>';
+    quick.appendChild(toggle);
+    return doc;
+  }
+
+  /* the tile toggle cycles auto -> thumbnails -> small icons, labels itself,
+     remembers the choice and reapplies the tiles on screen */
+  {
+    const doc = togglePage();
+    const applied = [];
+    const env = dom.install({
+      document: doc,
+      location: {pathname: "/Photos/", search: "", hash: "",
+                 href: "http://127.0.0.1:8999/Photos/", hostname: "127.0.0.1"},
+      localStorage: new dom.Storage(),
+    });
+    env.window.FolderInference = {reapply: function () { applied.push("yes"); }};
+    Object.defineProperty(globalThis, "document",
+                          {value: doc, configurable: true});
+    new Function(SOURCE)();
+    const btn = doc.getElementById("thumb-toggle");
+    const label = () => doc.getElementById("thumb-mode-label").textContent;
+
+    doc.dispatchEvent({type: "click", target: btn});
+    assert.equal(btn.getAttribute("data-mode"), "thumbnail");
+    assert.equal(label(), "Tiles: Thumbnails");
+    assert.equal(applied.length, 1, "reapply runs on the first tap");
+
+    doc.dispatchEvent({type: "click", target: btn});
+    assert.equal(btn.getAttribute("data-mode"), "small");
+    assert.equal(label(), "Tiles: Icons");
+    assert.equal(applied.length, 2, "and again on the second tap");
+
+    doc.dispatchEvent({type: "click", target: btn});
+    assert.equal(btn.getAttribute("data-mode"), "auto");
+    assert.equal(label(), "Tiles: Auto");
+    assert.equal(applied.length, 3, "and again on the third tap");
+
+    assert.equal(localStorage.getItem("myftp.tiles"), "auto",
+                 "the choice is remembered in localStorage");
+    console.log("ok 13  the tile toggle cycles, labels and reapplies itself");
+  }
+
+  /* a remembered mode labels the toggle on load, without a tap */
+  {
+    const storage = new dom.Storage();
+    storage.setItem("myftp.tiles", "thumbnail");
+    const doc = togglePage();
+    const env = dom.install({
+      document: doc,
+      location: {pathname: "/Photos/", search: "", hash: "",
+                 href: "http://127.0.0.1:8999/Photos/", hostname: "127.0.0.1"},
+      localStorage: storage,
+    });
+    env.window.FolderInference = {reapply: function () {}};
+    Object.defineProperty(globalThis, "document",
+                          {value: doc, configurable: true});
+    new Function(SOURCE)();
+    const btn = doc.getElementById("thumb-toggle");
+    assert.equal(btn.getAttribute("data-mode"), "thumbnail");
+    assert.equal(doc.getElementById("thumb-mode-label").textContent,
+                 "Tiles: Thumbnails");
+    console.log("ok 14  a remembered mode labels the toggle on load");
+  }
+
   /* iPadOS / iOS adds is-ios class on html for the top header extension */
   {
     const doc = page();

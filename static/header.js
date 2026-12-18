@@ -143,4 +143,50 @@
       copied();
     }
   });
+
+  /* The header's tile toggle cycles auto -> thumbnails -> small icons,
+     remembers the choice and reapplies it to the tiles on screen. */
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    var btn = t && t.closest ? t.closest("#thumb-toggle") : null;
+    if (!btn) return;
+    var modes = ["auto", "thumbnail", "small"];
+    var mode = btn.getAttribute("data-mode") || "auto";
+    var next = modes[(modes.indexOf(mode) + 1) % modes.length];
+    btn.setAttribute("data-mode", next);
+    try { localStorage.setItem("myftp.tiles", next); } catch (err) {}
+    var label = {"auto": "Tiles: Auto", "thumbnail": "Tiles: Thumbnails",
+                 "small": "Tiles: Icons"}[next];
+    var icon = {"auto": "\u24B6", "thumbnail": "\u229E", "small": "\u25A4"}[next];
+    var text = btn.querySelector(".btn-text");
+    if (text) text.textContent = label;
+    var ico = btn.querySelector(".mi");
+    if (ico) ico.textContent = icon;
+    btn.setAttribute("aria-label", label);
+    if (window.FolderInference
+        && typeof window.FolderInference.reapply === "function") {
+      window.FolderInference.reapply();
+    }
+  });
+
+  /* reflect a remembered choice on the button itself */
+  (function () {
+    var btn = byId("thumb-toggle");
+    if (!btn) return;
+    var mode = "auto";
+    try {
+      mode = localStorage.getItem("myftp.tiles");
+    } catch (err) {}
+    var modes = ["auto", "thumbnail", "small"];
+    if (modes.indexOf(mode) === -1) mode = "auto";
+    btn.setAttribute("data-mode", mode);
+    var label = {"auto": "Tiles: Auto", "thumbnail": "Tiles: Thumbnails",
+                 "small": "Tiles: Icons"}[mode];
+    var icon = {"auto": "\u24B6", "thumbnail": "\u229E", "small": "\u25A4"}[mode];
+    var text = btn.querySelector(".btn-text");
+    if (text) text.textContent = label;
+    var ico = btn.querySelector(".mi");
+    if (ico) ico.textContent = icon;
+    btn.setAttribute("aria-label", label);
+  })();
 })();
