@@ -1,16 +1,16 @@
 name: Release
 
-# Create a GitHub release from the latest master commit:
+# Create a GitHub release from any branch commit:
 #   tag     YYYY.MM.DD          (today, UTC - or the optional date input)
 #   release my-ftp-YYYY.MM.DD
 # Assets (built on each OS by packaging/build_release.py):
 #   my-ftp-YYYY.MM.DD-windows-x64.zip / .msi   (WiX MSI built Windows-only)
 #   my-ftp-YYYY.MM.DD-linux-x64.tar.gz
 #   my-ftp-YYYY.MM.DD-macos-arm64.tar.gz
-# plus SHA-256 checksums. Run manually (workflow_dispatch) from the master
-# branch. Building again on the same day REPLACES that day's release and
-# tag (the old release is deleted only once the new builds have succeeded,
-# so a failed build never destroys a published release).
+# plus SHA-256 checksums. Run manually (workflow_dispatch) from any branch.
+# Building again on the same day REPLACES that day's release and tag (the old
+# release is deleted only once the new builds have succeeded, so a failed build
+# never destroys a published release).
 
 on:
   workflow_dispatch:
@@ -30,19 +30,12 @@ concurrency:
 
 jobs:
   prep:
-    name: Guard master, compute release date
+    name: Compute release date
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       date: ${{ steps.date.outputs.date }}
     steps:
-      - name: Require the master branch
-        run: |
-          if [ "${{ github.ref }}" != "refs/heads/master" ]; then
-            echo "::error::Releases are created from the latest master only (got ${{ github.ref }}). Run this workflow from the master branch."
-            exit 1
-          fi
-
       - name: Compute the release date
         id: date
         env:
