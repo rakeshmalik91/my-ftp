@@ -77,14 +77,36 @@ APP_ICON_PNG = os.path.join(ASSETS_DIR, "icon.png")
 APP_TOUCH_ICON = os.path.join(ASSETS_DIR, "apple-touch-icon.png")
 MANIFEST_FILE = os.path.join(ASSETS_DIR, "manifest.json")
 LOG_BACKUPS = 3  # days of logs kept
-APP_VERSION = "1.0"
-# a release build stamps its date (YYYY.MM.DD) into a VERSION file beside the
-# exe (see release.bat); a source checkout has none and keeps the default
-try:
-    with open(os.path.join(ROOT_DIR, "VERSION"), "r", encoding="utf-8") as _vf:
-        APP_VERSION = _vf.read().strip() or APP_VERSION
-except OSError:
-    pass
+DEFAULT_VERSION = "1.0"
+
+
+def _stamped_version(root):
+    try:
+        with open(os.path.join(root, "VERSION"), "r", encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def _git_tag(root):
+    try:
+        proc = subprocess.run(
+            ["git", "describe", "--tags", "--abbrev=0"],
+            cwd=root, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
+def discover_version(root, frozen=False):
+    """The release tag: a stamped VERSION file, else the checkout's tag."""
+    return _stamped_version(root) or (None if frozen else _git_tag(root)) \
+        or DEFAULT_VERSION
+
+
+APP_VERSION = discover_version(ROOT_DIR, FROZEN)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
 # All request/error diagnostics go here; the console stays clean.
 LOG = logging.getLogger("my-ftp")

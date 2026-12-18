@@ -94,6 +94,26 @@ class WixFragmentTests(unittest.TestCase):
             tools.wix_fragment(empty, self.out)
 
 
+class StampVersionTests(unittest.TestCase):
+    def test_it_writes_the_version(self):
+        root = tempfile.mkdtemp(prefix="myftp-stamp-")
+        try:
+            path = tools.stamp_version(root, "2026.12.16")
+            self.assertEqual(path, os.path.join(root, "VERSION"))
+            with open(path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "2026.12.16\n")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_it_refuses_an_empty_version(self):
+        root = tempfile.mkdtemp(prefix="myftp-stamp-")
+        try:
+            with self.assertRaises(ValueError):
+                tools.stamp_version(root, "  ")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class SmokeGuardTests(unittest.TestCase):
     def test_a_missing_stage_fails_before_anything_runs(self):
         failures = tools.smoke(os.path.join(tempfile.gettempdir(),

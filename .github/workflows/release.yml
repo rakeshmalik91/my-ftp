@@ -127,6 +127,12 @@ jobs:
           python packaging/build_release.py --date "$RELEASE_DATE"
           --server-only-smoke
 
+      # build_release.py stamps the staged app's VERSION with the release tag
+      # (what the About page reports); fail the build if they ever drift.
+      - name: Check the build carries the release tag
+        shell: bash
+        run: test "$(cat dist/stage/myftp/VERSION)" = "$RELEASE_DATE"
+
       # The MSI is Windows-only (WiX v3, same pinned binaries release.bat
       # fetches). Staged folder is dist/stage/myftp from the step above.
       - name: Build Windows MSI

@@ -148,7 +148,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='
 if errorlevel 1 goto :fail
 if not exist "dist\stage\myftp\myftp-tray.exe" (echo Staged myftp-tray.exe is missing. & goto :fail)
 if not exist "dist\stage\myftp\myftp-server.exe" (echo Staged myftp-server.exe is missing. & goto :fail)
-echo %RELDATE%> "dist\stage\myftp\VERSION"
+python packaging\release_tools.py stamp-version "dist\stage\myftp" "%TAG%" >nul
+if errorlevel 1 goto :fail
 
 rem ---- [5/8] smoke-test the staged exes -----------------------------------
 echo.

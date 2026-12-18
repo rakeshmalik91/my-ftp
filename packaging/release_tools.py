@@ -2,6 +2,7 @@
 release notes, and a smoke test of the staged exes.
 
     python packaging/release_tools.py msi-version 2026.12.13   -> 26.12.13.0
+    python packaging/release_tools.py stamp-version <staging> <version>
     python packaging/release_tools.py wix-fragment <staging> <out.wxs>
     python packaging/release_tools.py notes <out.md> <YYYY.MM.DD> <zip> <msi> <sha256.txt|->
     python packaging/release_tools.py notes-multi <out.md> <YYYY.MM.DD> <sha256.txt|-> <artifact>...
@@ -46,6 +47,20 @@ def msi_version(date_text):
     so the year is rebased: 2026.12.13 -> 26.12.13.0, ordering preserved)."""
     year, month, day = parse_date(date_text)
     return "%d.%d.%d.0" % (year - 2000, month, day)
+
+
+def stamp_version(staging, version):
+    """Write the release tag/date into <staging>/VERSION, which is what the
+    About page reports when the app runs from the staged folder."""
+    version = (version or "").strip()
+    if not version:
+        raise ValueError("empty version")
+    staging = os.path.abspath(staging)
+    os.makedirs(staging, exist_ok=True)
+    path = os.path.join(staging, "VERSION")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(version + "\n")
+    return path
 
 
 def _id(prefix, rel):
@@ -388,6 +403,9 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     p_version = sub.add_parser("msi-version")
     p_version.add_argument("date")
+    p_stamp = sub.add_parser("stamp-version")
+    p_stamp.add_argument("staging")
+    p_stamp.add_argument("version")
     p_frag = sub.add_parser("wix-fragment")
     p_frag.add_argument("staging")
     p_frag.add_argument("out")
@@ -410,6 +428,8 @@ def main(argv=None):
     try:
         if args.command == "msi-version":
             print(msi_version(args.date))
+        elif args.command == "stamp-version":
+            print(stamp_version(args.staging, args.version))
         elif args.command == "wix-fragment":
             count = wix_fragment(args.staging, args.out)
             print("harvested %d files into %s" % (count, args.out))

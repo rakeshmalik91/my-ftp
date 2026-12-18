@@ -628,6 +628,64 @@ class BuildReleaseTests(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
 
+class VersionResolutionTests(unittest.TestCase):
+    """state.discover_version: the release tag the About page reports."""
+
+    def test_a_stamped_version_file_wins(self):
+        root = tempfile.mkdtemp(prefix="myftp-version-")
+        try:
+            with open(os.path.join(root, "VERSION"), "w") as f:
+                f.write("2026.12.16\n")
+            self.assertEqual(state.discover_version(root), "2026.12.16")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_source_checkout_falls_back_to_the_git_tag(self):
+        root = tempfile.mkdtemp(prefix="myftp-version-")
+        try:
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=test",
+                 "-c", "user.email=test@example.com",
+                 "commit", "--allow-empty", "-q", "-m", "init"],
+                cwd=root, check=True)
+            subprocess.run(["git", "tag", "2026.12.16"], cwd=root, check=True)
+            self.assertEqual(state.discover_version(root), "2026.12.16")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_stamped_version_beats_the_tag(self):
+        root = tempfile.mkdtemp(prefix="myftp-version-")
+        try:
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=test",
+                 "-c", "user.email=test@example.com",
+                 "commit", "--allow-empty", "-q", "-m", "init"],
+                cwd=root, check=True)
+            subprocess.run(["git", "tag", "2026.12.16"], cwd=root, check=True)
+            with open(os.path.join(root, "VERSION"), "w") as f:
+                f.write("2026.12.13\n")
+            self.assertEqual(state.discover_version(root), "2026.12.13")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_no_version_and_no_tag_falls_back_to_the_default(self):
+        root = tempfile.mkdtemp(prefix="myftp-version-")
+        try:
+            if shutil.which("git"):
+                # a repo with no commits/tags still has no tag to report
+                subprocess.run(["git", "init", "-q"], cwd=root, check=False)
+            self.assertEqual(state.discover_version(root),
+                             state.DEFAULT_VERSION)
+            self.assertEqual(state.discover_version(root, frozen=True),
+                             state.DEFAULT_VERSION)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class WorkflowAndLauncherSourceTests(unittest.TestCase):
     """The automation files themselves: matrix, guards, replace step."""
 
@@ -670,6 +728,14 @@ class WorkflowAndLauncherSourceTests(unittest.TestCase):
             self.assertIn(token, text)
         self.assertNotIn("refusing to overwrite", text)
         self.assertNotIn("Fail if this date was already released", text)
+
+    def test_release_scripts_stamp_and_check_the_tag_version(self):
+        batch = self.read("release.bat")
+        self.assertIn("stamp-version", batch)
+        self.assertIn("%TAG%", batch)
+        workflow = self.read(".github/workflows/release.yml")
+        self.assertIn("dist/stage/myftp/VERSION", workflow)
+        self.assertIn('= "$RELEASE_DATE"', workflow)
 
     def test_specs_pick_icons_and_lib_per_platform(self):
         server = self.read("packaging/myftp-server.spec")

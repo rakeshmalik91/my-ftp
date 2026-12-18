@@ -4,7 +4,7 @@
                                        [--skip-smoke] [--server-only-smoke]
 
 Compile-checks, runs the test suite, builds the PyInstaller server + tray
-pair, stages one merged folder (VERSION stamped with the release date),
+pair, stages one merged folder (VERSION stamped with the release tag),
 smoke-tests the staged binaries, then writes the archive + SHA-256 file:
 
     dist/my-ftp-YYYY.MM.DD-windows-x64.zip          (+ .sha256.txt)
@@ -99,9 +99,7 @@ def stage(stage_dir, release_date):
             raise SystemExit("staged %s is missing: %s" % (stem, exe))
         if sys.platform != "win32":
             os.chmod(exe, 0o755)
-    with open(os.path.join(stage_dir, "VERSION"), "w",
-              encoding="utf-8", newline="\n") as f:
-        f.write(release_date + "\n")
+    release_tools.stamp_version(stage_dir, release_date)
 
 
 def write_archive(stage_dir, archive_path):
