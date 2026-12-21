@@ -42,7 +42,8 @@ def _actions_for(handler, active=""):
     when log-hiding is on (the handler refuses ?logs there as well)."""
     base, is_public = handler.share_base()
     return section_buttons(active, lan_base=base, public_base=is_public,
-                           show_logs=handler.logs_visible())
+                           show_logs=handler.logs_visible(),
+                           show_upload=handler.uploads_allowed())
 
 
 class ListingMixin:
@@ -361,7 +362,7 @@ class ListingMixin:
             SEARCH=search_box,
             SLIDESHOW=slideshow,
             THUMBTOGGLE=thumb_toggle,
-            UPLOAD=("/" + UPLOAD_SHARE_NAME) if state.UPLOAD_ROOT else "",
+            UPLOAD=("/" + UPLOAD_SHARE_NAME) if self.uploads_allowed() else "",
         )
         page = page.replace("<body>",
                             '<body data-infer-version="%d">' % INFER_VERSION)
@@ -416,7 +417,7 @@ class ListingMixin:
         upload folder. Uploads land here (see _do_post), so it is a destination
         rather than a mounted folder - hence its own group and a send icon
         instead of the drive mark."""
-        if state.UPLOAD_ROOT is None:
+        if state.UPLOAD_ROOT is None or not self.uploads_allowed():
             return ""
         name = UPLOADS_LABEL
         href = "/" + UPLOAD_SHARE_NAME + "/" + qs
@@ -641,7 +642,7 @@ class FileViewMixin:
             OPEN=open_btn + jpg_btn,
             CRUMBS=crumbs,
             ACTIONS=_actions_for(self),
-            UPLOAD=("/" + UPLOAD_SHARE_NAME) if state.UPLOAD_ROOT else "",
+            UPLOAD=("/" + UPLOAD_SHARE_NAME) if self.uploads_allowed() else "",
             MUSICPOP=popup,
             VCLASS=(" pdfview" if kind == "pdf"
                     else (" videoview" if kind == "video"

@@ -602,7 +602,7 @@ class PreferencesValuesTests(unittest.TestCase):
     """The dialog's values(), read back without building any widget."""
 
     def dialog(self, rows, port=8999, upload="", autostart=False,
-               upload_enabled=True, hide_logs=True):
+               upload_enabled=True, hide_logs=True, disable_upload=False):
         instance = tray.PreferencesDialog.__new__(tray.PreferencesDialog)
         instance.rows = rows
         instance.port_spin = FakeSpin(port)
@@ -610,6 +610,7 @@ class PreferencesValuesTests(unittest.TestCase):
         instance.upload_enabled_box = FakeCheck(upload_enabled)
         instance.autostart_box = FakeCheck(autostart)
         instance.hide_logs_box = FakeCheck(hide_logs)
+        instance.disable_upload_public_box = FakeCheck(disable_upload)
         return instance
 
     def row(self, name, path, enabled=True):
@@ -623,7 +624,8 @@ class PreferencesValuesTests(unittest.TestCase):
                           "port": 8999, "upload_folder": "",
                           "upload_enabled": True,
                           "autostart": False,
-                          "hide_logs_on_public": True})
+                          "hide_logs_on_public": True,
+                          "disable_upload_on_public": False})
 
     def test_an_incomplete_row_is_left_out(self):
         dialog = self.dialog([self.row("", "D:\\G"),
@@ -643,13 +645,15 @@ class PreferencesValuesTests(unittest.TestCase):
     def test_the_rest_of_the_form(self):
         dialog = self.dialog([self.row("G", "D:\\G")], port=7000,
                              upload="D:\\Up", autostart=True,
-                             upload_enabled=False, hide_logs=False)
+                             upload_enabled=False, hide_logs=False,
+                             disable_upload=True)
         self.assertEqual(dialog.values(),
                          {"shares": [{"name": "G", "path": "D:\\G"}],
                           "port": 7000, "upload_folder": "D:\\Up",
                           "upload_enabled": False,
                           "autostart": True,
-                          "hide_logs_on_public": False})
+                          "hide_logs_on_public": False,
+                          "disable_upload_on_public": True})
 
     def test_disabled_folder_keeps_its_flag(self):
         dialog = self.dialog([
@@ -1337,6 +1341,41 @@ class TunnelPersistenceTests(unittest.TestCase):
              tray.tray_icon) = saved
         self.assertIn("--show-logs-on-public", started["cmd"])
 
+    def test_the_disable_upload_choice_rides_on_the_server_command_line(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "host": "0.0.0.0", "port": 8999,
+                        "disable_upload_on_public": True})
+        instance.setIcon = lambda icon: None
+        instance.setToolTip = lambda tip: None
+        instance.port_busy = lambda: False
+        started = {}
+        saved = (tray.subprocess.Popen, tray.SERVE_PY, tray.tray_icon)
+        tray.SERVE_PY = __file__
+        tray.tray_icon = lambda public=False: "icon"
+
+        def popen(cmd, **kwargs):
+            started["cmd"] = cmd
+            return FakeProc()
+
+        tray.subprocess.Popen = popen
+        try:
+            self.assertTrue(instance.start_server(announce=False))
+        finally:
+            (tray.subprocess.Popen, tray.SERVE_PY,
+             tray.tray_icon) = saved
+        self.assertIn("--disable-upload-on-public", started["cmd"])
+
+    def test_set_public_option_updates_config_and_tunnel_state_live(self):
+        instance = app({"shares": [{"name": "G", "path": "D:\\G"}],
+                        "hide_logs_on_public": True,
+                        "disable_upload_on_public": False})
+        instance.set_public_option("disable_upload_on_public", True)
+        self.assertTrue(instance.config["disable_upload_on_public"])
+        with open(tray.TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+        self.assertTrue(stored["disable_upload_on_public"])
+        self.assertTrue(stored["hide_logs_on_public"])
+
 
 class TunnelDialogOpenTests(unittest.TestCase):
     def dialog_with(self, instance):
@@ -1406,7 +1445,8 @@ class PreferencesTunnelWarningTests(unittest.TestCase):
                                    {"name": "H", "path": "D:\\H"}],
                         "port": 8999, "upload_folder": "",
                         "upload_enabled": True, "autostart": False,
-                        "hide_logs_on_public": True}
+                        "hide_logs_on_public": True,
+                        "disable_upload_on_public": False}
 
         return FakeDialog
 

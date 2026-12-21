@@ -1,3 +1,4 @@
+# my-ftp
 # TODO list
 
 ---
@@ -18,7 +19,7 @@
 - [x] hide server logs on public url (make it configurable)
 - [x] to check why public url stopped working after i added a new folder in setting. is it by design or bug? then we should at least restart the server & give a heads up as url would change
 - [x] why does serveo public url mention "no download"? it allows download or not?
-- [ ] to check why app crashed once while creating cloudflare tunnel
+- [ ] to check why app crashed once while creating cloudflare tunnel - NOT REPRODUCED LATER
 - [x] add "open in browser" button in public tunnel modal
 
 

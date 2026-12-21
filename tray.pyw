@@ -139,6 +139,7 @@ DEFAULT_CONFIG = {
     "tunnel_provider": "cloudflare",
     "tunnel_enabled": False,        # restore the public tunnel on (re)start
     "hide_logs_on_public": True,    # no server logs via the public URL
+    "disable_upload_on_public": False,  # no uploads via the public URL
     "preferences_geometry": None,   # {"x","y","width","height"} once resized
 }
 
@@ -255,7 +256,9 @@ def clamp_geometry_to_screen(geo, screen):
     return geo
 
 
-def write_tunnel_state_file(url="", provider=None, active=False):
+def write_tunnel_state_file(url="", provider=None, active=False,
+                            hide_logs_on_public=None,
+                            disable_upload_on_public=None):
     """Publish the live tunnel state for serve.py (see TUNNEL_STATE_FILE).
 
     Written atomically (a temp file replaced into place) so the server never
@@ -264,6 +267,10 @@ def write_tunnel_state_file(url="", provider=None, active=False):
     """
     payload = {"url": url or "", "provider": provider or "",
                "active": bool(active and url), "pid": os.getpid()}
+    if hide_logs_on_public is not None:
+        payload["hide_logs_on_public"] = bool(hide_logs_on_public)
+    if disable_upload_on_public is not None:
+        payload["disable_upload_on_public"] = bool(disable_upload_on_public)
     tmp = TUNNEL_STATE_FILE + ".tmp"
     try:
         os.makedirs(os.path.dirname(os.path.abspath(TUNNEL_STATE_FILE)),
@@ -365,6 +372,8 @@ def load_config():
     cfg["tunnel_provider"] = valid_tunnel_provider(cfg.get("tunnel_provider"))
     cfg["tunnel_enabled"] = bool(cfg.get("tunnel_enabled"))
     cfg["hide_logs_on_public"] = bool(cfg.get("hide_logs_on_public", True))
+    cfg["disable_upload_on_public"] = bool(
+        cfg.get("disable_upload_on_public", False))
     cfg["preferences_geometry"] = normalize_window_geometry(
         cfg.get("preferences_geometry"))
     return cfg
@@ -664,9 +673,9 @@ class PreferencesDialog(QDialog):
     # first-open size, and the floor a shrunk window may not cross; every
     # component except the folder list keeps this height at any window size
     DEFAULT_WIDTH = 680
-    DEFAULT_HEIGHT = 580
+    DEFAULT_HEIGHT = 616
     MINIMUM_WIDTH = 620
-    MINIMUM_HEIGHT = 480
+    MINIMUM_HEIGHT = 516
 
     def __init__(self, config, autostart_on, parent=None):
         super().__init__(parent)
@@ -789,6 +798,14 @@ class PreferencesDialog(QDialog):
         self.hide_logs_box.setChecked(
             bool(config.get("hide_logs_on_public", True)))
         add_field_row("", self.hide_logs_box)
+
+        # optionally refuse uploads arriving over the public tunnel URL
+        # while keeping LAN uploads working
+        self.disable_upload_public_box = self._fixed_height(QCheckBox(
+            "Disable uploads on the public tunnel URL"))
+        self.disable_upload_public_box.setChecked(
+            bool(config.get("disable_upload_on_public", False)))
+        add_field_row("", self.disable_upload_public_box)
 
         layout.addLayout(form, 1)
 
@@ -941,6 +958,7 @@ class PreferencesDialog(QDialog):
                 shares.append(entry)
         upload_box = getattr(self, "upload_enabled_box", None)
         hide_box = getattr(self, "hide_logs_box", None)
+        disable_upload_box = getattr(self, "disable_upload_public_box", None)
         return {
             "shares": shares,
             "port": int(self.port_spin.value()),
@@ -950,6 +968,9 @@ class PreferencesDialog(QDialog):
             "autostart": self.autostart_box.isChecked(),
             "hide_logs_on_public": (hide_box.isChecked()
                                     if hide_box is not None else True),
+            "disable_upload_on_public": (disable_upload_box.isChecked()
+                                         if disable_upload_box is not None
+                                         else False),
         }
 
 
@@ -1020,7 +1041,7 @@ class TunnelDialog(QDialog):
         self.tray = tray_app
         self.setWindowTitle("Public Tunnel")
         self.setWindowIcon(tray_icon())
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(500)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -1064,6 +1085,26 @@ class TunnelDialog(QDialog):
         url_row.addWidget(self.open_btn)
         layout.addLayout(url_row)
 
+        # Public-tunnel safety toggles (same flags as in Preferences); kept
+        # in sync live via tunnel-url.json so flipping one does not restart
+        # the tunnel or rotate the temporary URL.
+        cfg = getattr(tray_app, "config", {}) or {}
+        self.hide_logs_box = QCheckBox(
+            "Hide server logs on the public tunnel URL")
+        self.hide_logs_box.setChecked(
+            bool(cfg.get("hide_logs_on_public", True)))
+        self.hide_logs_box.toggled.connect(
+            lambda on: self._on_public_toggle("hide_logs_on_public", on))
+        layout.addWidget(self.hide_logs_box)
+
+        self.disable_upload_box = QCheckBox(
+            "Disable uploads on the public tunnel URL")
+        self.disable_upload_box.setChecked(
+            bool(cfg.get("disable_upload_on_public", False)))
+        self.disable_upload_box.toggled.connect(
+            lambda on: self._on_public_toggle("disable_upload_on_public", on))
+        layout.addWidget(self.disable_upload_box)
+
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
         self.stop_btn = QPushButton("Stop")
@@ -1080,6 +1121,12 @@ class TunnelDialog(QDialog):
         self._poll_timer.timeout.connect(self.sync_ui)
         self._poll_timer.start()
         self.sync_ui()
+        self.adjustSize()
+
+    def _on_public_toggle(self, key, checked):
+        setter = getattr(self.tray, "set_public_option", None)
+        if setter is not None:
+            setter(key, bool(checked))
 
     def _on_provider_changed(self, index):
         provider = self.provider_combo.itemData(index)
@@ -1158,6 +1205,26 @@ class TunnelDialog(QDialog):
         self.copy_btn.setEnabled(bool(url))
         self.open_btn.setEnabled(bool(url))
         self.stop_btn.setEnabled(st in ("downloading", "connecting", "active"))
+        cfg = getattr(self.tray, "config", None)
+        if isinstance(cfg, dict):
+            for attr, key, default in (
+                ("hide_logs_box", "hide_logs_on_public", True),
+                ("disable_upload_box", "disable_upload_on_public", False),
+            ):
+                box = getattr(self, attr, None)
+                if box is None:
+                    continue
+                want = bool(cfg.get(key, default))
+                is_checked = getattr(box, "isChecked", None)
+                if callable(is_checked) and is_checked() != want:
+                    blocker = getattr(box, "blockSignals", None)
+                    if callable(blocker):
+                        blocker(True)
+                    try:
+                        box.setChecked(want)
+                    finally:
+                        if callable(blocker):
+                            blocker(False)
 
 
 # --------------------------------------------------------------------------
@@ -1237,7 +1304,11 @@ class TrayApp(QSystemTrayIcon):
         self._last_tunnel_state = self.tunnel_state
         # no tunnel is live in this fresh instance yet: clear any stale URL
         # a previous instance published, so Share never copies a dead link
-        write_tunnel_state_file("", self.tunnel_provider, False)
+        write_tunnel_state_file(
+            "", self.tunnel_provider, False,
+            hide_logs_on_public=self.config.get("hide_logs_on_public", True),
+            disable_upload_on_public=self.config.get(
+                "disable_upload_on_public", False))
 
     # ---- helpers -------------------------------------------------------
     def _tip(self):
@@ -1342,6 +1413,10 @@ class TrayApp(QSystemTrayIcon):
         # opt-out needs to ride along
         if not self.config.get("hide_logs_on_public", True):
             cmd += ["--show-logs-on-public"]
+        # allowing uploads on the public URL is the server default; only the
+        # opt-in disable flag needs to ride along
+        if self.config.get("disable_upload_on_public", False):
+            cmd += ["--disable-upload-on-public"]
         cmd += ["--host", self.config["host"],
                 "--port", str(self.config["port"])]
         try:
@@ -1414,8 +1489,27 @@ class TrayApp(QSystemTrayIcon):
         # publish only on a state/URL change, not on every progress tick of a
         # cloudflared download; serve.py reads this file for its Share bases
         if state is not None or url is not None:
-            write_tunnel_state_file(live_url, provider, bool(live_url))
+            write_tunnel_state_file(
+                live_url, provider, bool(live_url),
+                hide_logs_on_public=self.config.get(
+                    "hide_logs_on_public", True),
+                disable_upload_on_public=self.config.get(
+                    "disable_upload_on_public", False))
         return True
+
+    def set_public_option(self, key, value):
+        """Update a public-tunnel safety toggle live without restarting the
+        tunnel or rotating the temporary URL."""
+        self.config[key] = bool(value)
+        if not save_config(self.config):
+            self.notify("Could not save tray-config.json", True)
+        snap = self.tunnel_snapshot()
+        live_url = snap["url"] if snap["state"] == "active" else ""
+        write_tunnel_state_file(
+            live_url, snap["provider"], bool(live_url),
+            hide_logs_on_public=self.config.get("hide_logs_on_public", True),
+            disable_upload_on_public=self.config.get(
+                "disable_upload_on_public", False))
 
     def show_tunnel(self):
         if not self.running and not self.start_server():
@@ -1446,7 +1540,11 @@ class TrayApp(QSystemTrayIcon):
         self.config["tunnel_enabled"] = True
         self.config["tunnel_provider"] = self.tunnel_provider
         save_config(self.config)
-        write_tunnel_state_file("", self.tunnel_provider, False)
+        write_tunnel_state_file(
+            "", self.tunnel_provider, False,
+            hide_logs_on_public=self.config.get("hide_logs_on_public", True),
+            disable_upload_on_public=self.config.get(
+                "disable_upload_on_public", False))
         with self._tunnel_lock:
             self._tunnel_gen += 1
             gen = self._tunnel_gen
@@ -1706,8 +1804,10 @@ class TrayApp(QSystemTrayIcon):
                     for s in shares}
         changed = old != new_keys or any(
             new[k] != self.config.get(k)
-            for k in ("port", "upload_folder", "upload_enabled",
-                      "hide_logs_on_public"))
+            for k in ("port", "upload_folder", "upload_enabled"))
+        public_changed = any(
+            new[k] != self.config.get(k)
+            for k in ("hide_logs_on_public", "disable_upload_on_public"))
         # a save that restarts the server also restarts a live tunnel, and
         # the tunnel comes back on a NEW public URL: warn first, and let
         # the user back out without anything being saved
@@ -1718,9 +1818,19 @@ class TrayApp(QSystemTrayIcon):
         self.config.update({k: new[k] for k in ("port", "autostart",
                                                 "upload_folder",
                                                 "upload_enabled",
-                                                "hide_logs_on_public")})
+                                                "hide_logs_on_public",
+                                                "disable_upload_on_public")})
         if not save_config(self.config):
             self.notify("Could not save tray-config.json", True)
+        if public_changed or changed:
+            snap = self.tunnel_snapshot()
+            live_url = snap["url"] if snap["state"] == "active" else ""
+            write_tunnel_state_file(
+                live_url, snap["provider"], bool(live_url),
+                hide_logs_on_public=self.config.get(
+                    "hide_logs_on_public", True),
+                disable_upload_on_public=self.config.get(
+                    "disable_upload_on_public", False))
         if new["autostart"] != os.path.exists(autostart_path()):
             set_autostart(new["autostart"], self.config)
         if changed and self.running:

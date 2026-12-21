@@ -26,7 +26,8 @@ Copyright (C) 2026 rakeshmalik91
 
 # shared state: paths, the logger, the served folders, listing preferences
 from myftp.state import (APP_ICON, APP_VERSION, ASSETS_DIR, DATA_ROOT,
-                         DEFAULT_LOG, HIDDEN_SHARES, HIDE_LOGS_ON_PUBLIC, LOG,
+                         DEFAULT_LOG, DISABLE_UPLOAD_ON_PUBLIC,
+                         HIDDEN_SHARES, HIDE_LOGS_ON_PUBLIC, LOG,
                          LOG_BACKUPS, LOG_DIR, MAX_UPLOAD_SIZE,
                          MIN_DISK_HEADROOM, PUBLIC_BASE, ROOT_DIR, SHARES,
                          SHARE_DIR_NAME,

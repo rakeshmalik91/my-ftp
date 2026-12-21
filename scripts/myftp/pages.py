@@ -154,7 +154,8 @@ def breadcrumbs(rel, qs=""):
     return "".join(parts)
 
 
-def section_buttons(active="", lan_base="", public_base=False, show_logs=True):
+def section_buttons(active="", lan_base="", public_base=False, show_logs=True,
+                    show_upload=None):
     """About / Logs / Upload / Share buttons shown in the header menu.
 
     About and Logs open in an in-page dialog; the full pages are still
@@ -163,13 +164,16 @@ def section_buttons(active="", lan_base="", public_base=False, show_logs=True):
     public tunnel URL while a tunnel is on (public_base marks the button so
     the copy handler trusts that base wherever it is clicked). Logs is
     omitted entirely while show_logs is false (a public-URL request with
-    log-hiding on) - the handler refuses ?logs there too.
+    log-hiding on) - the handler refuses ?logs there too. Upload is omitted
+    when show_upload is false (e.g. uploads disabled on the public URL).
 
     The order matches the folder template's menu: Download, Upload, Share,
     Details, Logs, About.
     """
     parts = []
-    if state.UPLOAD_ROOT:
+    if show_upload is None:
+        show_upload = bool(state.UPLOAD_ROOT)
+    if show_upload:
         parts.append('<button class="btn" id="upload-btn" type="button" '
                      'title="Upload files or a folder into the SHARED '
                      'directory"><span class="mi">\U0001F4E4</span>'

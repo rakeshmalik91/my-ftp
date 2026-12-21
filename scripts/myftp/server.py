@@ -107,9 +107,19 @@ def main():
     parser.add_argument("--show-logs-on-public", dest="hide_logs_on_public",
                         action="store_false",
                         help="Show the server logs even on the public URL")
+    parser.add_argument("--disable-upload-on-public",
+                        dest="disable_upload_on_public",
+                        action="store_true", default=False,
+                        help="Disable uploads when a page or request comes "
+                             "through the public tunnel URL")
+    parser.add_argument("--allow-upload-on-public",
+                        dest="disable_upload_on_public",
+                        action="store_false",
+                        help="Allow uploads on the public tunnel URL (default)")
     args = parser.parse_args()
     state.PUBLIC_BASE = args.public_base
     state.HIDE_LOGS_ON_PUBLIC = args.hide_logs_on_public
+    state.DISABLE_UPLOAD_ON_PUBLIC = args.disable_upload_on_public
 
     shares = {}
     if args.shares:

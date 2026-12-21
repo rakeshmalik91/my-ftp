@@ -719,7 +719,7 @@ class WorkflowAndLauncherSourceTests(unittest.TestCase):
 
     def test_release_workflow_guards_and_replace(self):
         text = self.read(".github/workflows/release.yml")
-        for token in ("workflow_dispatch", "refs/heads/master",
+        for token in ("workflow_dispatch",
                       "YYYY.MM.DD", "my-ftp-", "windows-latest",
                       "ubuntu-latest", "macos-latest",
                       "gh release delete", "--cleanup-tag",

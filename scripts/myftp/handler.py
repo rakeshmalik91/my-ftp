@@ -734,7 +734,13 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
     def logs_visible(self):
         """Whether the Logs button/route may show for this request: logs are
         hidden on the public URL unless that hiding was turned off."""
-        return not (state.HIDE_LOGS_ON_PUBLIC and self.request_is_public())
+        return not (state.hide_logs_on_public() and self.request_is_public())
+
+    def uploads_allowed(self):
+        """Whether uploads are accepted and shown for this request: disabled
+        on the public URL when that toggle is turned on."""
+        return bool(state.UPLOAD_ROOT) and not (
+            state.disable_upload_on_public() and self.request_is_public())
 
     def send_html(self, page, title):
         body = page.encode("utf-8")
@@ -1018,6 +1024,8 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             return self.refuse(400, "missing ?share=<path>")
         if not state.UPLOAD_ROOT:
             return self.refuse(400, "no uploads folder is set")
+        if not self.uploads_allowed():
+            return self.refuse(403, "uploads are disabled on the public URL")
 
         dest = safe_upload_path(state.UPLOAD_ROOT, (query.get("share") or [""])[0])
         if dest is None:

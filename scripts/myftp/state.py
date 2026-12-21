@@ -145,10 +145,12 @@ SORT_ORDERS = ("asc", "desc")
 # the tunnel stops; serve.py only reads it (cached on the file's stamp).
 TUNNEL_STATE_FILE = os.path.join(USER_CONFIG_DIR, "tunnel-url.json")
 PUBLIC_BASE = ""             # explicit --public-base override, "" = none
-HIDE_LOGS_ON_PUBLIC = True   # ?logs is refused on tunnel/public hosts
+HIDE_LOGS_ON_PUBLIC = True        # ?logs is refused on tunnel/public hosts
+DISABLE_UPLOAD_ON_PUBLIC = False  # uploads refused on tunnel/public hosts
 PUBLIC_TUNNEL_HOST_SUFFIXES = (".trycloudflare.com", ".serveo.net",
                                ".serveousercontent.com")
-_TUNNEL_FILE_CACHE = {"key": None, "url": ""}
+_TUNNEL_FILE_CACHE = {"key": None, "url": "",
+                      "hide_logs": None, "disable_upload": None}
 
 # Upload quota and disk headroom constraints
 MIN_DISK_HEADROOM = 50 * 1024 * 1024  # 50 MB minimum free disk headroom after upload
@@ -244,6 +246,43 @@ def is_public_tunnel_host(host):
     return host.endswith(PUBLIC_TUNNEL_HOST_SUFFIXES)
 
 
+def _read_tunnel_state():
+    """Read and cache TUNNEL_STATE_FILE on its (mtime_ns, size) stamp."""
+    try:
+        st = os.stat(TUNNEL_STATE_FILE)
+    except OSError:
+        _TUNNEL_FILE_CACHE.update({
+            "key": None, "url": "",
+            "hide_logs": None, "disable_upload": None,
+        })
+        return _TUNNEL_FILE_CACHE
+    key = (TUNNEL_STATE_FILE, st.st_mtime_ns, st.st_size)
+    if _TUNNEL_FILE_CACHE.get("key") == key:
+        return _TUNNEL_FILE_CACHE
+    url = ""
+    hide_logs = None
+    disable_upload = None
+    try:
+        with open(TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+        if isinstance(stored, dict):
+            if stored.get("active"):
+                url = normalize_public_base(stored.get("url"))
+            if isinstance(stored.get("hide_logs_on_public"), bool):
+                hide_logs = stored["hide_logs_on_public"]
+            if isinstance(stored.get("disable_upload_on_public"), bool):
+                disable_upload = stored["disable_upload_on_public"]
+    except (OSError, ValueError):
+        url = ""
+        hide_logs = None
+        disable_upload = None
+    _TUNNEL_FILE_CACHE.update({
+        "key": key, "url": url,
+        "hide_logs": hide_logs, "disable_upload": disable_upload,
+    })
+    return _TUNNEL_FILE_CACHE
+
+
 def public_tunnel_base():
     """The live public tunnel URL ('https://<host>/'), or '' when none is on.
 
@@ -254,24 +293,29 @@ def public_tunnel_base():
     override = normalize_public_base(PUBLIC_BASE)
     if override:
         return override
-    try:
-        st = os.stat(TUNNEL_STATE_FILE)
-    except OSError:
-        _TUNNEL_FILE_CACHE.update({"key": None, "url": ""})
-        return ""
-    key = (TUNNEL_STATE_FILE, st.st_mtime_ns, st.st_size)
-    if _TUNNEL_FILE_CACHE.get("key") == key:
-        return _TUNNEL_FILE_CACHE["url"]
-    url = ""
-    try:
-        with open(TUNNEL_STATE_FILE, "r", encoding="utf-8") as f:
-            stored = json.load(f)
-        if isinstance(stored, dict) and stored.get("active"):
-            url = normalize_public_base(stored.get("url"))
-    except (OSError, ValueError):
-        url = ""
-    _TUNNEL_FILE_CACHE.update({"key": key, "url": url})
-    return url
+    return _read_tunnel_state()["url"]
+
+
+def hide_logs_on_public():
+    """Whether server logs are hidden on the public tunnel URL.
+
+    A live value published by the tray in tunnel-url.json wins over the
+    startup flag so toggling it in the Public Tunnel dialog takes effect
+    without restarting the tunnel.
+    """
+    live = _read_tunnel_state()["hide_logs"]
+    return HIDE_LOGS_ON_PUBLIC if live is None else live
+
+
+def disable_upload_on_public():
+    """Whether uploads are disabled on the public tunnel URL.
+
+    A live value published by the tray in tunnel-url.json wins over the
+    startup flag so toggling it in the Public Tunnel dialog takes effect
+    without restarting the tunnel.
+    """
+    live = _read_tunnel_state()["disable_upload"]
+    return DISABLE_UPLOAD_ON_PUBLIC if live is None else live
 
 
 def _stat_key(path):
