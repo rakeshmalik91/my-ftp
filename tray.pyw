@@ -459,6 +459,34 @@ def emoji_icon(char, size=16):
     return QIcon(pm)
 
 
+def svg_menu_icon(name, fallback_char="", size=16, color="#e6e6e6"):
+    """Render a named SVG icon from myftp.icons into a crisp QIcon.
+
+    Falls back to emoji_icon if the Qt binding does not ship QtSvg or if
+    myftp.icons cannot be imported (e.g. stripped test environments).
+    """
+    try:
+        scripts_dir = os.path.join(SCRIPT_DIR, "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from myftp.icons import svg_document
+        svg_bytes = svg_document(name, color=color, size=size * 2).encode("utf-8")
+        qsvg = __import__(QT_NAME + ".QtSvg", fromlist=["QSvgRenderer"])
+        renderer = qsvg.QSvgRenderer(QtCore.QByteArray(svg_bytes))
+        if renderer.isValid():
+            pm = QPixmap(size * 2, size * 2)
+            pm.fill(Qt.transparent)
+            painter = QPainter(pm)
+            renderer.render(painter)
+            painter.end()
+            if hasattr(pm, "setDevicePixelRatio"):
+                pm.setDevicePixelRatio(2.0)
+            return QIcon(pm)
+    except Exception:
+        pass
+    return emoji_icon(fallback_char or "?", size=size)
+
+
 def tray_icon(public=False):
     if os.path.isfile(ICON_FILE):
         base = QIcon(ICON_FILE)
@@ -1251,23 +1279,23 @@ class TrayApp(QSystemTrayIcon):
         self.setToolTip(self._tip())
         self.activated.connect(self._on_activated)
 
-        self.act_open = QAction(emoji_icon(chr(0x1F310)), "Open in browser", self)
+        self.act_open = QAction(svg_menu_icon("globe", chr(0x1F310)), "Open in browser", self)
         self.act_open.triggered.connect(self.open_browser)
-        self.act_tunnel = QAction(emoji_icon(chr(0x1F517)), "Public Tunnel...", self)
+        self.act_tunnel = QAction(svg_menu_icon("link", chr(0x1F517)), "Public Tunnel...", self)
         self.act_tunnel.triggered.connect(self.show_tunnel)
-        self.act_start = QAction(emoji_icon(chr(0x25B6) + chr(0xFE0F)), "Start server", self)
+        self.act_start = QAction(svg_menu_icon("play", chr(0x25B6) + chr(0xFE0F)), "Start server", self)
         self.act_start.triggered.connect(self.start_server)
-        self.act_stop = QAction(emoji_icon(chr(0x23F9) + chr(0xFE0F)), "Stop server", self)
+        self.act_stop = QAction(svg_menu_icon("stop", chr(0x23F9) + chr(0xFE0F)), "Stop server", self)
         self.act_stop.triggered.connect(self.stop_server)
-        self.act_restart = QAction(emoji_icon(chr(0x1F504)), "Restart myFTP", self)
+        self.act_restart = QAction(svg_menu_icon("refresh", chr(0x1F504)), "Restart myFTP", self)
         self.act_restart.triggered.connect(self.restart_app)
-        self.act_prefs = QAction(emoji_icon(chr(0x2699)), "Preferences...", self)
+        self.act_prefs = QAction(svg_menu_icon("settings", chr(0x2699)), "Preferences...", self)
         self.act_prefs.triggered.connect(self.show_preferences)
-        self.act_log = QAction(emoji_icon(chr(0x1F4DC)), "Open debug log", self)
+        self.act_log = QAction(svg_menu_icon("scroll-text", chr(0x1F4DC)), "Open debug log", self)
         self.act_log.triggered.connect(self.open_log)
-        self.act_about = QAction(emoji_icon(chr(0x2139) + chr(0xFE0F)), "About", self)
+        self.act_about = QAction(svg_menu_icon("info", chr(0x2139) + chr(0xFE0F)), "About", self)
         self.act_about.triggered.connect(self.show_about)
-        self.act_exit = QAction(emoji_icon(chr(0x274C)), "Exit", self)
+        self.act_exit = QAction(svg_menu_icon("x", chr(0x274C)), "Exit", self)
         self.act_exit.triggered.connect(self.exit_app)
 
         menu = QMenu()

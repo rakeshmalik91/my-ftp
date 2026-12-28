@@ -3,15 +3,15 @@
   <video id="vp-video" playsinline preload="metadata"></video>
   <div class="vp-subtitle" id="vp-subs-overlay" hidden></div>
   <button class="vp-nav vp-arrow-prev" id="vp-arrow-prev" type="button"
-          title="Previous video in this folder (p)" hidden>&#10094;</button>
+          title="Previous video in this folder (p)" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
   <button class="vp-nav vp-arrow-next" id="vp-arrow-next" type="button"
-          title="Next video in this folder (n)" hidden>&#10095;</button>
+          title="Next video in this folder (n)" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
  <button class="vp-bigplay" id="vp-bigplay" type="button" title="Play">
-  <span>▶️</span>
+  <span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></span>
  </button>
  <div class="vp-spinner" id="vp-spinner"></div>
  <div class="vp-status" id="vp-status">Loading video...</div>
- <div class="vp-seek-hint centre" id="vp-playhint">▶️</div>
+ <div class="vp-seek-hint centre" id="vp-playhint"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></div>
  <div class="vp-controls">
   <div class="vp-seek" id="vp-seek" role="slider" aria-label="Seek"
        aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
@@ -20,13 +20,13 @@
    <div class="vp-handle" id="vp-handle"></div>
   </div>
    <div class="vp-row">
-    <button class="vp-btn" id="vp-play" type="button" title="Play/Pause (space)">▶️</button>
+    <button class="vp-btn" id="vp-play" type="button" title="Play/Pause (space)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></button>
     <button class="vp-btn" id="vp-back10" type="button" title="Back 10 seconds (Left arrow)">-10s</button>
     <button class="vp-btn" id="vp-fwd10" type="button" title="Forward 10 seconds (Right arrow)">+10s</button>
     <button class="vp-btn" id="vp-prev" type="button"
-            title="Previous video in this folder (p)">⏮️</button>
+            title="Previous video in this folder (p)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg></button>
     <button class="vp-btn" id="vp-next" type="button"
-            title="Next video in this folder (n)">⏭️</button>
+            title="Next video in this folder (n)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
     <span class="vp-time"><span id="vp-cur">0:00</span> / <span id="vp-dur">0:00</span></span>
    <span class="vp-spacer"></span>
    <button class="vp-btn" id="vp-cc" type="button" title="Subtitles (c)">CC</button>
@@ -38,11 +38,11 @@
     <option value="1.5">1.5x</option>
     <option value="2">2x</option>
    </select>
-   <button class="vp-btn" id="vp-mute" type="button" title="Mute (m)">🔉</button>
+   <button class="vp-btn" id="vp-mute" type="button" title="Mute (m)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></button>
    <input class="vp-slider" id="vp-volume" type="range" min="0" max="1" step="0.05"
           value="1" title="Volume">
-   <button class="vp-btn" id="vp-pip" type="button" title="Picture in picture">🖼</button>
-   <button class="vp-btn" id="vp-full" type="button" title="Fullscreen (f)">🖥</button>
+   <button class="vp-btn" id="vp-pip" type="button" title="Picture in picture"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="9" height="7" rx="1" fill="currentColor" stroke="none"/></svg></button>
+   <button class="vp-btn" id="vp-full" type="button" title="Fullscreen (f)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
    </div>
   </div>
  </div>

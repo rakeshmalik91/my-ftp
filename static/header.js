@@ -93,7 +93,7 @@
         toast = document.createElement("div");
         toast.className = "copy-toast";
         toast.setAttribute("role", "status");
-        toast.innerHTML = '<span class="ck">\u2714</span><span>URL copied</span>';
+        toast.innerHTML = '<span class="ck">' + (window.svgIcon ? window.svgIcon("check") : "") + '</span><span>URL copied</span>';
         document.body.appendChild(toast);
       }
       toast.classList.remove("show");
@@ -157,11 +157,11 @@
     try { localStorage.setItem("myftp.tiles", next); } catch (err) {}
     var label = {"auto": "Tiles: Auto", "thumbnail": "Tiles: Thumbnails",
                  "small": "Tiles: Icons"}[next];
-    var icon = {"auto": "\u24B6", "thumbnail": "\u229E", "small": "\u25A4"}[next];
+    var iconName = {"auto": "view-auto", "thumbnail": "view-grid", "small": "view-list"}[next];
     var text = btn.querySelector(".btn-text");
     if (text) text.textContent = label;
     var ico = btn.querySelector(".mi");
-    if (ico) ico.textContent = icon;
+    if (ico) ico.innerHTML = window.svgIcon ? window.svgIcon(iconName) : "";
     btn.setAttribute("aria-label", label);
     if (window.FolderInference
         && typeof window.FolderInference.reapply === "function") {
@@ -182,11 +182,11 @@
     btn.setAttribute("data-mode", mode);
     var label = {"auto": "Tiles: Auto", "thumbnail": "Tiles: Thumbnails",
                  "small": "Tiles: Icons"}[mode];
-    var icon = {"auto": "\u24B6", "thumbnail": "\u229E", "small": "\u25A4"}[mode];
+    var iconName = {"auto": "view-auto", "thumbnail": "view-grid", "small": "view-list"}[mode];
     var text = btn.querySelector(".btn-text");
     if (text) text.textContent = label;
     var ico = btn.querySelector(".mi");
-    if (ico) ico.textContent = icon;
+    if (ico) ico.innerHTML = window.svgIcon ? window.svgIcon(iconName) : "";
     btn.setAttribute("aria-label", label);
   })();
 })();

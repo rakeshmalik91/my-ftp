@@ -210,7 +210,7 @@
   function setSlidePaused(paused) {
     slidePaused = paused;
     if (slidePlayBtn) {
-      slidePlayBtn.innerHTML = paused ? "&#9654;" : "&#10074;&#10074;";
+      slidePlayBtn.innerHTML = window.svgIcon ? window.svgIcon(paused ? "play" : "pause") : "";
       slidePlayBtn.title = paused ? "Play" : "Pause";
     }
     if (paused) {
@@ -244,13 +244,13 @@
     slidePlayBtn = document.createElement("button");
     slidePlayBtn.type = "button";
     slidePlayBtn.className = "img-slide-btn";
-    slidePlayBtn.innerHTML = "&#10074;&#10074;";
+    slidePlayBtn.innerHTML = window.svgIcon ? window.svgIcon("pause") : "";
     slidePlayBtn.title = "Pause";
     slidePlayBtn.onclick = function () { setSlidePaused(!slidePaused); };
     var stop = document.createElement("button");
     stop.type = "button";
     stop.className = "img-slide-btn";
-    stop.innerHTML = "&#10005;";
+    stop.innerHTML = window.svgIcon ? window.svgIcon("x") : "";
     stop.title = "End slideshow";
     stop.onclick = endSlideshow;
     var label = document.createElement("span");

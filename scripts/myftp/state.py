@@ -128,11 +128,12 @@ SHARE_DIR_NAME = "UPLOADS"  # default upload folder: <first served>/UPLOADS
 # something the user mounted, it is where uploads land.
 UPLOAD_SHARE_NAME = "__uploads__"
 UPLOADS_LABEL = "Uploads"
-UPLOAD_ICON = "\U0001F4E4"   # 📤 - the send icon, apart from the drive mark
+from myftp.icons import svg_icon as _svg_icon
+UPLOAD_ICON = _svg_icon("upload")   # send icon, apart from the drive mark
 SERVED_LABEL = "Folders"      # the home-page group of the served folders
 # served folders are not ordinary subfolders, so they get their own mark in
 # the listings and the breadcrumbs
-SHARE_ICON = "\U0001F5A5"
+SHARE_ICON = _svg_icon("monitor")
 
 SORT_COLUMNS = ("name", "size", "mtime")
 SORT_ORDERS = ("asc", "desc")

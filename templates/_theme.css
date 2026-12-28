@@ -17,3 +17,23 @@
   ::-webkit-scrollbar-thumb:hover{background:#4a5468}
   ::-webkit-scrollbar-thumb:active{background:#5b6680}
   ::-webkit-scrollbar-corner{background:#12151b}
+
+  /* Shared inline SVG icon alignment */
+  .ico{width:16px;height:16px;display:inline-block;vertical-align:middle;flex:0 0 auto}
+  .ticon .ico{width:34px;height:34px;vertical-align:middle}
+  .cicon .ico{width:15px;height:15px}
+  .mi .ico{width:16px;height:16px}
+  .bicon .ico{width:16px;height:16px}
+  .mp-icon .ico{width:16px;height:16px}
+  .mp-articon .ico{width:36px;height:36px}
+  .dp-head b .ico,.dlg-head b .ico,.share-head b .ico,.dl-head b .ico{margin-right:4px;vertical-align:-3px}
+  .fsearch-wrap{position:relative;display:inline-flex;align-items:center}
+  .fsearch-ico{position:absolute;left:8px;width:15px;height:15px;color:var(--muted);pointer-events:none}
+  .fsearch-wrap .fsearch{padding-left:28px;height:30px}
+  .tbtn .ico,.vp-btn .ico,.mp-ctl .ico,.mp-btn .ico,.nav .ico,.img-btn .ico,.x .ico,.refresh-btn .ico,.sortdir .ico,.hamburger .ico{width:16px;height:16px;vertical-align:middle}
+  .vp-play-overlay .ico,.vp-seek-hint .ico{width:1em;height:1em;vertical-align:middle}
+  .header-quick .btn,.topbar .refresh-btn,.topbar .hamburger{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 10px;line-height:1}
+  .header-actions .btn{display:inline-flex;align-items:center;min-height:32px;padding:5px 10px;line-height:1.2}
+  .header-actions .sortdir{display:inline-flex;align-items:center;justify-content:center;width:36px;height:32px;padding:0}
+  .header-actions .sortbox{padding-left:0;gap:8px;min-height:32px}
+  .dp-head b,.dlg-head b,.share-head b,.dl-head b{display:inline-flex;align-items:center;gap:4px}

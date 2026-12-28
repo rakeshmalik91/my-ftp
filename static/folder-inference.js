@@ -119,7 +119,7 @@
         var badge = document.createElement("span");
         badge.className = "vbadge";
         badge.setAttribute("aria-hidden", "true");
-        badge.innerHTML = "&#9654;";
+        badge.innerHTML = window.svgIcon ? window.svgIcon("play") : "";
         tile.appendChild(badge);
       }
     });
@@ -232,13 +232,13 @@
     all.id = "play-all-btn";
     all.href = "?play=1";
     all.title = "Play every audio file in this folder, in order";
-    all.textContent = "\u25B6\uFE0F Play All";
+    all.innerHTML = (window.svgIcon ? '<span class="mi">' + window.svgIcon("play") + '</span>' : "") + "Play All";
     var shuf = document.createElement("a");
     shuf.className = "btn";
     shuf.id = "play-shuffle-btn";
     shuf.href = "?play=1&shuffle=1";
     shuf.title = "Play every audio file in this folder, shuffled";
-    shuf.textContent = "\u{1F500} Shuffle and Play";
+    shuf.innerHTML = (window.svgIcon ? '<span class="mi">' + window.svgIcon("shuffle") + '</span>' : "") + "Shuffle and Play";
     /* Play All and Shuffle and Play stay in the header itself, to the left of
        the search box; everything else is in the hamburger menu */
     var box = document.getElementById("folder-search");

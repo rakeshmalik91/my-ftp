@@ -77,8 +77,8 @@
     modal.innerHTML =
       '<div class="dl-card" role="dialog" aria-modal="true" '
       + 'aria-label="Confirm download">'
-      + '<div class="dl-head"><b>\uD83D\uDCE5 Download</b>'
-      + '<button class="x" type="button" title="Cancel">&times;</button></div>'
+      + '<div class="dl-head"><b>' + (window.svgIcon ? window.svgIcon("download") : "") + ' Download</b>'
+      + '<button class="x" type="button" title="Cancel">' + (window.svgIcon ? window.svgIcon("x") : "") + '</button></div>'
       + '<div class="dl-body">'
       + '<p class="dl-row"><label>What</label><b class="dl-name"></b></p>'
       + '<p class="dl-row"><label>Size</label><b class="dl-sizeval">\u2026</b></p>'
@@ -106,8 +106,8 @@
     barModal.innerHTML =
       '<div class="dl-prog-card" role="status" aria-live="polite" '
       + 'aria-label="Download progress">'
-      + '<div class="dl-head"><b>\uD83D\uDCE6 Zipping\u2026</b>'
-      + '<button class="x" type="button" title="Hide">&times;</button></div>'
+      + '<div class="dl-head"><b>' + (window.svgIcon ? window.svgIcon("package") : "") + ' Zipping\u2026</b>'
+      + '<button class="x" type="button" title="Hide">' + (window.svgIcon ? window.svgIcon("x") : "") + '</button></div>'
       + '<div class="dl-body">'
       + '<p class="dl-row"><label>Name</label><b class="dl-prog-name"></b></p>'
       + '<div class="dl-bar"><div class="dl-bar-fill"></div></div>'

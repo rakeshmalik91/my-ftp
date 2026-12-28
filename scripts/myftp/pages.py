@@ -11,6 +11,7 @@ import re
 import urllib.parse
 
 from myftp import state
+from myftp.icons import svg_icon
 from myftp.kinds import file_kind, is_hidden_name
 from myftp.state import (DATA_ROOT, SHARES, SHARE_ICON, UPLOADS_LABEL,
                          UPLOAD_ICON, UPLOAD_SHARE_NAME)
@@ -127,7 +128,7 @@ def breadcrumbs(rel, qs=""):
         back_href = link_for(parent, trailing_slash=True) + suffix
         parts.append(
             '<a class="crumb back" id="back-btn" href="%s" title="Back">'
-            '<span class="bicon">&#8592;</span></a>' % back_href)
+            '<span class="bicon">%s</span></a>' % (back_href, svg_icon("arrow-left")))
     parts.append('<a class="crumb brand" href="/" title="Home">'
                  '<img class="logo" src="/my-ftp.ico" alt="myFTP">'
                  '<span>Home</span></a>')
@@ -176,8 +177,9 @@ def section_buttons(active="", lan_base="", public_base=False, show_logs=True,
     if show_upload:
         parts.append('<button class="btn" id="upload-btn" type="button" '
                      'title="Upload files or a folder into the SHARED '
-                     'directory"><span class="mi">\U0001F4E4</span>'
-                     '<span class="btn-text">Upload</span></button>')
+                     'directory"><span class="mi">%s</span>'
+                     '<span class="btn-text">Upload</span></button>'
+                     % svg_icon("upload"))
     share_title = ("Copy the public tunnel link" if public_base
                    else "Copy a link other devices can open")
     public_attr = ' data-public="1"' if public_base else ""
@@ -185,18 +187,17 @@ def section_buttons(active="", lan_base="", public_base=False, show_logs=True,
                  f'title="{share_title}"'
                  f'{public_attr} '
                  f'data-base="{html.escape(lan_base)}">'
-                 f'<span class="mi">\U0001F517</span>'
+                 f'<span class="mi">{svg_icon("link")}</span>'
                  f'<span class="btn-text">Share</span></button>')
-    for key, label in (("logs", "\U0001F4DC Logs"),
-                       ("about", "\u2139\uFE0F About")):
+    for key, icon_name, text in (("logs", "scroll-text", "Logs"),
+                                 ("about", "info", "About")):
         if key == "logs" and not show_logs:
             continue
         cls = "btn active" if key == active else "btn"
-        icon, _, text = label.partition(" ")
         parts.append(f'<button class="{cls}" id="{key}-btn" type="button" '
                      f'aria-current="{"page" if key == active else "false"}">'
-                     f'<span class="mi">{icon}</span>'
-                     f'<span class="btn-text">{text.strip()}</span></button>')
+                     f'<span class="mi">{svg_icon(icon_name)}</span>'
+                     f'<span class="btn-text">{text}</span></button>')
     return "\n  ".join(parts)
 
 

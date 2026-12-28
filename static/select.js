@@ -155,13 +155,13 @@
     var download_btn = document.createElement("button");
     download_btn.type = "button";
     download_btn.className = "btn";
-    download_btn.innerHTML = '<span class="mi">\uD83D\uDCE5</span>';
+    download_btn.innerHTML = '<span class="mi">' + (window.svgIcon ? window.svgIcon("download") : "") + '</span>';
     download_btn.title = "Download only the selected items as a zip";
     download_btn.onclick = download;
     var clear_btn = document.createElement("button");
     clear_btn.type = "button";
     clear_btn.className = "btn";
-    clear_btn.innerHTML = '<span class="mi">\u2715</span>';
+    clear_btn.innerHTML = '<span class="mi">' + (window.svgIcon ? window.svgIcon("x") : "") + '</span>';
     clear_btn.title = "Clear the selection";
     clear_btn.onclick = clear;
     /* the touch escape hatch: a tap toggles once touch mode is on, so Done is

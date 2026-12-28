@@ -67,20 +67,20 @@
     host.setAttribute("aria-label", "Music player");
     host.innerHTML =
       '<div class="mp-head">'
-      + '<span class="mp-icon" aria-hidden="true">&#9835;</span>'
+      + '<span class="mp-icon" aria-hidden="true">' + (window.svgIcon ? window.svgIcon("music") : "") + '</span>'
       + '<span class="mp-title" id="music-folder-name"></span>'
       + '<button class="mp-min" id="music-min" type="button" '
-      + 'title="Minimize: keep playing, hide the song list">&#8211;</button>'
+      + 'title="Minimize: keep playing, hide the song list">' + (window.svgIcon ? window.svgIcon("minus") : "") + '</button>'
       + '<button class="mp-close" id="music-close" type="button" '
-      + 'title="Close the player">&times;</button>'
+      + 'title="Close the player">' + (window.svgIcon ? window.svgIcon("x") : "") + '</button>'
       + '</div>'
       + '<div class="mp-now">'
       + '<div class="mp-artbox" id="mp-artbox">'
       + '<img class="mp-art" id="mp-art" alt="" hidden>'
       + '<span class="mp-articon" id="mp-articon" aria-hidden="true">'
-      + '&#9835;</span>'
+      + (window.svgIcon ? window.svgIcon("music") : "") + '</span>'
       + '<button class="mp-bigplay" id="mp-bigplay" type="button" '
-      + 'title="Play or pause">&#9654;</button>'
+      + 'title="Play or pause">' + (window.svgIcon ? window.svgIcon("play") : "") + '</button>'
       + '</div>'
       + '<div class="mp-info">'
       + '<div class="mp-track" id="music-title">-</div>'
@@ -89,13 +89,13 @@
       + 'preload="metadata"></audio>'
       + '<div class="mp-controls">'
       + '<button class="mbtn" id="music-prev" type="button" '
-      + 'title="Previous track">&#9198;</button>'
+      + 'title="Previous track">' + (window.svgIcon ? window.svgIcon("skip-back") : "") + '</button>'
       + '<button class="mbtn" id="music-next" type="button" '
-      + 'title="Next track">&#9197;</button>'
+      + 'title="Next track">' + (window.svgIcon ? window.svgIcon("skip-forward") : "") + '</button>'
       + '<button class="mbtn" id="music-loop" type="button" '
-      + 'title="Loop: off">&#8635;</button>'
+      + 'title="Loop: off">' + (window.svgIcon ? window.svgIcon("repeat") : "") + '</button>'
       + '<button class="mbtn" id="music-shuffle" type="button" '
-      + 'title="Shuffle the queue">&#128256;</button>'
+      + 'title="Shuffle the queue">' + (window.svgIcon ? window.svgIcon("shuffle") : "") + '</button>'
       + '<span class="music-count" id="music-count">0 / 0</span>'
       + '</div>'
       + '<p class="music-total" id="music-total" hidden></p>'
@@ -391,9 +391,9 @@
   installMediaSessionHandlers();
 
   var LOOP_LABELS = [
-    {icon: "&#8635;", title: "Loop: off"},
-    {icon: "&#128257;", title: "Loop: all"},
-    {icon: "&#128258;", title: "Loop: one"}
+    {icon: window.svgIcon ? window.svgIcon("repeat") : "", title: "Loop: off"},
+    {icon: window.svgIcon ? window.svgIcon("repeat") : "", title: "Loop: all"},
+    {icon: window.svgIcon ? window.svgIcon("repeat-one") : "", title: "Loop: one"}
   ];
 
   function showLoop() {
@@ -426,7 +426,7 @@
 
   function setBigPlay(playing) {
     if (!bigPlay) return;
-    bigPlay.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
+    bigPlay.innerHTML = window.svgIcon ? window.svgIcon(playing ? "pause" : "play") : "";
     bigPlay.title = playing ? "Pause" : "Play";
     bigPlay.setAttribute("aria-label", bigPlay.title);
   }
@@ -498,7 +498,7 @@
     if (minimized && !isWide()) return;     // phones do not minimize
     pop.classList.toggle("minimized", minimized);
     if (minBtn) {
-      minBtn.innerHTML = minimized ? "&#9650;" : "&#8211;";
+      minBtn.innerHTML = window.svgIcon ? window.svgIcon(minimized ? "chevron-up" : "minus") : "";
       minBtn.title = minimized
         ? "Restore: show the song list"
         : "Minimize: keep playing, hide the song list";

@@ -78,14 +78,14 @@
   function setPlaying(playing) {
     wrap.classList.toggle("playing", playing);
     wrap.classList.toggle("paused", !playing);
-    if (ui.play) ui.play.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
+    if (ui.play) ui.play.innerHTML = window.svgIcon ? window.svgIcon(playing ? "pause" : "play") : "";
     if (playing) scheduleHide(); else reveal();
   }
 
   function flashPlayHint(playing) {
     var hint = document.getElementById("vp-playhint");
     if (!hint) return;
-    hint.textContent = playing ? "\u25B6" : "\u23F8";
+    hint.innerHTML = window.svgIcon ? window.svgIcon(playing ? "play" : "pause") : "";
     hint.classList.remove("show");
     void hint.offsetWidth;               // restart the animation
     hint.classList.add("show");
@@ -134,7 +134,7 @@
   function updateMute() {
     if (!ui.mute) return;
     var off = video.muted || video.volume === 0;
-    ui.mute.innerHTML = off ? "&#128263;" : "&#128266;";
+    ui.mute.innerHTML = window.svgIcon ? window.svgIcon(off ? "volume-off" : "volume") : "";
     if (ui.volume) ui.volume.value = String(video.muted ? 0 : video.volume);
   }
 

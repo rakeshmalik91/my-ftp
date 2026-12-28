@@ -16,6 +16,7 @@ import urllib.parse
 from datetime import datetime
 
 from myftp import state
+from myftp.icons import svg_icon
 from myftp.images import IMAGE_SCALE_VIEW, image_taken
 from myftp.kinds import (NATIVE_IMAGE_EXTS, file_kind, human_size,
                          is_hidden_name, mime_of)
@@ -252,11 +253,11 @@ class ListingMixin:
                              trailing_slash=is_dir)
                 size = "" if is_dir else human_size(stats[name][0])
                 icon = (SHARE_ICON if home else
-                        ("\U0001F4C1" if is_dir else
-                        {"image": "\U0001F5BC", "video": "\U0001F3AC",
-                         "audio": "\U0001F3B5", "pdf": "\U0001F4D8",
-                         "text": "\U0001F4C4", "file": "\U0001F4C4",
-                         "download": "\U0001F4E6"}[file_kind(name, full)]))
+                        (svg_icon("folder") if is_dir else
+                         svg_icon({"image": "image", "video": "video",
+                                   "audio": "music", "pdf": "pdf",
+                                   "text": "file", "file": "file",
+                                   "download": "package"}[file_kind(name, full)])))
                 try:
                     when = datetime.fromtimestamp(stats[name][1]).strftime(
                         "%Y-%m-%d %H:%M")
@@ -287,7 +288,7 @@ class ListingMixin:
                      or not folder_is_image(dir_path) else
                      '<a class="btn slideshow-btn" href="?slideshow=1" '
                      'title="Play every image in this folder as a slideshow">'
-                     '<span class="mi">\u25B6</span>'
+                     f'<span class="mi">{svg_icon("play")}</span>'
                      '<span class="btn-text">Play Slideshow</span></a>')
         # the tile view: thumbnails for image folders by default; the header
         # button cycles auto -> thumbnail -> small icon and is remembered
@@ -295,7 +296,7 @@ class ListingMixin:
                         'title="Tiles as thumbnails, small icons, or auto '
                         '(image folders as thumbnails)" aria-label="Tiles: Auto" '
                         'data-mode="auto">'
-                         '<span class="mi">\u24B6</span>'
+                        f'<span class="mi">{svg_icon("view-auto")}</span>'
                         '<span class="btn-text" id="thumb-mode-label">'
                         'Tiles: Auto</span></button>')
         return self._send_folder_page(rel, sort_key, order, groups_html,
@@ -323,22 +324,25 @@ class ListingMixin:
         zip_btn = ("" if plain else
                    '<a class="btn" href="?zip=1" data-mp-dl data-mp-name="%s" '
                    'title="Download this whole folder as a zip archive">'
-                   '<span class="mi">\U0001F4E5</span>'
+                   '<span class="mi">%s</span>'
                    '<span class="btn-text">Download whole folder as Zip</span></a>'
-                   % html.escape(os.path.basename(rel.rstrip("/")) or "Home",
-                                 quote=True))
+                   % (html.escape(os.path.basename(rel.rstrip("/")) or "Home",
+                                  quote=True), svg_icon("download")))
         search_box = ("" if plain else
+                      '<span class="fsearch-wrap">'
+                      f'{svg_icon("search", cls="ico fsearch-ico")}'
                       '<input class="fsearch" id="folder-search" type="search" '
                       f'value="{html.escape(query, quote=True)}" '
-                      'placeholder="\U0001F50D Search" '
+                      'placeholder="Search" '
                       'title="Filter this folder (Esc clears)" '
-                      'autocomplete="off" spellcheck="false">')
+                      'autocomplete="off" spellcheck="false">'
+                      '</span>')
         opts = "".join(
             f'<option value="{k}"{" selected" if k == sort_key else ""}>{lab}</option>'
             for k, lab in (("name", "Name"), ("size", "Size"), ("mtime", "Date")))
         # (hoisted out of the f-string: a backslash in an f-string
         # expression is a syntax error before Python 3.12)
-        sort_arrow = "\U0001F53C" if order == "asc" else "\U0001F53D"
+        sort_arrow = svg_icon("chevron-up" if order == "asc" else "chevron-down")
         sort_box = (
             '<span class="sortbox" title="Sort">'
             # arrow first so it lines up with the other menu icons
@@ -622,14 +626,14 @@ class FileViewMixin:
         jpg_btn = (f'<a class="btn" href="{q}?jpg=1" download data-mp-dl '
                    f'data-mp-name="{html.escape(os.path.basename(rel_path), quote=True)}" '
                    f'title="Save {html.escape(os.path.basename(rel_path))} '
-                   f'as a JPEG"><span class="mi">\U0001F5BC\uFE0F</span>'
+                   f'as a JPEG"><span class="mi">{svg_icon("image")}</span>'
                    f'<span class="btn-text">Save as JPG</span></a>'
                    if kind == "image" and ext not in NATIVE_IMAGE_EXTS else "")
         # same breadcrumbs as the folder view: Home / ... / this file
         crumbs = breadcrumbs(rel_path, crumb_query(self.path))
-        icon = {"image": "\U0001F5BC", "video": "\U0001F3AC",
-                "audio": "\U0001F3B5", "pdf": "\U0001F4D8", "text": "\U0001F4C4",
-                "file": "\U0001F4C4", "download": "\U0001F4E6"}[kind]
+        icon = svg_icon({"image": "image", "video": "video",
+                         "audio": "music", "pdf": "pdf", "text": "file",
+                         "file": "file", "download": "package"}[kind])
         crumbs = crumbs.replace(
             '<span class="crumb current" aria-current="page">',
             '<span class="crumb current" aria-current="page">'
@@ -705,7 +709,7 @@ class MusicMixin:
         # no close button
         close = ("" if only else
                  '<button class="mp-close" id="music-close" type="button" '
-                 'title="Close the player">&times;</button>')
+                 f'title="Close the player">{svg_icon("x")}</button>')
         return render_template(
             MUSIC_TEMPLATE,
             NAME=html.escape(name),

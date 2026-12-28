@@ -35,8 +35,15 @@
     var href = b ? b.replace(/\/+$/, "") + "/" : "";
     /* the hidden /__uploads__ route is shown as it reads everywhere else - the
        send icon and the "Uploads" name, no raw route and no extra text */
-    var label = (b.indexOf("__uploads__") !== -1) ? "\u{1F4E4} Uploads" : href;
-    if (targetLabel) targetLabel.textContent = b ? label : "";
+    var isUploads = b.indexOf("__uploads__") !== -1;
+    var label = isUploads ? "Uploads" : href;
+    if (targetLabel) {
+      if (b && isUploads && window.svgIcon) {
+        targetLabel.innerHTML = window.svgIcon("upload") + " Uploads";
+      } else {
+        targetLabel.textContent = b ? label : "";
+      }
+    }
     if (openShared) {
       openShared.setAttribute("href", href || "#");
       openShared.classList.add("hidden");

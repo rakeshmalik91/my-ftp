@@ -180,11 +180,11 @@ body{margin:0;background:var(--bg);color:var(--fg);
     %%SEARCH%%
     %%THUMBTOGGLE%%
     <button class="btn refresh-btn" id="refresh-btn" type="button"
-            title="Refresh" aria-label="Refresh">🔄</button>
+            title="Refresh" aria-label="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
     </div>
     <button class="hamburger" id="hamburger" type="button"
             title="Menu" aria-label="Menu" aria-expanded="false">
-     <span class="hb-lines" aria-hidden="true"></span> <span class="btn-text">Menu</span>
+     <span class="hb-lines" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg></span> <span class="btn-text">Menu</span>
     </button>
      <div class="header-actions" id="header-actions">
      %%SORTBOX%%
@@ -192,7 +192,7 @@ body{margin:0;background:var(--bg);color:var(--fg);
      %%ACTIONS%%
      <button class="btn" id="dp-toggle" type="button"
              title="Show or hide the details pane">
-      <span class="mi">📋</span> <span class="btn-text">Show / Hide Details</span>
+      <span class="mi"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg></span> <span class="btn-text">Show / Hide Details</span>
      </button>
      </div>
    </header>
@@ -205,8 +205,8 @@ body{margin:0;background:var(--bg);color:var(--fg);
    </div>
    <aside class="details-panel" id="details-panel" hidden>
     <div class="dp-head">
-     <b>ℹ️ Details</b>
-     <button class="x" id="dp-close" type="button" title="Close">&times;</button>
+     <b><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg> Details</b>
+     <button class="x" id="dp-close" type="button" title="Close"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div class="dp-preview" id="dp-preview"></div>
     <div class="dp-rows">
@@ -220,9 +220,9 @@ body{margin:0;background:var(--bg);color:var(--fg);
     <p class="dp-empty" id="dp-empty">Select a file to see its details.</p>
      <div class="dp-actions">
       <button class="btn" id="dp-open" type="button" disabled>Open</button>
-      <button class="btn" id="dp-download" type="button" disabled>📥 Download</button>
+      <button class="btn" id="dp-download" type="button" disabled><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download</button>
       <button class="btn" id="dp-jpg" type="button" disabled
-              title="Save this raw or HEIC file as a JPEG">🖼️ Save as JPG</button>
+              title="Save this raw or HEIC file as a JPEG"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg> Save as JPG</button>
      </div>
    </aside>
    </div>

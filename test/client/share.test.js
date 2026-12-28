@@ -91,7 +91,7 @@ const el = (doc, id) => doc.getElementById(id);
   /* the hidden uploads route reads the way it does everywhere else */
   {
     const {doc} = boot("/__uploads__/");
-    assert.equal(el(doc, "share-target").textContent, "\u{1F4E4} Uploads",
+    assert.equal(el(doc, "share-target").textContent, "Uploads",
                  "the uploads route is shown as it reads, not as its route");
     assert.equal(el(doc, "upload-btn").hidden, false);
     console.log("ok 3  the uploads route wears the name it shows everywhere");

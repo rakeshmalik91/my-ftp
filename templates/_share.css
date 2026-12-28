@@ -204,8 +204,8 @@
  .share-queue li{padding:6px 10px;font-size:12.5px;color:#cbd5e1;
                  border-bottom:1px solid #1b1f27;word-break:break-all}
  .share-queue li:last-child{border-bottom:none}
- .share-queue li.ok::after{content:" ✔️";color:#4ade80}
- .share-queue li.fail::after{content:" ✗";color:#f87171}
+ .share-queue li.ok::after{content:"";display:inline-block;width:14px;height:14px;margin-left:6px;vertical-align:-2px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234ade80' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") no-repeat center/contain}
+ .share-queue li.fail::after{content:"";display:inline-block;width:14px;height:14px;margin-left:6px;vertical-align:-2px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f87171' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E") no-repeat center/contain}
  .share-progress{height:6px;background:#12151b;border-radius:99px;
                  overflow:hidden;border:1px solid #262b36}
  .share-progress>div{height:100%;width:0;background:#2563eb;transition:width .2s}

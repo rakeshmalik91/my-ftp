@@ -3,18 +3,18 @@
 <div class="music-pop" id="music-pop" role="dialog" aria-modal="false"
      aria-label="Music player">
  <div class="mp-head">
-  <span class="mp-icon" aria-hidden="true">&#9835;</span>
+  <span class="mp-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
   <span class="mp-title">%%NAME%%</span>
   <button class="mp-min" id="music-min" type="button"
-          title="Minimize: keep playing, hide the song list">&#8211;</button>
+          title="Minimize: keep playing, hide the song list"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
   %%CLOSE%%
  </div>
  <div class="mp-now">
   <div class="mp-artbox" id="mp-artbox">
    <img class="mp-art" id="mp-art" alt="" hidden>
-   <span class="mp-articon" id="mp-articon" aria-hidden="true">&#9835;</span>
+   <span class="mp-articon" id="mp-articon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
    <button class="mp-bigplay" id="mp-bigplay" type="button"
-           title="Play or pause">&#9654;</button>
+           title="Play or pause"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></button>
   </div>
   <div class="mp-info">
    <div class="mp-track" id="music-title">-</div>
@@ -22,13 +22,13 @@
    <audio class="music-audio" id="music-audio" controls preload="metadata"></audio>
    <div class="mp-controls">
     <button class="mbtn" id="music-prev" type="button"
-            title="Previous track">&#9198;</button>
+            title="Previous track"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg></button>
     <button class="mbtn" id="music-next" type="button"
-            title="Next track">&#9197;</button>
+            title="Next track"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
     <button class="mbtn" id="music-loop" type="button"
-            title="Loop: off">&#8635;</button>
+            title="Loop: off"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></button>
     <button class="mbtn" id="music-shuffle" type="button"
-            title="Shuffle the queue">&#128256;</button>
+            title="Shuffle the queue"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></svg></button>
     <span class="music-count" id="music-count">0 / 0</span>
    </div>
    <p class="music-total" id="music-total" hidden></p>
