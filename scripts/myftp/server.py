@@ -57,6 +57,10 @@ class Server(ThreadingHTTPServer):
                     self._thread_semaphore.release()
 
     def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError,
+                            ConnectionAbortedError)):
+            return
         if state.LOG.handlers:
             state.LOG.error("Unhandled server error from %s\n%s",
                             client_address, traceback.format_exc())

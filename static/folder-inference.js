@@ -98,6 +98,12 @@
       }
       var href = tile.getAttribute("href") || "";
       var kind = tile.getAttribute("data-kind");
+      /* only images and videos have server-rendered thumbnails; sidecars
+         and other files keep the same square card with their icon instead
+         of triggering 400 errors on ?raw=1&thumb=1 */
+      if (kind !== "image" && kind !== "video") {
+        return;
+      }
       /* each square is fitted to a fixed box: served whole if already small,
          capped otherwise, never a hazy percentage of a real photo. A video's
          square is one frame the server grabs with ffmpeg. */

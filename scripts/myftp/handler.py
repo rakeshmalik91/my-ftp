@@ -801,6 +801,16 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
             if os.path.isfile(APP_ICON_PNG):
                 return self.send_file(APP_ICON_PNG)
             return self.send_error(404, "Not found")
+        if url_path.lower() == "/robots.txt":
+            body = b"User-agent: *\nDisallow: /\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
         if icon_name in ("manifest.json", "site.webmanifest"):
             if os.path.isfile(MANIFEST_FILE):
                 return self.send_file(MANIFEST_FILE, inline=True)
@@ -969,6 +979,8 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
     def do_GET(self):
         try:
             self._do_get()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
         except Exception:
             self.handle_uncaught(self.path)
             raise
@@ -979,6 +991,8 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
     def do_POST(self):
         try:
             self._do_post()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
         except Exception:
             self.handle_uncaught(self.path)
             self.send_json(500, {"error": "internal error"})
