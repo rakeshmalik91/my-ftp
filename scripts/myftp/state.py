@@ -78,6 +78,7 @@ APP_TOUCH_ICON = os.path.join(ASSETS_DIR, "apple-touch-icon.png")
 MANIFEST_FILE = os.path.join(ASSETS_DIR, "manifest.json")
 LOG_BACKUPS = 3  # days of logs kept
 DEFAULT_VERSION = "1.0"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
 
 
 def _stamped_version(root):
@@ -92,7 +93,8 @@ def _git_tag(root):
     try:
         proc = subprocess.run(
             ["git", "describe", "--tags", "--abbrev=0"],
-            cwd=root, capture_output=True, text=True, timeout=5)
+            cwd=root, capture_output=True, text=True, timeout=5,
+            creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
@@ -107,7 +109,6 @@ def discover_version(root, frozen=False):
 
 
 APP_VERSION = discover_version(ROOT_DIR, FROZEN)
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
 # All request/error diagnostics go here; the console stays clean.
 LOG = logging.getLogger("my-ftp")
 
