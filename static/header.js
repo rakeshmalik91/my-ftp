@@ -49,7 +49,7 @@
   // on every folder the router swaps in)
   document.addEventListener("change", function (e) {
     var t = e.target;
-    if (t && t.closest && t.closest("#sort-key")) closeMenu();
+    if (t && t.closest && (t.closest("#sort-key") || t.closest("#group-key"))) closeMenu();
   });
 
   document.addEventListener("keydown", function (e) {

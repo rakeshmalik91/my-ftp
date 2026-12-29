@@ -76,11 +76,16 @@
   }
 
   function range(tile) {
-    var list = Array.prototype.slice.call(document.querySelectorAll(".tile"));
-    var start = anchor ? list.indexOf(anchor) : 0;
+    var list = visibleTiles();
+    var startTile = anchor;
+    if (!startTile) {
+      var det = document.querySelector(".tile.selected");
+      if (det && list.indexOf(det) !== -1) startTile = det;
+    }
     var end = list.indexOf(tile);
-    if (start === -1) start = end;
     if (end === -1) return;
+    var start = startTile ? list.indexOf(startTile) : end;
+    if (start === -1) start = end;
     var lo = Math.min(start, end), hi = Math.max(start, end);
     for (var i = lo; i <= hi; i++) {
       if (selected.indexOf(list[i]) === -1) selected.push(list[i]);
@@ -366,7 +371,7 @@
       /* touch mode keeps the selection alive: a tap there toggles instead of
          starting a fresh pick */
       if (touchMode) toggle(tile);
-      else clear();                     // a plain pick drops the multi-selection
+      else { clear(); anchor = tile; }  // a plain pick sets the Shift anchor
     } else if (e.target && e.target.closest && e.target.closest(".listing")) {
       // a click on the folder's blank space unselects everything
       clear();
@@ -465,11 +470,24 @@
      touch selection is being built, a double tap must not navigate away */
   window.MYFTP.touchSelecting = function () { return touchMode; };
 
+  /* If the grid is re-grouped or replaced while mounted, drop any detached
+     tiles from the selection and anchor so Shift-click stays aligned with
+     the displayed order. */
+  document.addEventListener("folder-grouped", function () {
+    if (!mounted) return;
+    selected = selected.filter(function (t) { return document.contains(t); });
+    if (anchor && !document.contains(anchor)) anchor = null;
+    refresh();
+  });
+
   window.MYFTP.registerService("select", {
     mount: function () {
       mounted = true;
       selected = [];
       anchor = null;
+      swallowClick = false;
+      scrolled = false;
+      pressHeld = false;
       setTouchMode(false);
       endMarquee();
       cancelPress();
@@ -479,6 +497,9 @@
       mounted = false;
       selected = [];
       anchor = null;
+      swallowClick = false;
+      scrolled = false;
+      pressHeld = false;
       setTouchMode(false);
       endMarquee();
       cancelPress();

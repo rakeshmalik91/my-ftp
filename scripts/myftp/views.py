@@ -30,10 +30,10 @@ from myftp.pages import (ABOUT_TEMPLATE, IMAGE_TEMPLATE, LOGS_TEMPLATE,
                          TEXT_TEMPLATE, VIDEO_TEMPLATE, VIEWER_TEMPLATE,
                          breadcrumbs, crumb_query, link_for, render_template,
                          section_buttons, sibling_pdfs, sibling_videos)
-from myftp.state import (APP_VERSION, LOG_DIR, SERVED_LABEL, SORT_COLUMNS,
-                         SORT_ORDERS, UPLOAD_SHARE_NAME, UPLOADS_LABEL,
-                         UPLOAD_ICON, SHARE_ICON, _stat_key, load_view_config,
-                         save_view_config)
+from myftp.state import (APP_VERSION, GROUP_MODES, LOG_DIR, SERVED_LABEL,
+                         SORT_COLUMNS, SORT_ORDERS, UPLOAD_SHARE_NAME,
+                         UPLOADS_LABEL, UPLOAD_ICON, SHARE_ICON, _stat_key,
+                         load_view_config, save_view_config)
 from myftp.subtitles import find_subtitle
 
 
@@ -62,8 +62,22 @@ class ListingMixin:
                  else stored["order"])
         # only persist an explicit choice, so a fresh install stays untouched
         if requested_sort and (sort_key != stored["sort"] or order != stored["order"]):
-            save_view_config({"sort": sort_key, "order": order})
+            stored["sort"] = sort_key
+            stored["order"] = order
+            save_view_config(stored)
         return sort_key, order
+
+    def group_mode(self):
+        """Group-by state: auto (type when sorted by type, else date), type,
+        or date. Explicit ?group= in the URL wins and is remembered."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        requested = (query.get("group") or [None])[0]
+        stored = load_view_config()
+        mode = requested if requested in GROUP_MODES else stored["group"]
+        if requested in GROUP_MODES and mode != stored["group"]:
+            stored["group"] = mode
+            save_view_config(stored)
+        return mode
 
     def send_listing(self, dir_path, rel, unavailable=False, music_popup=False,
                      shuffle=False, query=""):
@@ -142,6 +156,9 @@ class ListingMixin:
                 pass
 
         sort_key, order = self.sort_state()
+        group_by = self.group_mode()
+        effective_group = (("type" if sort_key == "type" else "date")
+                           if group_by == "auto" else group_by)
         stats = {}
         for name in dirs + files:
             if home:
@@ -176,6 +193,8 @@ class ListingMixin:
                 return (stats[name][0], name.lower())
             if sort_key == "mtime":
                 return (dates.get(name, stats[name][1]), name.lower())
+            if sort_key == "type":
+                return (os.path.splitext(name)[1].lower().lstrip("."), name.lower())
             return (name.lower(),)
 
         # directories stay above files either way
@@ -183,6 +202,8 @@ class ListingMixin:
         files.sort(key=sort_key_fn, reverse=(order == "desc"))
         ordered = dirs + files
         qs = "?sort=%s&order=%s" % (sort_key, order)
+        if group_by != "auto":
+            qs += "&group=%s" % group_by
         # A file opened out of a filtered listing carries that filter in its own
         # URL: the viewer reads it back to know which files the listing showed,
         # which is what its arrows walk, and every way back to the listing lands
@@ -229,6 +250,28 @@ class ListingMixin:
             group_keys = sorted(groups.keys(),
                                 key=lambda p: (0 if p == display else 1, p.lower()))
             group_labels = {k: k for k in group_keys}
+        elif effective_group == "type":
+            type_labels = {
+                "folder": "Folders",
+                "image": "Images",
+                "video": "Videos",
+                "audio": "Audio",
+                "pdf": "PDF",
+                "text": "Text",
+                "download": "Downloads",
+                "file": "Other Files",
+            }
+            for name in ordered:
+                full = os.path.join(dir_path, os.path.normpath(name)) if not home else None
+                is_dir = True if home else os.path.isdir(full)
+                key = "folder" if is_dir else file_kind(name, full)
+                groups.setdefault(key, []).append(name)
+            other_keys = sorted(
+                (k for k in groups if k != "folder"),
+                key=lambda k: type_labels.get(k, k).lower(),
+                reverse=(order == "desc"))
+            group_keys = (["folder"] if "folder" in groups else []) + other_keys
+            group_labels = type_labels
         else:
             for name in ordered:
                 try:
@@ -305,11 +348,12 @@ class ListingMixin:
                                           dir_path, shuffle) if music_popup
                                           else "", query=query,
                                       slideshow=slideshow,
-                                      thumb_toggle=thumb_toggle)
+                                      thumb_toggle=thumb_toggle,
+                                      group_by=group_by)
 
     def _send_folder_page(self, rel, sort_key, order, groups_html,
                           plain=False, music_popup="", query="", slideshow="",
-                          thumb_toggle=""):
+                          thumb_toggle="", group_by="auto"):
         """Fill the folder template around an already built grid.
 
         plain=True drops the folder-only actions (zip download, upload): the
@@ -339,10 +383,13 @@ class ListingMixin:
                       '</span>')
         opts = "".join(
             f'<option value="{k}"{" selected" if k == sort_key else ""}>{lab}</option>'
-            for k, lab in (("name", "Name"), ("size", "Size"), ("mtime", "Date")))
+            for k, lab in (("name", "Name"), ("size", "Size"), ("mtime", "Date"), ("type", "Type")))
         # (hoisted out of the f-string: a backslash in an f-string
         # expression is a syntax error before Python 3.12)
         sort_arrow = svg_icon("chevron-up" if order == "asc" else "chevron-down")
+        group_opts = "".join(
+            f'<option value="{k}"{" selected" if k == group_by else ""}>{lab}</option>'
+            for k, lab in (("auto", "Auto"), ("type", "File type"), ("date", "Date")))
         sort_box = (
             '<span class="sortbox" title="Sort">'
             # arrow first so it lines up with the other menu icons
@@ -352,6 +399,10 @@ class ListingMixin:
             f'{sort_arrow}</a>'
             f'<span class="sortlabel">Order by</span>'
             f'<select class="sortsel" id="sort-key" aria-label="Sort by">{opts}</select>'
+            '</span>'
+            '<span class="sortbox" title="Group by">'
+            '<span class="sortlabel">Group by</span>'
+            f'<select class="sortsel" id="group-key" aria-label="Group by">{group_opts}</select>'
             '</span>')
         page = render_template(
             PAGE_TEMPLATE,
@@ -542,6 +593,8 @@ class ListingMixin:
                 return (stats[f][0], f.lower())
             if sort_key == "mtime":
                 return (dates[f], f.lower())
+            if sort_key == "type":
+                return (os.path.splitext(f)[1].lower().lstrip("."), f.lower())
             return (f.lower(),)
 
         files.sort(key=sort_key_fn, reverse=(order == "desc"))

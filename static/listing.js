@@ -11,6 +11,7 @@
   "use strict";
 
   var KEY = "myftp.sort";
+  var GMODE_KEY = "myftp.group";
   var GK = "myftp.groups";
   var mounted = false;
   var box = null;
@@ -223,6 +224,12 @@
       write(KEY, sel.value + ":" + order);
       window.MYFTP.navigate(urlWith({ sort: sel.value, order: order }),
                             { push: true });
+    });
+
+    var gsel = document.getElementById("group-key");
+    if (gsel) gsel.addEventListener("change", function () {
+      write(GMODE_KEY, gsel.value);
+      window.MYFTP.navigate(urlWith({ group: gsel.value }), { push: true });
     });
 
     var dir = document.getElementById("sort-dir");

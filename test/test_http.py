@@ -367,15 +367,20 @@ class DateGroupPageTests(unittest.TestCase):
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-groups-")
-        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP))
+        self.cfg_dir = tempfile.mkdtemp(prefix="myftp-cfg-")
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP),
+                       state.VIEW_CONFIG)
+        state.VIEW_CONFIG = os.path.join(self.cfg_dir, "view-config.json")
         self.base, self.stop = start_server({"Stuff": self.root})
 
     def tearDown(self):
         self.stop()
         shutil.rmtree(self.root, ignore_errors=True)
-        shares, lookup = self._saved
+        shutil.rmtree(self.cfg_dir, ignore_errors=True)
+        shares, lookup, view_cfg = self._saved
         state.SHARES.clear(); state.SHARES.update(shares)
         state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
+        state.VIEW_CONFIG = view_cfg
 
     def get(self, url):
         with urllib.request.urlopen(self.base + url, timeout=30) as res:
@@ -430,7 +435,10 @@ class TakenDatePageTests(unittest.TestCase):
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="myftp-taken-")
-        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP))
+        self.cfg_dir = tempfile.mkdtemp(prefix="myftp-cfg-")
+        self._saved = (dict(state.SHARES), dict(state.SHARE_LOOKUP),
+                       state.VIEW_CONFIG)
+        state.VIEW_CONFIG = os.path.join(self.cfg_dir, "view-config.json")
         self.base, self.stop = start_server({"Stuff": self.root})
         fixtures.write_tree(self.root, {
             "new-shot.jpg": fixtures.exif_jpeg(taken=self.taken(2)),
@@ -450,9 +458,11 @@ class TakenDatePageTests(unittest.TestCase):
     def tearDown(self):
         self.stop()
         shutil.rmtree(self.root, ignore_errors=True)
-        shares, lookup = self._saved
+        shutil.rmtree(self.cfg_dir, ignore_errors=True)
+        shares, lookup, view_cfg = self._saved
         state.SHARES.clear(); state.SHARES.update(shares)
         state.SHARE_LOOKUP.clear(); state.SHARE_LOOKUP.update(lookup)
+        state.VIEW_CONFIG = view_cfg
 
     def taken(self, days):
         """An EXIF stamp a whole number of days back, at noon."""
@@ -538,6 +548,29 @@ class TakenDatePageTests(unittest.TestCase):
         self.assertEqual(self.tile_order("?sort=name&order=asc"),
                          ["new-shot.jpg", "mid-a.jpg", "mid-b.jpg",
                           "note.txt", "plain.jpg", "old-shot.jpg"])
+
+    def test_the_type_sort_orders_files_by_extension(self):
+        _, html = self.get("/Stuff/?sort=type&order=asc")
+        self.assertIn('<option value="type" selected>Type</option>', html)
+        self.assertIn('<option value="auto" selected>Auto</option>', html)
+        labels = re.findall(r'<span class="gname">([^<]+)</span>', html)
+        self.assertEqual(labels, ["Images", "Text"])
+        self.assertEqual(self.tile_order("?sort=type&order=asc"),
+                         ["mid-a.jpg", "mid-b.jpg", "new-shot.jpg",
+                          "old-shot.jpg", "plain.jpg", "note.txt"])
+
+    def test_group_by_override_supports_type_and_date(self):
+        _, html_type = self.get("/Stuff/?sort=name&order=asc&group=type")
+        self.assertIn('<option value="type" selected>File type</option>', html_type)
+        self.assertEqual(
+            re.findall(r'<span class="gname">([^<]+)</span>', html_type),
+            ["Images", "Text"])
+
+        _, html_date = self.get("/Stuff/?sort=type&order=asc&group=date")
+        self.assertIn('<option value="date" selected>Date</option>', html_date)
+        self.assertEqual(
+            re.findall(r'<span class="gname">([^<]+)</span>', html_date),
+            ["Last 7 Days", "Last 1 Month", "Last 2 Years"])
 
     def test_the_image_viewer_walks_the_order_the_listing_showed(self):
         self.assertEqual(self.arrow_order("old-shot.jpg"),

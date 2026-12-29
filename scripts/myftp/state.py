@@ -136,8 +136,9 @@ SERVED_LABEL = "Folders"      # the home-page group of the served folders
 # the listings and the breadcrumbs
 SHARE_ICON = _svg_icon("monitor")
 
-SORT_COLUMNS = ("name", "size", "mtime")
+SORT_COLUMNS = ("name", "size", "mtime", "type")
 SORT_ORDERS = ("asc", "desc")
+GROUP_MODES = ("auto", "type", "date")
 
 # The public tunnel (tray-started cloudflared/Serveo) is a separate process,
 # so it publishes its live URL here for serve.py to read: Share buttons then
@@ -196,7 +197,7 @@ def resolve_log_path(requested):
 
 def load_view_config():
     """Listing preferences remembered between sessions and shared by devices."""
-    cfg = {"sort": "name", "order": "asc"}
+    cfg = {"sort": "name", "order": "asc", "group": "auto"}
     target = VIEW_CONFIG
     if target == DEFAULT_VIEW_CONFIG and not os.path.isfile(target):
         # a config written before the per-platform config dir existed, or
@@ -214,6 +215,8 @@ def load_view_config():
             cfg["sort"] = stored["sort"]
         if stored.get("order") in SORT_ORDERS:
             cfg["order"] = stored["order"]
+        if stored.get("group") in GROUP_MODES:
+            cfg["group"] = stored["group"]
     except (OSError, ValueError):
         pass
     return cfg

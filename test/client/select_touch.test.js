@@ -355,4 +355,16 @@ page.services.select.unmount();
 assert.equal(doc.querySelector(".sel-bar"), null);
 console.log("ok 17  unmounting the listing drops the bar");
 
+/* plain click sets the Shift-click anchor so Shift-clicking the next item
+   selects only the range between them, never starting back at index 0 */
+page.services.select.mount();
+doc.dispatchEvent({type: "click", target: page.b, button: 0,
+                   preventDefault: function () {}});
+doc.dispatchEvent({type: "click", target: page.c, button: 0, shiftKey: true,
+                   preventDefault: function () {}});
+assert.equal(checked(page.a), false);
+assert.equal(checked(page.b), true);
+assert.equal(checked(page.c), true);
+console.log("ok 18  plain click then shift-click selects only that range");
+
 console.log("\nclient: touch multi-select - all assertions passed");

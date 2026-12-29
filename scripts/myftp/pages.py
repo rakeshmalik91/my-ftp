@@ -105,7 +105,7 @@ def crumb_query(path):
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query,
                                   keep_blank_values=True)
     keep = {}
-    for key in ("sort", "order", "q"):
+    for key in ("sort", "order", "group", "q"):
         value = (query.get(key) or [""])[0]
         if value:
             keep[key] = value
