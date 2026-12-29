@@ -1061,6 +1061,35 @@ def extract_tunnel_url(line, provider="cloudflare"):
     return match.group(0) if match else None
 
 
+def probe_tunnel_url(url, timeout=5):
+    """Return True once the public tunnel URL actually reaches our server.
+
+    Cloudflare prints the trycloudflare.com URL before DNS propagation and
+    edge registration finish, so hitting it immediately fails with DNS or
+    5xx errors. A HEAD request to /?about=1&json=1 avoids listing folders
+    while still proving the end-to-end route works (any status < 500 counts).
+    """
+    if not url:
+        return False
+    probe = url.rstrip("/") + "/?about=1&json=1"
+    for method in ("HEAD", "GET"):
+        req = urllib.request.Request(
+            probe, method=method, headers={"User-Agent": "myFTP-probe"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = getattr(resp, "status", None)
+                if status is None:
+                    status = resp.getcode()
+                return (status or 200) < 500
+        except urllib.error.HTTPError as exc:
+            if method == "HEAD" and exc.code == 405:
+                continue
+            return exc.code < 500
+        except (urllib.error.URLError, OSError, ValueError):
+            return False
+    return False
+
+
 class TunnelDialog(QDialog):
     """Dialog showing tunnel provider, progress, temporary URL, and stop."""
 
@@ -1206,6 +1235,9 @@ class TunnelDialog(QDialog):
                 status_text = "Downloading %s..." % bin_name
         elif st == "connecting":
             status_text = "Starting %s tunnel..." % prov_name
+        elif st == "verifying":
+            status_text = (
+                "Waiting for %s tunnel to become reachable..." % prov_name)
         elif st == "active":
             status_text = (
                 "%s tunnel is active. Anyone with this temporary URL can "
@@ -1230,9 +1262,10 @@ class TunnelDialog(QDialog):
 
         if self.url_edit.text() != url:
             self.url_edit.setText(url)
-        self.copy_btn.setEnabled(bool(url))
-        self.open_btn.setEnabled(bool(url))
-        self.stop_btn.setEnabled(st in ("downloading", "connecting", "active"))
+        self.copy_btn.setEnabled(bool(url) and st == "active")
+        self.open_btn.setEnabled(bool(url) and st == "active")
+        self.stop_btn.setEnabled(
+            st in ("downloading", "connecting", "verifying", "active"))
         cfg = getattr(self.tray, "config", None)
         if isinstance(cfg, dict):
             for attr, key, default in (
@@ -1545,7 +1578,8 @@ class TrayApp(QSystemTrayIcon):
         if self.tunnel_dialog is None:
             self.tunnel_dialog = TunnelDialog(self)
         snap = self.tunnel_snapshot()
-        if not self.tunnel_running and snap["state"] not in ("downloading", "connecting"):
+        if not self.tunnel_running and snap["state"] not in (
+                "downloading", "connecting", "verifying"):
             self.start_tunnel()
         self.tunnel_dialog.sync_ui()
         self.tunnel_dialog.show()
@@ -1672,14 +1706,21 @@ class TrayApp(QSystemTrayIcon):
                 return
             self.tunnel_proc = proc
             last_err = ""
+            verifying_url = ""
             if proc.stdout:
                 for line in proc.stdout:
                     if gen != self._tunnel_gen:
                         break
                     found = extract_tunnel_url(line, provider=provider)
-                    if found:
-                        self._set_tunnel_state(state="active", progress=100,
-                                               url=found, error="", gen=gen)
+                    if found and found != verifying_url:
+                        verifying_url = found
+                        self._set_tunnel_state(
+                            state="verifying", progress=-1,
+                            url=found, error="", gen=gen)
+                        threading.Thread(
+                            target=self._wait_for_tunnel_ready,
+                            args=(found, gen, provider),
+                            daemon=True).start()
                     elif "ERR" in line or "ERROR" in line or "failed" in line.lower():
                         last_err = line.strip()
             rc = proc.wait()
@@ -1727,11 +1768,32 @@ class TrayApp(QSystemTrayIcon):
         self._after_state_change()
         return True
 
+    def _wait_for_tunnel_ready(self, url, gen, provider,
+                               interval=2.0, timeout=180.0):
+        """Poll the assigned tunnel URL until it is reachable, then mark it
+        active. Stops early if the tunnel is stopped or replaced."""
+        deadline = time.monotonic() + timeout
+        while gen == self._tunnel_gen:
+            if probe_tunnel_url(url, timeout=5):
+                self._set_tunnel_state(state="active", progress=100,
+                                       url=url, error="", gen=gen)
+                return True
+            if time.monotonic() >= deadline:
+                if gen == self._tunnel_gen:
+                    self._set_tunnel_state(
+                        state="error", progress=0, url="",
+                        error=("%s tunnel URL did not become reachable "
+                               "within %ds" % (provider, int(timeout))),
+                        gen=gen)
+                return False
+            time.sleep(interval)
+        return False
+
     def _tunnel_wanted(self):
         """True when a tunnel is live or on its way up right now."""
         return (self.tunnel_running
                 or self.tunnel_snapshot()["state"]
-                in ("downloading", "connecting", "active"))
+                in ("downloading", "connecting", "verifying", "active"))
 
     def restart_app(self):
         """Restart the whole tray app: stop this instance, launch a fresh one.

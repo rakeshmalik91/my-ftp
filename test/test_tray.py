@@ -1400,6 +1400,11 @@ class TunnelDialogOpenTests(unittest.TestCase):
         dlg.sync_ui()
         self.assertFalse(open_state["enabled"])
         instance._set_tunnel_state(
+            state="verifying", url="https://open-me.trycloudflare.com")
+        dlg.sync_ui()
+        self.assertFalse(open_state["enabled"],
+                         "do not enable Open until the tunnel responds")
+        instance._set_tunnel_state(
             state="active", url="https://open-me.trycloudflare.com")
         dlg.sync_ui()
         self.assertTrue(open_state["enabled"])
@@ -1486,6 +1491,73 @@ class PreferencesTunnelWarningTests(unittest.TestCase):
         self.assertEqual(restarted, [True])
         self.assertEqual(instance.config["preferences_geometry"], geometry)
         self.assertEqual(tray.load_config()["preferences_geometry"], geometry)
+
+
+
+
+class TunnelReachabilityTests(unittest.TestCase):
+    def test_probe_tunnel_url_accepts_origin_responses_and_rejects_5xx(self):
+        class Resp:
+            def __init__(self, status):
+                self.status = status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        saved = tray.urllib.request.urlopen
+        try:
+            tray.urllib.request.urlopen = lambda req, timeout=5: Resp(200)
+            self.assertTrue(tray.probe_tunnel_url("https://a.trycloudflare.com"))
+
+            def raise_530(req, timeout=5):
+                raise tray.urllib.error.HTTPError(
+                    req.full_url, 530, "Origin error", None, None)
+
+            tray.urllib.request.urlopen = raise_530
+            self.assertFalse(tray.probe_tunnel_url("https://a.trycloudflare.com"))
+
+            def raise_403(req, timeout=5):
+                raise tray.urllib.error.HTTPError(
+                    req.full_url, 403, "Forbidden", None, None)
+
+            tray.urllib.request.urlopen = raise_403
+            self.assertTrue(tray.probe_tunnel_url("https://a.trycloudflare.com"))
+
+            def raise_dns(req, timeout=5):
+                raise tray.urllib.error.URLError("getaddrinfo failed")
+
+            tray.urllib.request.urlopen = raise_dns
+            self.assertFalse(tray.probe_tunnel_url("https://a.trycloudflare.com"))
+        finally:
+            tray.urllib.request.urlopen = saved
+
+    def test_wait_for_tunnel_ready_promotes_to_active_once_reachable(self):
+        instance = app()
+        gen = instance._tunnel_gen
+        instance._set_tunnel_state(
+            state="verifying", url="https://wait.trycloudflare.com", gen=gen)
+        calls = {"n": 0}
+
+        def fake_probe(url, timeout=5):
+            calls["n"] += 1
+            return calls["n"] >= 2
+
+        saved = tray.probe_tunnel_url
+        tray.probe_tunnel_url = fake_probe
+        try:
+            ok = instance._wait_for_tunnel_ready(
+                "https://wait.trycloudflare.com", gen, "cloudflare",
+                interval=0.0, timeout=2.0)
+        finally:
+            tray.probe_tunnel_url = saved
+        self.assertTrue(ok)
+        self.assertEqual(calls["n"], 2)
+        snap = instance.tunnel_snapshot()
+        self.assertEqual(snap["state"], "active")
+        self.assertEqual(snap["url"], "https://wait.trycloudflare.com")
 
 
 if __name__ == "__main__":
