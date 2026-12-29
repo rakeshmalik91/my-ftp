@@ -127,6 +127,7 @@ TUNNEL_PROVIDERS = (
     # bandwidth, and it shows a one-time browser warning page.
     ("serveo", "Serveo via SSH (HTTPS, downloads allowed, no 100 MB limit)"),
     ("tailscale", "Tailscale Funnel (HTTPS, stable URL)"),
+    ("tailscale-serve", "Tailscale Serve (HTTPS, private tailnet)"),
 )
 # serve.py reads this to copy the public URL into Share buttons while a
 # tunnel is active; the tray rewrites it on every tunnel state change.
@@ -1093,7 +1094,7 @@ def extract_tunnel_url(line, provider="cloudflare"):
     if provider == "serveo":
         match = SERVEO_URL_RE.search(line)
         return match.group(0) if match else None
-    if provider == "tailscale":
+    if provider in ("tailscale", "tailscale-serve"):
         match = TAILSCALE_URL_RE.search(line)
         return match.group(0) if match else None
     match = TUNNEL_URL_RE.search(line)
@@ -1336,9 +1337,12 @@ class TunnelDialog(QDialog):
         url = snap["url"]
         err = snap["error"]
         prov = snap["provider"]
-        bin_name = "tailscale" if prov == "tailscale" else "cloudflared"
-        prov_name = {"serveo": "Serveo", "tailscale": "Tailscale"}.get(
-            prov, "Cloudflare")
+        bin_name = "tailscale" if prov in ("tailscale", "tailscale-serve") else "cloudflared"
+        prov_name = {
+            "serveo": "Serveo",
+            "tailscale": "Tailscale",
+            "tailscale-serve": "Tailscale Serve",
+        }.get(prov, "Cloudflare")
         note = snap.get("note")
         if not isinstance(note, str):
             note = ""
@@ -1904,7 +1908,7 @@ class TrayApp(QSystemTrayIcon):
                     "-R", "80:127.0.0.1:%d" % port,
                     "serveo.net",
                 ]
-            elif provider == "tailscale":
+            elif provider in ("tailscale", "tailscale-serve"):
                 exe = find_tailscale() or self._install_tailscale(gen)
                 if gen != self._tunnel_gen or not exe:
                     return
@@ -1913,7 +1917,8 @@ class TrayApp(QSystemTrayIcon):
                         raise RuntimeError(
                             "Tailscale sign-in did not complete")
                     return
-                cmd = [exe, "funnel", str(port)]
+                subcmd = "serve" if provider == "tailscale-serve" else "funnel"
+                cmd = [exe, subcmd, str(port)]
             else:
                 exe = find_cloudflared() or self._download_cloudflared(gen)
                 cmd = [exe, "tunnel", "--url", "http://127.0.0.1:%d" % port,
@@ -1942,7 +1947,7 @@ class TrayApp(QSystemTrayIcon):
                 for line in proc.stdout:
                     if gen != self._tunnel_gen:
                         break
-                    if provider == "tailscale":
+                    if provider in ("tailscale", "tailscale-serve"):
                         consent = TAILSCALE_LOGIN_URL_RE.search(line)
                         if consent:
                             curl = consent.group(0).rstrip(".,)")
@@ -1952,10 +1957,12 @@ class TrayApp(QSystemTrayIcon):
                                     webbrowser.open(curl)
                                 except Exception:
                                     pass
+                                feat = ("Serve" if provider == "tailscale-serve"
+                                        else "Funnel")
                                 self._set_tunnel_state(
                                     state="connecting", progress=-1,
-                                    note=("Enable Tailscale Funnel in your "
-                                          "browser to continue..."),
+                                    note=("Enable Tailscale %s in your "
+                                          "browser to continue..." % feat),
                                     gen=gen)
                     found = extract_tunnel_url(line, provider=provider)
                     if found and found != verifying_url:

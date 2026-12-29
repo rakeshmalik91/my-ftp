@@ -933,6 +933,10 @@ class TunnelTests(unittest.TestCase):
             tray.extract_tunnel_url(line_port, provider="tailscale"),
             "https://box.tailab.ts.net:8443")
         self.assertEqual(tray.valid_tunnel_provider("tailscale"), "tailscale")
+        self.assertEqual(
+            tray.extract_tunnel_url(line, provider="tailscale-serve"),
+            "https://my-pc.tail1234.ts.net")
+        self.assertEqual(tray.valid_tunnel_provider("tailscale-serve"), "tailscale-serve")
         self.assertIsNone(
             tray.extract_tunnel_url("Available on the internet:", provider="tailscale"))
 
