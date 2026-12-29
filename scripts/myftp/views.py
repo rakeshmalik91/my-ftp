@@ -392,13 +392,12 @@ class ListingMixin:
             for k, lab in (("auto", "Auto"), ("type", "File type"), ("date", "Date")))
         sort_box = (
             '<span class="sortbox" title="Sort">'
-            # arrow first so it lines up with the other menu icons
+            '<span class="sortlabel">Order by</span>'
+            f'<select class="sortsel" id="sort-key" aria-label="Sort by">{opts}</select>'
             f'<a class="sortdir" id="sort-dir" '
             f'href="?sort={sort_key}&order={"desc" if order == "asc" else "asc"}" '
             f'title="Reverse order">'
             f'{sort_arrow}</a>'
-            f'<span class="sortlabel">Order by</span>'
-            f'<select class="sortsel" id="sort-key" aria-label="Sort by">{opts}</select>'
             '</span>'
             '<span class="sortbox" title="Group by">'
             '<span class="sortlabel">Group by</span>'

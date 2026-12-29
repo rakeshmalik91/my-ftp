@@ -44,6 +44,13 @@ body{margin:0;background:var(--bg);color:var(--fg);
  details.group>summary .gcount{font-weight:500;color:var(--muted);
         font-size:12px;background:#12151b;border:1px solid #262b36;
         border-radius:99px;padding:0 8px}
+ details.group>summary .gselect{margin-left:auto;color:var(--link);
+        background:#12151b;border:1px solid #2b3240;border-radius:6px;
+        padding:2px 9px;font-size:11px;font-weight:600;font-family:inherit;
+        letter-spacing:.3px;text-transform:uppercase;cursor:pointer}
+ details.group>summary .gselect:hover{background:#252b37}
+ details.group>summary .gselect.active{background:#2563eb;border-color:#2563eb;
+        color:#fff}
  /* the folder view uses the whole page width */
  /* folder view: listing + optional details pane, full page width */
  .layout{display:flex;flex:1 1 auto;min-height:0}
@@ -160,7 +167,7 @@ body{margin:0;background:var(--bg);color:var(--fg);
   .sortsel:hover{background:#252b37}
   .sortsel option{background:#1d222c;color:var(--fg)}
    .sortdir{color:var(--link);text-decoration:none;padding:5px 9px;font-size:12px;
-            background:#12151b;border-left:1px solid #2b3240}
+            background:#1d222c;border-left:1px solid #2b3240}
    .sortdir:hover{background:#252b37}
   /* search: filters the listing as you type, and stays in the URL */
   .fsearch{background:#1d222c;color:var(--fg);border:1px solid #2b3240;

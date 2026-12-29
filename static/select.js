@@ -54,6 +54,49 @@
     return href.split("?")[0].replace(/^\/+/, "");
   }
 
+  function groupVisibleTiles(group) {
+    var out = [];
+    if (!group) return out;
+    var tiles = group.querySelectorAll(".grid .tile");
+    for (var i = 0; i < tiles.length; i++) {
+      if (!tiles[i].hidden) out.push(tiles[i]);
+    }
+    return out;
+  }
+
+  function updateGroupButtons() {
+    var btns = document.querySelectorAll("details.group > summary .gselect");
+    for (var i = 0; i < btns.length; i++) {
+      var btn = btns[i];
+      var group = btn.closest ? btn.closest("details.group") : null;
+      var tiles = groupVisibleTiles(group);
+      var allPicked = tiles.length > 0 && tiles.every(function (t) {
+        return selected.indexOf(t) !== -1;
+      });
+      btn.textContent = allPicked ? "None" : "All";
+      btn.title = allPicked
+        ? "Deselect all items in this group"
+        : "Select all items in this group";
+      btn.classList.toggle("active", allPicked);
+      btn.hidden = tiles.length === 0;
+    }
+  }
+
+  function addGroupButtons() {
+    var summaries = document.querySelectorAll("details.group > summary");
+    for (var i = 0; i < summaries.length; i++) {
+      var sum = summaries[i];
+      if (sum.querySelector(".gselect")) continue;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "gselect";
+      btn.textContent = "All";
+      btn.title = "Select all items in this group";
+      sum.appendChild(btn);
+    }
+    updateGroupButtons();
+  }
+
   function refresh() {
     var all = document.querySelectorAll(".tile.checked");
     for (var i = 0; i < all.length; i++) all[i].classList.remove("checked");
@@ -65,6 +108,7 @@
         : "";
     }
     if (bar) bar.hidden = selected.length === 0;
+    updateGroupButtons();
   }
 
   function toggle(tile) {
@@ -347,6 +391,27 @@
 
   document.addEventListener("click", function (e) {
     if (!mounted) return;
+    var gbtn = e.target && e.target.closest ? e.target.closest(".gselect") : null;
+    if (gbtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      var group = gbtn.closest ? gbtn.closest("details.group") : null;
+      var tiles = groupVisibleTiles(group);
+      if (!tiles.length) return;
+      var allPicked = tiles.every(function (t) {
+        return selected.indexOf(t) !== -1;
+      });
+      if (allPicked) {
+        selected = selected.filter(function (t) { return tiles.indexOf(t) === -1; });
+      } else {
+        for (var i = 0; i < tiles.length; i++) {
+          if (selected.indexOf(tiles[i]) === -1) selected.push(tiles[i]);
+        }
+        anchor = tiles[tiles.length - 1];
+      }
+      refresh();
+      return;
+    }
     if (swallowClick) {                 // the tap a touch already answered
       swallowClick = false;
       /* a hold or a sweep answered the gesture, and the item it grew out of
@@ -466,10 +531,6 @@
         });
       });
 
-  /* the details pane asks before it opens a tile on a double tap: while a
-     touch selection is being built, a double tap must not navigate away */
-  window.MYFTP.touchSelecting = function () { return touchMode; };
-
   /* If the grid is re-grouped or replaced while mounted, drop any detached
      tiles from the selection and anchor so Shift-click stays aligned with
      the displayed order. */
@@ -477,8 +538,18 @@
     if (!mounted) return;
     selected = selected.filter(function (t) { return document.contains(t); });
     if (anchor && !document.contains(anchor)) anchor = null;
+    addGroupButtons();
     refresh();
   });
+
+  document.addEventListener("folder-filter", function () {
+    if (!mounted) return;
+    updateGroupButtons();
+  });
+
+  /* the details pane asks before it opens a tile on a double tap: while a
+     touch selection is being built, a double tap must not navigate away */
+  window.MYFTP.touchSelecting = function () { return touchMode; };
 
   window.MYFTP.registerService("select", {
     mount: function () {
@@ -492,6 +563,7 @@
       endMarquee();
       cancelPress();
       buildBar();
+      addGroupButtons();
     },
     unmount: function () {
       mounted = false;
