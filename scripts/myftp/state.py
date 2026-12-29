@@ -150,7 +150,7 @@ PUBLIC_BASE = ""             # explicit --public-base override, "" = none
 HIDE_LOGS_ON_PUBLIC = True        # ?logs is refused on tunnel/public hosts
 DISABLE_UPLOAD_ON_PUBLIC = False  # uploads refused on tunnel/public hosts
 PUBLIC_TUNNEL_HOST_SUFFIXES = (".trycloudflare.com", ".serveo.net",
-                               ".serveousercontent.com")
+                               ".serveousercontent.com", ".ts.net")
 _TUNNEL_FILE_CACHE = {"key": None, "url": "",
                       "hide_logs": None, "disable_upload": None}
 
@@ -243,7 +243,8 @@ def normalize_public_base(url):
 def is_public_tunnel_host(host):
     """True when a bare hostname is a public-tunnel domain (any port)."""
     host = str(host or "").strip().lower().split(":")[0].strip("[]")
-    if host in ("trycloudflare.com", "serveo.net", "serveousercontent.com"):
+    if host in ("trycloudflare.com", "serveo.net", "serveousercontent.com",
+                "ts.net"):
         return True
     return host.endswith(PUBLIC_TUNNEL_HOST_SUFFIXES)
 

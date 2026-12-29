@@ -38,6 +38,7 @@ import tempfile
 import threading
 import time
 import traceback
+import webbrowser
 import urllib.request
 
 # Ensure Windows toast notifications and taskbar identity display "myFTP" instead of "python"
@@ -109,6 +110,10 @@ LOG_BACKUPS = 3  # days of logs kept
 TUNNEL_BIN_DIR = os.path.join(USER_CONFIG_DIR, "bin")
 TUNNEL_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 SERVEO_URL_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.(?:serveo\.net|serveousercontent\.com)")
+TAILSCALE_URL_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.ts\.net(?::\d+)?")
+TAILSCALE_LOGIN_URL_RE = re.compile(r"https://login\.tailscale\.com/\S+")
+TAILSCALE_WIN_INSTALLER_URL = (
+    "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe")
 TUNNEL_PROVIDERS = (
     ("cloudflare", "Cloudflare Quick Tunnel (HTTPS, 100 MB upload limit)"),
     # Serveo's own pitch is "no downloads" = no client software to install,
@@ -117,6 +122,7 @@ TUNNEL_PROVIDERS = (
     # tunnel does limit is session length (10 minutes anonymous) and
     # bandwidth, and it shows a one-time browser warning page.
     ("serveo", "Serveo via SSH (HTTPS, downloads allowed, no 100 MB limit)"),
+    ("tailscale", "Tailscale Funnel (HTTPS, stable URL, requires Tailscale)"),
 )
 # serve.py reads this to copy the public URL into Share buttons while a
 # tunnel is active; the tray rewrites it on every tunnel state change.
@@ -1050,12 +1056,41 @@ def cloudflared_download_url():
             "download/cloudflared-%s-%s%s" % (os_name, arch, suffix))
 
 
+def find_tailscale():
+    """Return the path to an existing tailscale CLI binary, or None."""
+    found = shutil.which("tailscale")
+    if found:
+        return found
+    candidates = []
+    if sys.platform == "win32":
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        candidates += [
+            os.path.join(pf, "Tailscale", "tailscale.exe"),
+            os.path.join(pf86, "Tailscale", "tailscale.exe"),
+        ]
+    elif sys.platform == "darwin":
+        candidates += [
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+            "/opt/homebrew/bin/tailscale",
+            "/usr/local/bin/tailscale",
+        ]
+    for candidate in candidates:
+        if os.path.isfile(candidate) and (
+                sys.platform == "win32" or os.access(candidate, os.X_OK)):
+            return candidate
+    return None
+
+
 def extract_tunnel_url(line, provider="cloudflare"):
-    """Extract a public tunnel URL from cloudflared or serveo output."""
+    """Extract a public tunnel URL from cloudflared, serveo, or tailscale output."""
     if not line:
         return None
     if provider == "serveo":
         match = SERVEO_URL_RE.search(line)
+        return match.group(0) if match else None
+    if provider == "tailscale":
+        match = TAILSCALE_URL_RE.search(line)
         return match.group(0) if match else None
     match = TUNNEL_URL_RE.search(line)
     return match.group(0) if match else None
@@ -1225,18 +1260,24 @@ class TunnelDialog(QDialog):
         url = snap["url"]
         err = snap["error"]
         prov = snap["provider"]
-        bin_name = "cloudflared"
-        prov_name = "Serveo" if prov == "serveo" else "Cloudflare"
+        bin_name = "tailscale" if prov == "tailscale" else "cloudflared"
+        prov_name = {"serveo": "Serveo", "tailscale": "Tailscale"}.get(
+            prov, "Cloudflare")
+        note = snap.get("note")
+        if not isinstance(note, str):
+            note = ""
 
         if st == "downloading":
-            if prog >= 0:
+            if note:
+                status_text = note
+            elif prog >= 0:
                 status_text = "Downloading %s (%d%%)..." % (bin_name, prog)
             else:
                 status_text = "Downloading %s..." % bin_name
         elif st == "connecting":
-            status_text = "Starting %s tunnel..." % prov_name
+            status_text = note or ("Starting %s tunnel..." % prov_name)
         elif st == "verifying":
-            status_text = (
+            status_text = note or (
                 "Waiting for %s tunnel to become reachable..." % prov_name)
         elif st == "active":
             status_text = (
@@ -1308,6 +1349,7 @@ class TrayApp(QSystemTrayIcon):
         self.tunnel_progress = 0
         self.tunnel_url = ""
         self.tunnel_error = ""
+        self.tunnel_note = ""
         self.setIcon(tray_icon())
         self.setToolTip(self._tip())
         self.activated.connect(self._on_activated)
@@ -1530,10 +1572,13 @@ class TrayApp(QSystemTrayIcon):
                 "progress": self.tunnel_progress,
                 "url": self.tunnel_url,
                 "error": self.tunnel_error,
+                "note": (self.tunnel_note
+                         if isinstance(getattr(self, "tunnel_note", ""), str)
+                         else ""),
             }
 
     def _set_tunnel_state(self, state=None, progress=None, url=None,
-                          error=None, gen=None):
+                          error=None, note=None, gen=None):
         with self._tunnel_lock:
             if gen is not None and gen != self._tunnel_gen:
                 return False
@@ -1545,6 +1590,8 @@ class TrayApp(QSystemTrayIcon):
                 self.tunnel_url = url
             if error is not None:
                 self.tunnel_error = error
+            if note is not None:
+                self.tunnel_note = note
             live_url = self.tunnel_url if self.tunnel_state == "active" else ""
             provider = self.tunnel_provider
         # publish only on a state/URL change, not on every progress tick of a
@@ -1614,6 +1661,7 @@ class TrayApp(QSystemTrayIcon):
             self.tunnel_progress = -1
             self.tunnel_url = ""
             self.tunnel_error = ""
+            self.tunnel_note = ""
         self._tunnel_thread = threading.Thread(
             target=self._run_tunnel,
             args=(int(self.config["port"]), self.tunnel_provider, gen),
@@ -1656,13 +1704,107 @@ class TrayApp(QSystemTrayIcon):
             raise exc
 
     def _download_cloudflared(self, gen):
-        self._set_tunnel_state(state="downloading", progress=0, gen=gen)
+        self._set_tunnel_state(state="downloading", progress=0, note="", gen=gen)
         os.makedirs(TUNNEL_BIN_DIR, exist_ok=True)
         dest = os.path.join(TUNNEL_BIN_DIR, cloudflared_exe_name())
         out = self._download_file(cloudflared_download_url(), dest, gen)
         if out and sys.platform != "win32":
             os.chmod(out, 0o755)
         return out
+
+    def _install_tailscale(self, gen):
+        """Download and launch the official Tailscale installer on Windows."""
+        if sys.platform != "win32":
+            raise RuntimeError(
+                "tailscale was not found (install from "
+                "https://tailscale.com/download and sign in)")
+        self._set_tunnel_state(
+            state="downloading", progress=0, note="", gen=gen)
+        os.makedirs(TUNNEL_BIN_DIR, exist_ok=True)
+        dest = os.path.join(TUNNEL_BIN_DIR, "tailscale-setup.exe")
+        out = self._download_file(TAILSCALE_WIN_INSTALLER_URL, dest, gen)
+        if gen != self._tunnel_gen or not out:
+            return None
+        self._set_tunnel_state(
+            state="connecting", progress=-1,
+            note="Installing Tailscale (complete the installer prompt)...",
+            gen=gen)
+        try:
+            proc = subprocess.Popen([out])
+            while proc.poll() is None:
+                if gen != self._tunnel_gen:
+                    return None
+                time.sleep(0.5)
+        finally:
+            try:
+                if os.path.isfile(out):
+                    os.remove(out)
+            except OSError:
+                pass
+        # wait briefly for the service/binary path to settle after install
+        deadline = time.monotonic() + 15.0
+        while gen == self._tunnel_gen:
+            exe = find_tailscale()
+            if exe:
+                return exe
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.5)
+        raise RuntimeError(
+            "Tailscale installation did not complete (please install from "
+            "https://tailscale.com/download and try again)")
+
+    def _ensure_tailscale_signed_in(self, exe, gen):
+        """Run `tailscale up` if needed, opening the browser login URL once."""
+        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            st = subprocess.run(
+                [exe, "status", "--json"], capture_output=True, text=True,
+                timeout=10, creationflags=creation)
+            if st.returncode == 0 and st.stdout:
+                data = json.loads(st.stdout)
+                if data.get("BackendState") == "Running":
+                    return True
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+
+        self._set_tunnel_state(
+            state="connecting", progress=-1,
+            note="Waiting for Tailscale sign-in in your browser...",
+            gen=gen)
+        opened = set()
+        proc = subprocess.Popen(
+            [exe, "up"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+            creationflags=creation)
+        try:
+            if proc.stdout:
+                for line in proc.stdout:
+                    if gen != self._tunnel_gen:
+                        proc.terminate()
+                        return False
+                    match = TAILSCALE_LOGIN_URL_RE.search(line)
+                    if match:
+                        login_url = match.group(0).rstrip(".,)")
+                        if login_url not in opened:
+                            opened.add(login_url)
+                            try:
+                                webbrowser.open(login_url)
+                            except Exception:
+                                pass
+                            self._set_tunnel_state(
+                                state="connecting", progress=-1,
+                                note=("Sign in to Tailscale in your browser "
+                                      "to continue..."),
+                                gen=gen)
+            rc = proc.wait()
+            return rc == 0 and gen == self._tunnel_gen
+        except Exception:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            return False
 
     def _run_tunnel(self, port, provider, gen):
         try:
@@ -1686,13 +1828,24 @@ class TrayApp(QSystemTrayIcon):
                     "-R", "80:127.0.0.1:%d" % port,
                     "serveo.net",
                 ]
+            elif provider == "tailscale":
+                exe = find_tailscale() or self._install_tailscale(gen)
+                if gen != self._tunnel_gen or not exe:
+                    return
+                if not self._ensure_tailscale_signed_in(exe, gen):
+                    if gen == self._tunnel_gen:
+                        raise RuntimeError(
+                            "Tailscale sign-in did not complete")
+                    return
+                cmd = [exe, "funnel", str(port)]
             else:
                 exe = find_cloudflared() or self._download_cloudflared(gen)
                 cmd = [exe, "tunnel", "--url", "http://127.0.0.1:%d" % port,
                        "--no-autoupdate"] if exe else None
             if gen != self._tunnel_gen or not exe or not cmd:
                 return
-            self._set_tunnel_state(state="connecting", progress=-1, gen=gen)
+            self._set_tunnel_state(
+                state="connecting", progress=-1, note="", gen=gen)
             creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1707,16 +1860,32 @@ class TrayApp(QSystemTrayIcon):
             self.tunnel_proc = proc
             last_err = ""
             verifying_url = ""
+            opened_consent = set()
             if proc.stdout:
                 for line in proc.stdout:
                     if gen != self._tunnel_gen:
                         break
+                    if provider == "tailscale":
+                        consent = TAILSCALE_LOGIN_URL_RE.search(line)
+                        if consent:
+                            curl = consent.group(0).rstrip(".,)")
+                            if curl not in opened_consent:
+                                opened_consent.add(curl)
+                                try:
+                                    webbrowser.open(curl)
+                                except Exception:
+                                    pass
+                                self._set_tunnel_state(
+                                    state="connecting", progress=-1,
+                                    note=("Enable Tailscale Funnel in your "
+                                          "browser to continue..."),
+                                    gen=gen)
                     found = extract_tunnel_url(line, provider=provider)
                     if found and found != verifying_url:
                         verifying_url = found
                         self._set_tunnel_state(
                             state="verifying", progress=-1,
-                            url=found, error="", gen=gen)
+                            url=found, error="", note="", gen=gen)
                         threading.Thread(
                             target=self._wait_for_tunnel_ready,
                             args=(found, gen, provider),
@@ -1762,14 +1931,15 @@ class TrayApp(QSystemTrayIcon):
                     proc.wait(timeout=5)
             except OSError as exc:
                 log_error("could not stop tunnel: %s", exc)
-        self._set_tunnel_state(state="stopped", progress=0, url="", error="")
+        self._set_tunnel_state(
+            state="stopped", progress=0, url="", error="", note="")
         if announce and was_running:
             self.notify("Public tunnel stopped")
         self._after_state_change()
         return True
 
     def _wait_for_tunnel_ready(self, url, gen, provider,
-                               interval=2.0, timeout=180.0):
+                               interval=2.0, timeout=300.0):
         """Poll the assigned tunnel URL until it is reachable, then mark it
         active. Stops early if the tunnel is stopped or replaced."""
         deadline = time.monotonic() + timeout

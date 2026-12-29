@@ -216,6 +216,7 @@ def app(config=None):
     instance.tunnel_progress = 0
     instance.tunnel_url = ""
     instance.tunnel_error = ""
+    instance.tunnel_note = ""
     instance._last_running = False
     instance._last_tunnel_running = False
     instance.act_stop = types.SimpleNamespace(
@@ -921,6 +922,19 @@ class TunnelTests(unittest.TestCase):
             tray.extract_tunnel_url("Forwarding from https://abc.serveo.net", provider="serveo"),
             "https://abc.serveo.net")
         self.assertIsNone(tray.extract_tunnel_url("connecting...", provider="serveo"))
+
+    def test_extract_tunnel_url_finds_tailscale_url(self):
+        line = "https://my-pc.tail1234.ts.net/"
+        self.assertEqual(
+            tray.extract_tunnel_url(line, provider="tailscale"),
+            "https://my-pc.tail1234.ts.net")
+        line_port = "Available on the internet: https://box.tailab.ts.net:8443/path"
+        self.assertEqual(
+            tray.extract_tunnel_url(line_port, provider="tailscale"),
+            "https://box.tailab.ts.net:8443")
+        self.assertEqual(tray.valid_tunnel_provider("tailscale"), "tailscale")
+        self.assertIsNone(
+            tray.extract_tunnel_url("Available on the internet:", provider="tailscale"))
 
     def test_switch_tunnel_provider_stops_old_and_starts_new(self):
         instance = app()
