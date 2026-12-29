@@ -24,6 +24,7 @@ Copyright (C) 2026 rakeshmalik91
 """
 
 import argparse
+import http.client
 import json
 import logging
 import os
@@ -32,6 +33,8 @@ import platform
 import re
 import shlex
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -39,6 +42,7 @@ import threading
 import time
 import traceback
 import webbrowser
+import urllib.parse
 import urllib.request
 
 # Ensure Windows toast notifications and taskbar identity display "myFTP" instead of "python"
@@ -122,7 +126,7 @@ TUNNEL_PROVIDERS = (
     # tunnel does limit is session length (10 minutes anonymous) and
     # bandwidth, and it shows a one-time browser warning page.
     ("serveo", "Serveo via SSH (HTTPS, downloads allowed, no 100 MB limit)"),
-    ("tailscale", "Tailscale Funnel (HTTPS, stable URL, requires Tailscale)"),
+    ("tailscale", "Tailscale Funnel (HTTPS, stable URL)"),
 )
 # serve.py reads this to copy the public URL into Share buttons while a
 # tunnel is active; the tray rewrites it on every tunnel state change.
@@ -1096,33 +1100,105 @@ def extract_tunnel_url(line, provider="cloudflare"):
     return match.group(0) if match else None
 
 
-def probe_tunnel_url(url, timeout=5):
+def _flush_dns_cache():
+    """Best-effort flush of the local Windows DNS cache after a lookup miss."""
+    if sys.platform != "win32":
+        return
+    try:
+        subprocess.run(
+            ["ipconfig", "/flushdns"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _resolve_via_doh(host, timeout=5):
+    """Resolve an IPv4 address for host via Cloudflare DoH (by IP, no OS DNS)."""
+    if not host:
+        return None
+    doh_url = "https://1.1.1.1/dns-query?name=%s&type=A" % urllib.parse.quote(host)
+    req = urllib.request.Request(
+        doh_url, method="GET",
+        headers={"Accept": "application/dns-json", "User-Agent": "myFTP-probe"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        for ans in data.get("Answer") or ():
+            if ans.get("type") == 1 and ans.get("data"):
+                return str(ans["data"])
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return None
+
+
+def _probe_url_via_ip(url, ip, timeout=10):
+    """Probe an HTTPS URL by connecting directly to ip with SNI and Host set."""
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname
+    if not host or parsed.scheme != "https":
+        return False
+    path = parsed.path or "/"
+    if parsed.query:
+        path = "%s?%s" % (path, parsed.query)
+    port = parsed.port or 443
+    conn = None
+    try:
+        ctx = ssl.create_default_context()
+        raw = socket.create_connection((ip, port), timeout=timeout)
+        sock = ctx.wrap_socket(raw, server_hostname=host)
+        conn = http.client.HTTPConnection(ip, port, timeout=timeout)
+        conn.sock = sock
+        conn.request("GET", path, headers={"Host": host, "User-Agent": "myFTP-probe"})
+        resp = conn.getresponse()
+        return resp.status < 500
+    except (http.client.HTTPException, OSError, ValueError):
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+def probe_tunnel_url(url, timeout=10):
     """Return True once the public tunnel URL actually reaches our server.
 
     Cloudflare prints the trycloudflare.com URL before DNS propagation and
     edge registration finish, so hitting it immediately fails with DNS or
-    5xx errors. A HEAD request to /?about=1&json=1 avoids listing folders
+    5xx errors. A GET request to /?about=1&json=1 avoids listing folders
     while still proving the end-to-end route works (any status < 500 counts).
+
+    If OS DNS fails with a real socket.gaierror on a trycloudflare.com host
+    (common when Windows or an ISP resolver negatively caches an early
+    NXDOMAIN), flush the local DNS cache and verify reachability via
+    Cloudflare DoH (1.1.1.1) directly.
     """
     if not url:
         return False
     probe = url.rstrip("/") + "/?about=1&json=1"
-    for method in ("HEAD", "GET"):
-        req = urllib.request.Request(
-            probe, method=method, headers={"User-Agent": "myFTP-probe"})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                status = getattr(resp, "status", None)
-                if status is None:
-                    status = resp.getcode()
-                return (status or 200) < 500
-        except urllib.error.HTTPError as exc:
-            if method == "HEAD" and exc.code == 405:
-                continue
-            return exc.code < 500
-        except (urllib.error.URLError, OSError, ValueError):
-            return False
-    return False
+    req = urllib.request.Request(
+        probe, method="GET", headers={"User-Agent": "myFTP-probe"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", None)
+            if status is None:
+                status = resp.getcode()
+            return (status or 200) < 500
+    except urllib.error.HTTPError as exc:
+        return exc.code < 500
+    except urllib.error.URLError as exc:
+        host = (urllib.parse.urlsplit(probe).hostname or "").lower()
+        if (isinstance(exc.reason, socket.gaierror)
+                and host.endswith(".trycloudflare.com")):
+            _flush_dns_cache()
+            ip = _resolve_via_doh(host, timeout=min(timeout, 5))
+            if ip:
+                return _probe_url_via_ip(probe, ip, timeout=timeout)
+        return False
+    except (OSError, ValueError):
+        return False
 
 
 class TunnelDialog(QDialog):
@@ -1860,6 +1936,7 @@ class TrayApp(QSystemTrayIcon):
             self.tunnel_proc = proc
             last_err = ""
             verifying_url = ""
+            probe_started = False
             opened_consent = set()
             if proc.stdout:
                 for line in proc.stdout:
@@ -1886,9 +1963,22 @@ class TrayApp(QSystemTrayIcon):
                         self._set_tunnel_state(
                             state="verifying", progress=-1,
                             url=found, error="", note="", gen=gen)
+                        if provider != "cloudflare":
+                            probe_started = True
+                            threading.Thread(
+                                target=self._wait_for_tunnel_ready,
+                                args=(found, gen, provider),
+                                daemon=True).start()
+                    elif (provider == "cloudflare" and verifying_url
+                          and not probe_started
+                          and "Registered tunnel connection" in line):
+                        # Wait until cloudflared actually registers its edge
+                        # connection before the first DNS lookup so Windows
+                        # does not cache a premature NXDOMAIN.
+                        probe_started = True
                         threading.Thread(
                             target=self._wait_for_tunnel_ready,
-                            args=(found, gen, provider),
+                            args=(verifying_url, gen, provider, 3.0, 300.0, 3.0),
                             daemon=True).start()
                     elif "ERR" in line or "ERROR" in line or "failed" in line.lower():
                         last_err = line.strip()
@@ -1939,12 +2029,17 @@ class TrayApp(QSystemTrayIcon):
         return True
 
     def _wait_for_tunnel_ready(self, url, gen, provider,
-                               interval=2.0, timeout=300.0):
+                               interval=2.0, timeout=300.0,
+                               initial_delay=0.0):
         """Poll the assigned tunnel URL until it is reachable, then mark it
         active. Stops early if the tunnel is stopped or replaced."""
+        if initial_delay > 0:
+            end_delay = time.monotonic() + initial_delay
+            while gen == self._tunnel_gen and time.monotonic() < end_delay:
+                time.sleep(0.25)
         deadline = time.monotonic() + timeout
         while gen == self._tunnel_gen:
-            if probe_tunnel_url(url, timeout=5):
+            if probe_tunnel_url(url, timeout=10):
                 self._set_tunnel_state(state="active", progress=100,
                                        url=url, error="", gen=gen)
                 return True

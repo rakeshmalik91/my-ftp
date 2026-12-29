@@ -1548,6 +1548,29 @@ class TunnelReachabilityTests(unittest.TestCase):
         finally:
             tray.urllib.request.urlopen = saved
 
+    def test_probe_tunnel_url_falls_back_to_doh_on_gaierror(self):
+        saved_urlopen = tray.urllib.request.urlopen
+        saved_doh = tray._resolve_via_doh
+        saved_ip = tray._probe_url_via_ip
+        saved_flush = tray._flush_dns_cache
+        flushed = {"n": 0}
+        try:
+            def raise_gaierror(req, timeout=5):
+                raise tray.urllib.error.URLError(
+                    tray.socket.gaierror(11001, "getaddrinfo failed"))
+
+            tray.urllib.request.urlopen = raise_gaierror
+            tray._flush_dns_cache = lambda: flushed.__setitem__("n", flushed["n"] + 1)
+            tray._resolve_via_doh = lambda host, timeout=5: "104.16.230.132"
+            tray._probe_url_via_ip = lambda url, ip, timeout=10: ip == "104.16.230.132"
+            self.assertTrue(tray.probe_tunnel_url("https://a.trycloudflare.com"))
+            self.assertEqual(flushed["n"], 1)
+        finally:
+            tray.urllib.request.urlopen = saved_urlopen
+            tray._resolve_via_doh = saved_doh
+            tray._probe_url_via_ip = saved_ip
+            tray._flush_dns_cache = saved_flush
+
     def test_wait_for_tunnel_ready_promotes_to_active_once_reachable(self):
         instance = app()
         gen = instance._tunnel_gen

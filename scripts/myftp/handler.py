@@ -193,7 +193,8 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_file(self, path, inline=None, cache=None, download_name=None, etag=None):
         quoted_etag = f'"{etag.strip(chr(34))}"' if etag else None
@@ -749,7 +750,8 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     # ---- routing -------------------------------------------------------
     def _do_get(self):
@@ -988,7 +990,8 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def drain_request(self):
         """Read and throw away the request body.
