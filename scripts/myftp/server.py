@@ -173,17 +173,14 @@ def main():
         state.SHARE_LOOKUP[state.UPLOAD_SHARE_NAME.lower()] = \
             state.UPLOAD_SHARE_NAME
         state.HIDDEN_SHARES.add(state.UPLOAD_SHARE_NAME)
-        try:
-            os.makedirs(upload_root, exist_ok=True)
-        except OSError as exc:
-            print("warning: could not create the uploads folder %s: %s"
-                  % (upload_root, exc))
 
     # A folder that is not there right now (an unplugged drive) still gets
     # served: it shows on the home page marked "not available" and opens as
     # an "not available" page, so nothing has to be reconfigured when the
-    # drive comes back.
+    # drive comes back. The uploads folder is created lazily on first upload.
     for name, path in state.SHARES.items():
+        if name == state.UPLOAD_SHARE_NAME:
+            continue
         if not os.path.isdir(path):
             print("warning: /%s -> %s is not available (missing folder)"
                   % (name, path))

@@ -1047,10 +1047,6 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
         dest = safe_upload_path(state.UPLOAD_ROOT, (query.get("share") or [""])[0])
         if dest is None:
             return self.refuse(400, "invalid file name")
-        try:
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-        except OSError as exc:
-            return self.refuse(500, "cannot create folder: %s" % exc)
 
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -1064,12 +1060,23 @@ class Handler(InfoMixin, MusicMixin, ListingMixin, FileViewMixin,
                                % human_size(state.MAX_UPLOAD_SIZE))
 
         try:
-            usage = shutil.disk_usage(state.UPLOAD_ROOT)
+            probe_dir = state.UPLOAD_ROOT
+            while not os.path.exists(probe_dir):
+                parent = os.path.dirname(probe_dir)
+                if parent == probe_dir:
+                    break
+                probe_dir = parent
+            usage = shutil.disk_usage(probe_dir)
             headroom = getattr(state, "MIN_DISK_HEADROOM", 50 * 1024 * 1024)
             if usage.free < length + headroom:
                 return self.refuse(507, "insufficient disk space")
         except OSError:
             pass
+
+        try:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+        except OSError as exc:
+            return self.refuse(500, "cannot create folder: %s" % exc)
 
         written = 0
         try:
