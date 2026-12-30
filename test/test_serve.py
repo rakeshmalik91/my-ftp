@@ -1442,12 +1442,12 @@ class ViewConfigTests(unittest.TestCase):
 
     def test_the_defaults(self):
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "name", "order": "asc"})
+                         {"sort": "name", "order": "asc", "group": "auto"})
 
     def test_stored_values_are_used(self):
         self.write_config('{"sort": "size", "order": "desc"}')
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "size", "order": "desc"})
+                         {"sort": "size", "order": "desc", "group": "auto"})
 
     def test_an_unknown_column_is_refused(self):
         self.write_config('{"sort": "nonsense", "order": "asc"}')
@@ -1460,18 +1460,18 @@ class ViewConfigTests(unittest.TestCase):
     def test_broken_json_falls_back(self):
         self.write_config("{ not json")
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "name", "order": "asc"})
+                         {"sort": "name", "order": "asc", "group": "auto"})
 
     def test_a_missing_file_falls_back(self):
         os.remove(state.VIEW_CONFIG) if os.path.exists(state.VIEW_CONFIG) else None
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "name", "order": "asc"})
+                         {"sort": "name", "order": "asc", "group": "auto"})
 
     def test_save_round_trips(self):
         self.assertTrue(serve.save_view_config({"sort": "mtime",
                                                 "order": "desc"}))
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "mtime", "order": "desc"})
+                         {"sort": "mtime", "order": "desc", "group": "auto"})
 
     def test_a_save_to_an_unreachable_place_fails_softly(self):
         state.VIEW_CONFIG = os.path.join(self.root, "a-directory")

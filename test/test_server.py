@@ -203,7 +203,7 @@ class ShareArgumentTests(MainCase):
             f.write(b"x")
         _, out = self.run_main(["--share", "Gone=%s" % blocked, "--log",
                                 "none"])
-        self.assertIn("warning: could not create the uploads folder", out)
+        self.assertNotIn("warning: could not create the uploads folder", out)
         self.assertIn("warning: /Gone -> %s is not available (missing folder)"
                       % blocked, out)
         self.assertEqual(state.SHARES["Gone"], blocked)
@@ -214,7 +214,8 @@ class UploadFolderTests(MainCase):
         self.run_main(["--share", "Photos=%s" % self.root, "--log", "none"])
         self.assertEqual(state.UPLOAD_ROOT,
                         os.path.join(os.path.abspath(self.root), "UPLOADS"))
-        self.assertTrue(os.path.isdir(state.UPLOAD_ROOT))
+        # created lazily on first upload, not at startup
+        self.assertFalse(os.path.exists(state.UPLOAD_ROOT))
         # and it is served, silently
         self.assertIn(state.UPLOAD_SHARE_NAME, state.SHARES)
         self.assertIn(state.UPLOAD_SHARE_NAME, state.HIDDEN_SHARES)
@@ -226,7 +227,7 @@ class UploadFolderTests(MainCase):
         self.run_main(["--share", "Photos=%s" % self.root, "--log", "none",
                        "--upload", uploads])
         self.assertEqual(state.UPLOAD_ROOT, os.path.abspath(uploads))
-        self.assertTrue(os.path.isdir(uploads))
+        self.assertFalse(os.path.exists(uploads))
 
     def test_a_folder_that_cannot_be_created_is_only_a_warning(self):
         blocked = os.path.join(self.root, "a-file", "no")
@@ -234,7 +235,7 @@ class UploadFolderTests(MainCase):
             f.write(b"x")
         _, out = self.run_main(["--share", "Photos=%s" % self.root,
                                 "--log", "none", "--upload", blocked])
-        self.assertIn("warning: could not create the uploads folder", out)
+        self.assertNotIn("warning: could not create the uploads folder", out)
         self.assertEqual(state.UPLOAD_ROOT, os.path.abspath(blocked))
 
     def test_the_uploads_folder_of_a_run_with_no_shares(self):
@@ -499,8 +500,8 @@ class BootTests(unittest.TestCase):
                 "http://127.0.0.1:%d/" % port)
             self.assertEqual(status, 200)
             self.assertIn(name, body.decode("utf-8"))
-            # and the uploads folder was made next to it
-            self.assertTrue(os.path.isdir(os.path.join(root, "UPLOADS")))
+            # the uploads folder is created lazily on the first upload
+            self.assertFalse(os.path.exists(os.path.join(root, "UPLOADS")))
         finally:
             self.stop(proc)
         shutil.rmtree(root, ignore_errors=True)

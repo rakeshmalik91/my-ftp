@@ -538,7 +538,9 @@ class SortStateTests(ServeStateCase):
                          ("size", "desc"))
         # and a fresh server reads the same choice back
         with open(state.VIEW_CONFIG, "r", encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"sort": "size", "order": "desc"})
+            self.assertEqual(json.load(f),
+                             {"sort": "size", "order": "desc",
+                              "group": "auto"})
 
     def test_an_unchanged_choice_does_not_write(self):
         self.listing("/?sort=name&order=asc")

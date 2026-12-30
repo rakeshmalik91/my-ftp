@@ -158,24 +158,27 @@ class ViewConfigTests(unittest.TestCase):
 
     def test_nothing_stored_yet(self):
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "name", "order": "asc"})
+                         {"sort": "name", "order": "asc", "group": "auto"})
 
     def test_a_stored_choice(self):
         self.assertTrue(self.stored())
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "size", "order": "desc"})
+                         {"sort": "size", "order": "desc", "group": "auto"})
 
     def test_each_key_is_judged_on_its_own(self):
         cases = [
-            ({"sort": "size", "order": "desc"}, {"sort": "size",
-                                                 "order": "desc"}),
-            ({"sort": "colour", "order": "desc"}, {"sort": "name",
-                                                   "order": "desc"}),
-            ({"sort": "size", "order": "sideways"}, {"sort": "size",
-                                                     "order": "asc"}),
-            ({"sort": None, "order": None}, {"sort": "name", "order": "asc"}),
-            ({"sort": "mtime"}, {"sort": "mtime", "order": "asc"}),
-            ({}, {"sort": "name", "order": "asc"}),
+            ({"sort": "size", "order": "desc"},
+             {"sort": "size", "order": "desc", "group": "auto"}),
+            ({"sort": "colour", "order": "desc"},
+             {"sort": "name", "order": "desc", "group": "auto"}),
+            ({"sort": "size", "order": "sideways"},
+             {"sort": "size", "order": "asc", "group": "auto"}),
+            ({"sort": None, "order": None},
+             {"sort": "name", "order": "asc", "group": "auto"}),
+            ({"sort": "mtime"},
+             {"sort": "mtime", "order": "asc", "group": "auto"}),
+            ({},
+             {"sort": "name", "order": "asc", "group": "auto"}),
         ]
         for stored, expected in cases:
             with open(state.VIEW_CONFIG, "w", encoding="utf-8") as f:
@@ -187,7 +190,7 @@ class ViewConfigTests(unittest.TestCase):
         with open(state.VIEW_CONFIG, "w", encoding="utf-8") as f:
             f.write("not json at all")
         self.assertEqual(serve.load_view_config(),
-                         {"sort": "name", "order": "asc"})
+                         {"sort": "name", "order": "asc", "group": "auto"})
 
     def test_a_folder_that_cannot_be_written_fails_softly(self):
         blocked = os.path.join(self.root, "a-file", "view-config.json")

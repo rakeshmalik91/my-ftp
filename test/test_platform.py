@@ -137,7 +137,8 @@ class LegacyConfigFallbackTests(unittest.TestCase):
                 mock.patch.object(state, "LEGACY_VIEW_CONFIG",
                                   os.path.join(self.root, "assets.json")):
             self.assertEqual(state.load_view_config(),
-                             {"sort": "size", "order": "desc"})
+                             {"sort": "size", "order": "desc",
+                              "group": "auto"})
 
     def test_view_config_prefers_the_platform_dir_when_present(self):
         legacy = os.path.join(self.root, "legacy")
@@ -151,7 +152,8 @@ class LegacyConfigFallbackTests(unittest.TestCase):
                 mock.patch.object(state, "LEGACY_VIEW_CONFIG",
                                   os.path.join(self.root, "assets.json")):
             self.assertEqual(state.load_view_config(),
-                             {"sort": "mtime", "order": "asc"})
+                             {"sort": "mtime", "order": "asc",
+                              "group": "auto"})
 
     def test_tray_config_falls_back_to_the_legacy_home_dir(self):
         legacy = os.path.join(self.root, "legacy")

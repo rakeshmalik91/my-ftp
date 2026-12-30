@@ -135,8 +135,8 @@ async function testExpiredVerdictIsRefetched() {
 
 async function testImageFolderBecomesThumbnails() {
   const tiles = [
-    dom.tile("IMG_0001.ARW"),
-    dom.tile("IMG_0002.JPG"),
+    dom.tile("IMG_0001.ARW", {kind: "image"}),
+    dom.tile("IMG_0002.JPG", {kind: "image"}),
     dom.tile("trip", {dir: true}),
   ];
   const {page} = setup({
@@ -239,7 +239,9 @@ async function testGroupingSurvivesASecondRegroup() {
 
 async function testNavigationKillsPendingThumbnails() {
   const tiles = [];
-  for (let i = 1; i <= 12; i++) tiles.push(dom.tile(`IMG_000${i}.ARW`));
+  for (let i = 1; i <= 12; i++) {
+    tiles.push(dom.tile(`IMG_000${i}.ARW`, {kind: "image"}));
+  }
   const signals = [];
   const {page, env} = setup({
     tiles,
@@ -281,8 +283,9 @@ async function testNavigationKillsPendingThumbnails() {
 
 async function testThumbnailModeForcesThumbnailsEverywhere() {
   const tiles = [
-    dom.tile("notes.txt"),
-    dom.tile("archive.zip"),
+    dom.tile("notes.txt", {kind: "text"}),
+    dom.tile("archive.zip", {kind: "download"}),
+    dom.tile("photo.jpg", {kind: "image"}),
     dom.tile("docs", {dir: true}),
   ];
   const storage = new dom.Storage();
@@ -298,10 +301,14 @@ async function testThumbnailModeForcesThumbnailsEverywhere() {
   assert.equal(page.document.body.getAttribute("data-image"), "0");
   tiles.filter(node => node.getAttribute("data-dir") !== "1").forEach(node => {
     assert.ok(node.classList.contains("thumb"),
-              "every file tile is a thumbnail in thumbnail mode");
+              "every file tile is a square card in thumbnail mode");
     const img = node.querySelector("img.thumb");
-    assert.ok(img, "each tile carries an image");
-    assert.match(img.getAttribute("src"), /raw=1&thumb=1/);
+    if (node.getAttribute("data-kind") === "image") {
+      assert.ok(img, "media tiles carry a thumbnail image");
+      assert.match(img.getAttribute("src"), /raw=1&thumb=1/);
+    } else {
+      assert.equal(img, null, "non-media tiles keep their icon");
+    }
   });
   page.document.querySelectorAll(".grid").forEach(grid => {
     assert.ok(grid.classList.contains("thumbgrid"),
@@ -312,8 +319,8 @@ async function testThumbnailModeForcesThumbnailsEverywhere() {
 
 async function testSmallModeStripsThumbnailsFromAnImageFolder() {
   const tiles = [
-    dom.tile("IMG_0001.ARW"),
-    dom.tile("IMG_0002.JPG"),
+    dom.tile("IMG_0001.ARW", {kind: "image"}),
+    dom.tile("IMG_0002.JPG", {kind: "image"}),
   ];
   const storage = new dom.Storage();
   storage.setItem("myftp.tiles", "small");
@@ -335,7 +342,7 @@ async function testSmallModeStripsThumbnailsFromAnImageFolder() {
 }
 
 async function testReapplySwitchesModesWithoutAReload() {
-  const tiles = [dom.tile("IMG_0001.ARW")];
+  const tiles = [dom.tile("IMG_0001.ARW", {kind: "image"})];
   const storage = new dom.Storage();
   const {page} = setup({
     tiles,
